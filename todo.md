@@ -24,8 +24,12 @@ and those documents together as work is accepted.
   72-case run; see VALIDATION and `validation-browser-media-expiry.json`.
 - [x] Recover from an unanswered playback creation POST after two minutes.
   The timeout and video retry passed in Chromium, Firefox and WebKit.
-- [ ] Bound the earlier media probe and add an in-player retry for music.
-  Recover stream slots sooner if the server commits but the response is lost.
+- [x] Bound the media probe to 30 seconds and provide an in-player retry for
+  video and music. Three browser engines passed timeout and retry regressions,
+  including music queue advancement.
+- [ ] Recover stream slots sooner if the server commits but the response is lost.
+- [ ] Handle failed or stalled queue cursor updates without leaving a player
+  that was already preparing stuck in that state.
 - [ ] Measure the 10-second progress-save timeout during N100 scanning.
 - [ ] Close documented regression gaps for login/reset races, cold hardware
   detection cancellation, maintenance pruning, delayed subtitle response

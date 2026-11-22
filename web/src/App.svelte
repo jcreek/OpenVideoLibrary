@@ -10,6 +10,8 @@ let playerGeneration=0;
 let playerCleanup:Promise<void>=Promise.resolve();
 let pendingPlayback:Promise<void>=Promise.resolve();
 let mediaAuthCheck:AbortController|undefined;
+let mediaProbe:AbortController|undefined;
+let retryPlaybackPosition:number|undefined;
 let frameRequestedAt=0,waitingAt=0,seekRequestedAt=0;
 let savedLists:MediaListSummary[]=[],activeList:MediaList|null=null,playingQueue:MediaList|null=null,newListName='',newListKind:'collection'|'playlist'|'queue'='playlist',targetListID='',playbackReason='';
 let editTitle='',editOverview='',tmdbID='',tmdbKind='movie',scanning=false;
@@ -147,6 +149,7 @@ async function save(){
  }
 }
 function stopPlayer(){
+ mediaProbe?.abort();mediaProbe=undefined;retryPlaybackPosition=undefined;
  mediaAuthCheck?.abort();mediaAuthCheck=undefined;
  transition=true;hls?.destroy();hls=undefined;
  if(video){video.pause();video.removeAttribute('src');video.load();}
@@ -168,7 +171,23 @@ async function open(item:Item,fromQueue=false){
  selected={...item};info=null;lyrics=null;lyricPosition=0;busy=true;audio=0;subtitle='off';editTitle=item.title;editOverview=item.overview;tmdbID='';
  try{
   await Promise.all([within(saving,cleanupWait),cleanup]);if(generation!==playerGeneration)return;
-  const probed=await api('items/'+item.id+'/probe');if(generation!==playerGeneration)return;
+  const controller=new AbortController();
+  mediaProbe=controller;
+  const timer=setTimeout(()=>controller.abort(),30000);
+  let probed:MediaInfo;
+  try{probed=await api('items/'+item.id+'/probe','GET',undefined,controller.signal);}
+  catch(error){
+   if(generation!==playerGeneration)return;
+   if(controller.signal.aborted){
+    retryPlaybackPosition=item.watched?0:item.position;
+    throw Error('Media inspection timed out. Try again.');
+   }
+   throw error;
+  }finally{
+   clearTimeout(timer);
+   if(mediaProbe===controller)mediaProbe=undefined;
+  }
+  if(generation!==playerGeneration)return;
   info=probed;duration=Number(info?.format.duration)||0;
   await start(item.watched?0:item.position,generation);
  }catch(e){if(generation===playerGeneration)error=e instanceof Error?e.message:String(e);}
@@ -199,6 +218,7 @@ async function start(position:number,generation=++playerGeneration){
   let p;
   try{p=await creation;}catch(error){
    if(generation!==playerGeneration)return;
+   if(controller.signal.aborted)retryPlaybackPosition=position;
    throw error;
   }
   await pendingPlayback;if(generation!==playerGeneration)return;
@@ -283,6 +303,12 @@ async function moveCursor(list:MediaList,cursor:number){
  await loadLists();return updated;
 }
 async function playEntry(list:MediaList,entry:MediaListEntry){const generation=++playerGeneration;const queue=list.kind==='queue'?await moveCursor(list,entry.position):null;if(generation!==playerGeneration)return;playingQueue=queue;await open(entry.item,list.kind==='queue');}
+async function retryPlayback(){
+ const item=selected,position=retryPlaybackPosition;
+ if(!item||position===undefined||busy)return;
+ if(info)await start(position);
+ else await open(item,playingQueue!==null);
+}
 async function applyPlayback(){
  const generation=playerGeneration;await save().catch(saveFailed);if(generation!==playerGeneration)return;
  // Restart from the live playhead: if the save failed, the saved position is out of date.
@@ -309,7 +335,7 @@ function formatTime(seconds:number){return Math.floor(seconds/3600)+':'+String(M
 {#if !allArtistTracks}<button onclick={()=>{activeAlbum=null;allArtistTracks=true;offset=0;guard(load);}}>All artist tracks</button>{/if}</div>{/if}
 {#if activeAlbum||allArtistTracks}<button onclick={()=>{activeAlbum=null;allArtistTracks=false;offset=0;guard(load);}}>Back to albums</button>{/if}
 {#if seriesFilter}<div class="toolbar"><button onclick={()=>guard(async()=>{seriesFilter='';season='';offset=0;await load();})}>All titles</button><label>Season<input type="number" min="0" bind:value={season} onchange={()=>{offset=0;guard(load);}} placeholder="All"/></label></div>{/if}
-{#if selected}<section class="player"><div class="heading"><h2>{selected.title}</h2><button onclick={()=>guard(close)}>Close player</button></div>{#if musicSelected}
+{#if selected}<section class="player"><div class="heading"><h2>{selected.title}</h2><button onclick={()=>guard(close)}>Close player</button></div>{#if retryPlaybackPosition!==undefined&&!busy}<button onclick={()=>guard(retryPlayback)}>Retry playback</button>{/if}{#if musicSelected}
 {#key selected.id}<img width="160" height="160" alt="" src={'/api/v1/items/'+selected.id+'/artwork?embedded=true'} onerror={e=>{e.currentTarget.setAttribute("hidden","");}}/>{/key}
 <audio aria-label="Music player" bind:this={video} ontimeupdate={()=>{lyricPosition=(video.currentTime+startOffset)*1000;}} controls autoplay onplaying={playing} onwaiting={()=>{if(!frameRequestedAt&&!transition&&!video.paused)waitingAt=performance.now();}} onloadedmetadata={()=>{if(!selected)return;if(actualMode==='direct')video.currentTime=seekTo;else if(seekTo-startOffset>0.05)video.currentTime=seekTo-startOffset;}} onpause={()=>{if(!transition&&selected)save().catch(saveFailed);}} onended={()=>guard(ended)} onerror={()=>mediaFailed('This music track could not be played.')}></audio>
 {#if info?.format.tags}{@const tags=info.format.tags}<p>{[tags.title,tags.artist,tags.album].filter(Boolean).join(' · ')}</p>

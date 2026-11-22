@@ -723,7 +723,7 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  const first=page.locator('.card').filter({has:page.getByRole('heading',{name:items[0].title,exact:true})}),second=page.locator('.card').filter({has:page.getByRole('heading',{name:items[1].title,exact:true})});
  let releaseProbe!:()=>void,probeStarted!:()=>void;
  const probeGate=new Promise<void>(r=>releaseProbe=r),probeWaiting=new Promise<void>(r=>probeStarted=r);
- await page.route('**/api/v1/items/'+items[0].id+'/probe',async route=>{probeStarted();await probeGate;await route.continue();});
+ await page.route('**/api/v1/items/'+items[0].id+'/probe',async route=>{probeStarted();await probeGate;await route.continue().catch(()=>{});});
  try {
   await first.click();await probeWaiting;
   await page.getByRole('button',{name:'Close player',exact:true}).click();
@@ -733,7 +733,15 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
  await page.unrouteAll({behavior:'wait'});
  await expect(page.locator('.player h2')).toHaveText(items[1].title);
+ await page.clock.install();
+ let stalledProbe:Route|undefined;
+ await page.route('**/api/v1/items/'+items[0].id+'/probe',route=>{stalledProbe=route;},{times:1});
  await first.click();
+ await expect.poll(()=>!!stalledProbe).toBe(true);
+ await page.clock.fastForward(30001);
+ await expect(page.getByRole('alert')).toHaveText('Media inspection timed out. Try again.');
+ await stalledProbe?.abort().catch(()=>{});
+ await page.getByRole('button',{name:'Retry playback',exact:true}).click();
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
  let releaseSave!:()=>void,saveStarted!:()=>void;
  const saveGate=new Promise<void>(r=>releaseSave=r),saveWaiting=new Promise<void>(r=>saveStarted=r);
@@ -808,7 +816,6 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
 
  // An unanswered creation must release the current player's controls.
  await page.unrouteAll({behavior:'wait'});
- await page.clock.install();
  const unanswered:Route[]=[];
  await page.route('**/api/v1/items/'+items[1].id+'/playback',route=>{unanswered.push(route);},{times:1});
  const apply=page.getByRole('button',{name:'Apply playback settings',exact:true});
@@ -819,7 +826,7 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  await expect(page.getByRole('alert')).toHaveText('Playback preparation timed out. Try again.');
  await expect(apply).toBeEnabled();
  await unanswered[0].abort().catch(()=>{});
- await apply.click();
+ await page.getByRole('button',{name:'Retry playback',exact:true}).click();
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
 });
 
@@ -898,6 +905,22 @@ test('music library tags and decoded audio queue playback',async({page,browserNa
   await expect.poll(async()=> (await page.request.get(session.url)).status()).toBe(404);
  }
 
+ await page.clock.install();
+ let stalledStart:Route|undefined;
+ await page.route('**/api/v1/items/'+tracks[0].id+'/playback',route=>{stalledStart=route;},{times:1});
+ await page.getByRole('button',{name:'Play queue from here',exact:true}).first().click();
+ await expect.poll(()=>!!stalledStart).toBe(true);
+ await page.clock.fastForward(120001);
+ await expect(page.getByRole('alert')).toHaveText('Playback preparation timed out. Try again.');
+ await stalledStart?.abort().catch(()=>{});
+ const retried=page.waitForRequest(r=>r.method()==='POST'&&r.url().endsWith('/items/'+tracks[0].id+'/playback'));
+ await page.getByRole('button',{name:'Retry playback',exact:true}).click();
+ await retried;
+ await expect(page.locator('.player h2')).toHaveText('First track');
+ await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.currentTime)).toBeGreaterThan(.25);
+
+ await player.evaluate(async(a:HTMLAudioElement)=>{a.currentTime=a.duration-.15;await a.play();});
+ await expect(page.locator('.player h2')).toHaveText('Second track');
 });
 
 // Keep new media-library scenarios after the original TV-only fixture workflows.

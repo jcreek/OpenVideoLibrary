@@ -1874,3 +1874,15 @@ Independent review found no blocking issue in the POST change. An unanswered
 probe remains open. Music can retry by reopening the track. When a session
 commits but its response is lost, the server idle reaper still handles cleanup.
 Rust and SSH harness sources match the preceding N100 evidence.
+
+## Media probe deadline and playback retry
+
+The frontend aborts media inspection after 30 seconds and cancels an active
+inspection when the player closes or changes title. Retry playback repeats
+inspection if needed or resumes preparation at the position previously
+requested. In Chromium, Firefox and Playwright WebKit, regressions verify video
+probe and creation timeout recovery, plus retrying the same music track after
+a creation timeout and advancing its queue. Full local verification passed,
+including all 72 browser cases and the Nginx drill. Independent review found
+no blocking issue after the test assertions were strengthened. Rust and SSH
+harness sources match the prior N100 evidence.
