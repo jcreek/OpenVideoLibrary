@@ -19,8 +19,9 @@ and those documents together as work is accepted.
   concurrency, cancellation and shutdown. Add behavioral regressions for defects.
 - [x] Flag overlapping registered roots inherited from older databases,
   including offline mounts. Local regression and review passed.
-- [ ] Repeat the N100 matrix for the startup diagnostic and playback claim deadline. SSH reported no
-  route to host before staging; restore connectivity to rerun it.
+- [x] Repeat the N100 matrix for the startup diagnostic and playback claim
+  deadline. All eight checks passed after SSH connectivity returned. See
+  `docs/validation-n100-progress-retention.json`.
 - [x] Detect session expiry when initial direct/audio/native-HLS media loading
   fails before any progress API request can expose the 401 (22 November).
   Bounded, single-flight checks and 12 new browser cases pass in the full
@@ -32,15 +33,16 @@ and those documents together as work is accepted.
   including music queue advancement.
 - [x] Recover stream slots after a lost playback creation response. An
   unclaimed HLS session expires after at most 30 seconds. Slot and workspace
-  recovery passed locally; see the pending N100 check above.
+  recovery passed locally and over SSH on the N100.
 - [x] Keep current playback preparation usable when a queue cursor update
   fails or stalls. Verified in Chromium, Firefox and Playwright WebKit.
 - [ ] Measure the 10-second progress-save timeout during N100 scanning.
 - [x] Verify cancellation during cold hardware detection. The simulated QSV
   probe is reaped and the workspace removed while the server stays running.
-- [ ] Close documented regression gaps for login/reset races, maintenance
-  pruning, delayed subtitle response bodies, stale-account responses,
-  double-submit and status-check races.
+- [x] Verify scheduled pruning of expired progress ordering metadata while
+  preserving saved progress and active-client sequence protection.
+- [ ] Close documented regression gaps for login/reset races, delayed subtitle
+  response bodies, stale-account responses, double-submit and status-check races.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.

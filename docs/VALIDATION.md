@@ -1955,3 +1955,26 @@ The full local suite passed, including all 72 browser cases and the Nginx
 drill. After review narrowed the fault wrapper and made PID sampling robust,
 the final fault test, formatting and Clippy checks passed again. N100 SSH
 still returned no route to host. No files were staged for that run.
+
+## Scheduled progress ordering retention
+
+The API regression writes progress from two clients, ages one ordering row
+past one day, then advances the Tokio scheduler through the real background
+maintenance tick. It verifies the old row is deleted, the saved position
+survives, and an older write from the current client is still rejected.
+The wall-clock age is seeded separately from the scheduler clock.
+
+Full local verification passed with 72 browser cases and the Nginx drill.
+Independent review found no blocking issue.
+
+SSH connectivity returned. All eight checks passed on backend source
+`f2c37672…`, including the legacy root diagnostic, unclaimed HLS cleanup,
+cold detection cancellation and maintenance pruning regressions. The N100
+results cover standard Rust tests, 20 explicit CPU media tests, and separate
+physical VAAPI SDR and HDR tests with the isolated driver. See
+`validation-n100-progress-retention.json`. This run did not measure progress
+write latency during a scan.
+
+The documented standalone `hdr_driver_rejection` test also passed on the N100
+with both driver overrides cleared. It verifies that the installed driver is
+rejected when its decoded HDR probe returns black.

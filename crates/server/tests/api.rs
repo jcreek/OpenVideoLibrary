@@ -267,6 +267,79 @@ async fn authorization_ranges_lists_revocation_and_csrf() {
     app.shutdown().await;
 }
 #[tokio::test]
+async fn background_prunes_old_progress_order_without_losing_progress() {
+    let root = TempDir::new().unwrap();
+    let (app, router, token) = setup(&root).await;
+    let item = add_media(&app, root.path()).await;
+    let url = format!("/api/v1/items/{item}/progress");
+    for (client, position) in [("old-tab", 10), ("current-tab", 20)] {
+        let (status, body) = request(
+            &router,
+            "PUT",
+            &url,
+            Some(&token),
+            Some(json!({"Position":position,"Watched":false,"Client":client,"Sequence":2})),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["applied"], true);
+    }
+    app.db
+        .call(move |c| {
+            assert_eq!(
+                c.execute(
+                    "UPDATE ovl_progress_order SET updated=? WHERE item_id=? AND client='old-tab'",
+                    (auth::now() - 86401, item),
+                )?,
+                1
+            );
+            Ok(())
+        })
+        .await
+        .unwrap();
+
+    // Advance only the scheduler. Retention still uses the seeded wall-clock ages.
+    tokio::time::pause();
+    app.background();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let old_exists: bool = app.db.call(move |c| Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM ovl_progress_order WHERE item_id=? AND client='old-tab')",
+                [item], |row| row.get(0),
+            )?)).await.unwrap();
+            if !old_exists {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("maintenance did not prune the old progress order");
+
+    let (status, items) = request(
+        &router,
+        "GET",
+        "/api/v1/items?q=Example",
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(items[0]["position"], 20.0);
+    let (status, body) = request(
+        &router,
+        "PUT",
+        &url,
+        Some(&token),
+        Some(json!({"Position":1,"Watched":true,"Client":"current-tab","Sequence":1})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["applied"], false, "fresh ordering state was lost");
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn progress_ignores_an_older_write_from_the_same_client() {
     let root = TempDir::new().unwrap();
     let (app, router, token) = setup(&root).await;
