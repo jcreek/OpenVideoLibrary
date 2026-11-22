@@ -11,6 +11,7 @@ let playerCleanup:Promise<void>=Promise.resolve();
 let pendingPlayback:Promise<void>=Promise.resolve();
 let mediaAuthCheck:AbortController|undefined;
 let mediaProbe:AbortController|undefined;
+let captionRequest:AbortController|undefined;
 let retryPlaybackPosition:number|undefined;
 let frameRequestedAt=0,waitingAt=0,seekRequestedAt=0;
 let savedLists:MediaListSummary[]=[],activeList:MediaList|null=null,playingQueue:MediaList|null=null,newListName='',newListKind:'collection'|'playlist'|'queue'='playlist',targetListID='',playbackReason='';
@@ -149,10 +150,15 @@ async function save(){
  }
 }
 function stopPlayer(){
+ captionRequest?.abort();captionRequest=undefined;
  mediaProbe?.abort();mediaProbe=undefined;retryPlaybackPosition=undefined;
  mediaAuthCheck?.abort();mediaAuthCheck=undefined;
  transition=true;hls?.destroy();hls=undefined;
- if(video){video.pause();video.removeAttribute('src');video.load();}
+ if(video){
+  const track=video.querySelector('track');
+  if(track){track.track.mode='disabled';track.removeAttribute('src');}
+  video.pause();video.removeAttribute('src');video.load();
+ }
  const old=session;session='';
  if(captionURL){URL.revokeObjectURL(captionURL);captionURL='';}
  // Bounded here, so a DELETE that never answers does not stay in the chain and delay every later start.
@@ -235,7 +241,52 @@ async function start(position:number,generation=++playerGeneration){
   transition=false;if(subtitle.startsWith('text:')||subtitle==='external')await captions(generation);
  }finally{if(generation===playerGeneration){busy=false;transition=false;}}
 }
-async function captions(generation=playerGeneration){if(!selected)return;const offset=startOffset,owner=account;const r=await fetch('/api/v1/items/'+selected.id+'/subtitles',{method:'POST',headers:{'Content-Type':'application/json','X-OVL-Request':'1'},body:JSON.stringify({Index:subtitle==='external'?0:Number(subtitle.slice(5)),External:subtitle==='external'})}).catch(staleFailure(owner));if(owner!==account)return;if(r.status===401){if(expire())throw new ApiError(sessionEnded,401);}if(!r.ok){const failure=await r.json().catch(staleFailure(owner));if(owner!==account)throw new StaleAccount();throw Error(failure.error);}let vtt=await r.text().catch(staleFailure(owner));if(generation!==playerGeneration)return;if(offset){vtt=vtt.replace(/(\d{2,}):(\d{2}):(\d{2})\.(\d{3})/g,(_all,h,m,s,ms)=>{const t=Math.max(0,(Number(h)*3600+Number(m)*60+Number(s))*1000+Number(ms)-offset*1000);return String(Math.floor(t/3600000)).padStart(2,'0')+':'+String(Math.floor(t/60000)%60).padStart(2,'0')+':'+String(Math.floor(t/1000)%60).padStart(2,'0')+'.'+String(Math.floor(t)%1000).padStart(3,'0');});}if(captionURL)URL.revokeObjectURL(captionURL);captionURL=URL.createObjectURL(new Blob([vtt],{type:'text/vtt'}));await tick();if(generation!==playerGeneration)return;const track=video.querySelector('track');if(track){track.src=captionURL;track.track.mode='showing';}}
+async function captions(generation:number){
+ const item=selected,element=video,offset=startOffset,owner=account;
+ if(!item||!element)return;
+ const controller=new AbortController();
+ captionRequest=controller;
+ const current=()=>generation===playerGeneration&&owner===account&&captionRequest===controller;
+ const timer=setTimeout(()=>controller.abort(),30000);
+ try{
+  const external=subtitle==='external';
+  const response=await fetch('/api/v1/items/'+item.id+'/subtitles',{
+   method:'POST',headers:{'Content-Type':'application/json','X-OVL-Request':'1'},
+   body:JSON.stringify({Index:external?0:Number(subtitle.slice(5)),External:external}),
+   signal:controller.signal
+  });
+  if(!current())return;
+  if(response.status===401&&expire())return;
+  if(!response.ok){
+   const failure=await response.json();
+   if(current())throw Error(failure.error||'Subtitles could not be loaded.');
+   return;
+  }
+  let vtt=await response.text();
+  if(!current())return;
+  if(offset)vtt=vtt.replace(/(\d{2,}):(\d{2}):(\d{2})\.(\d{3})/g,(_all,h,m,s,ms)=>{
+   const t=Math.max(0,(Number(h)*3600+Number(m)*60+Number(s))*1000+Number(ms)-offset*1000);
+   return [Math.floor(t/3600000),Math.floor(t/60000)%60,Math.floor(t/1000)%60]
+    .map(part=>String(part).padStart(2,'0')).join(':')+'.'+String(Math.floor(t)%1000).padStart(3,'0');
+  });
+  await tick();
+  if(!current())return;
+  const track=element.querySelector('track');
+  if(track){
+   if(captionURL)URL.revokeObjectURL(captionURL);
+   captionURL=URL.createObjectURL(new Blob([vtt],{type:'text/vtt'}));
+   track.src=captionURL;
+   track.track.mode='showing';
+  }
+ }catch(error){
+  if(!current())return;
+  if(controller.signal.aborted)throw Error('Subtitle loading timed out. Try applying playback settings again.');
+  throw error;
+ }finally{
+  clearTimeout(timer);
+  if(captionRequest===controller)captionRequest=undefined;
+ }
+}
 // Native media elements do not expose an HTTP status. A failed initial load can
 // precede metadata and every progress save, so check the session explicitly.
 // Do not fetch media again: /me is small, and only a 401 may end the session.

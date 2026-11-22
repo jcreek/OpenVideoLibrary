@@ -41,8 +41,10 @@ and those documents together as work is accepted.
   probe is reaped and the workspace removed while the server stays running.
 - [x] Verify scheduled pruning of expired progress ordering metadata while
   preserving saved progress and active-client sequence protection.
-- [ ] Close documented regression gaps for login/reset races, delayed subtitle
-  response bodies, stale-account responses, double-submit and status-check races.
+- [x] Bound subtitle fetches and discard delayed subtitle success and error
+  bodies after a title change. Verify track cleanup and timeout recovery.
+- [ ] Close documented regression gaps for login/reset races, stale-account
+  responses, double-submit and status-check races.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.

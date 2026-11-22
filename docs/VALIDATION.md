@@ -1978,3 +1978,22 @@ write latency during a scan.
 The documented standalone `hdr_driver_rejection` test also passed on the N100
 with both driver overrides cleared. It verifies that the installed driver is
 rejected when its decoded HDR probe returns black.
+
+## Subtitle request lifetime
+
+The web player cancels the previous subtitle request on teardown and bounds
+the fetch and body read to 30 seconds. It also disables the existing text
+track, removes its source, and revokes the blob URL. Account and player
+generation checks prevent obsolete results from changing the player.
+
+The browser regression verifies a loaded track clears, a held request times
+out while playback controls recover, and old success and error bodies cannot
+affect the next title even if a body reader resolves after abort. The existing
+current-request 401 regression still applies. The delayed-body cases switch
+titles within the same account. Independent review found no blocking issues.
+
+The first local run passed the non-browser checks but used an earlier frontend
+bundle for the new track-cleanup assertion. After rebuilding, all three
+focused engine checks and all 72 cases in a full browser rerun passed.
+The Nginx drill passed on the final bundle. The Rust source and SSH harness
+match the existing N100 evidence.

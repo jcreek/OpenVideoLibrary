@@ -743,6 +743,69 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  await stalledProbe?.abort().catch(()=>{});
  await page.getByRole('button',{name:'Retry playback',exact:true}).click();
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
+ const subtitleURL='**/api/v1/items/'+items[0].id+'/subtitles';
+ const caption={status:200,contentType:'text/vtt',body:'WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nOld title\n'};
+ const applyCaptions=async()=>{
+  await page.getByLabel('Subtitles',{exact:true}).selectOption('external');
+  await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+ };
+ await page.route(subtitleURL,route=>route.fulfill(caption),{times:1});
+ await applyCaptions();
+ await expect(page.locator('video track')).toHaveAttribute('src',/^blob:/);
+ await second.click();
+ await expect(page.locator('.player h2')).toHaveText(items[1].title);
+ await expect(page.locator('video track')).not.toHaveAttribute('src',/^blob:/);
+ await expect.poll(()=>page.locator('video track').evaluate((track:HTMLTrackElement)=>track.track.mode)).toBe('disabled');
+ await first.click();
+ await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
+
+ let stalledSubtitle:Route|undefined;
+ await page.route(subtitleURL,route=>{stalledSubtitle=route;},{times:1});
+ await applyCaptions();
+ await expect.poll(()=>!!stalledSubtitle).toBe(true);
+ await page.clock.fastForward(30001);
+ await expect(page.getByRole('alert')).toHaveText('Subtitle loading timed out. Try applying playback settings again.');
+ await expect(page.getByRole('button',{name:'Apply playback settings',exact:true})).toBeEnabled();
+ await stalledSubtitle?.abort().catch(()=>{});
+ // Hold the body reader after headers, including after abort, to exercise
+ // cancellation and the stale-response guard independently.
+ await page.evaluate(()=>{
+  const fetchOriginal=window.fetch;
+  window.fetch=async(input,init)=>{
+   const response=await fetchOriginal(input,init);
+   if(typeof input==='string'&&input.endsWith('/subtitles')){
+    const method=response.ok?'text':'json';
+    const read=response[method].bind(response);
+    Object.defineProperty(response,method,{value:async()=>{
+     const value=await read();
+     document.body.dataset.subtitleReading=method;
+     init?.signal?.addEventListener('abort',()=>{document.body.dataset.subtitleAborted='true';},{once:true});
+     await new Promise<void>(resolve=>document.addEventListener('release-subtitle-body',()=>resolve(),{once:true}));
+     return value;
+    }});
+   }
+   return response;
+  };
+ });
+ for(const success of [true,false]){
+  await page.evaluate(()=>{delete document.body.dataset.subtitleReading;delete document.body.dataset.subtitleAborted;});
+  await page.route(subtitleURL,route=>success
+   ?route.fulfill(caption)
+   :route.fulfill({status:502,json:{error:'Old subtitle error'}}),{times:1});
+  await applyCaptions();
+  await expect(page.locator('body')).toHaveAttribute('data-subtitle-reading',success?'text':'json');
+  await second.click();
+  await expect(page.locator('.player h2')).toHaveText(items[1].title);
+  await expect(page.locator('body')).toHaveAttribute('data-subtitle-aborted','true');
+  await page.evaluate(async()=>{
+   document.dispatchEvent(new Event('release-subtitle-body'));
+   await new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())));
+  });
+  await expect(page.locator('video track')).not.toHaveAttribute('src',/^blob:/);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await first.click();
+  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
+ }
  let releaseSave!:()=>void,saveStarted!:()=>void;
  const saveGate=new Promise<void>(r=>releaseSave=r),saveWaiting=new Promise<void>(r=>saveStarted=r);
  await page.route('**/api/v1/items/'+items[0].id+'/progress',async route=>{if(route.request().method()==='PUT'){saveStarted();await saveGate;}await route.continue();});
