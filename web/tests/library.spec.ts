@@ -883,3 +883,88 @@ test('music library tags and decoded audio queue playback',async({page,browserNa
  }
 
 });
+
+// Keep new media-library scenarios after the original TV-only fixture workflows.
+for(const kind of ['video','music','native HLS'] as const){
+ test('initial '+kind+' media failure detects an expired session',async({page})=>{
+  const headers={'X-OVL-Request':'1'};
+  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+  await signIn(page);
+  const folder=kind==='music'?music:media,libraryKind=kind==='music'?'music':'tv';
+  let libraries=await (await page.request.get('/api/v1/libraries')).json();
+  if(!libraries.some((l:{kind:string})=>l.kind===libraryKind)){
+   expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Initial failure '+kind,Path:folder,Kind:libraryKind}})).status()).toBe(201);
+   libraries=await (await page.request.get('/api/v1/libraries')).json();
+  }
+  await page.request.post('/api/v1/scan',{headers});
+  await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+  const libraryID=libraries.find((l:{kind:string})=>l.kind===libraryKind).id;
+  const item=(await (await page.request.get('/api/v1/items?library='+libraryID)).json())[0];
+  // Force the native fallback, including on engines where HLS normally uses MSE.
+  if(kind==='native HLS')await page.addInitScript(()=>{
+   Object.defineProperty(window,'MediaSource',{value:undefined,configurable:true});
+   Object.defineProperty(window,'ManagedMediaSource',{value:undefined,configurable:true});
+   Object.defineProperty(window,'WebKitMediaSource',{value:undefined,configurable:true});
+  });
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  // Direct mode allocates no server session. The synthetic native playlist response
+  // exercises the native element's error path without leaving a transcoder behind.
+  await page.route('**/api/v1/items/'+item.id+'/playback',async route=>{
+   const request=route.request().postDataJSON();
+   const response=await route.fetch({postData:{...request,Mode:'direct'}});
+   expect(response.status()).toBe(200);
+   const playback=await response.json();
+   if(kind==='native HLS'){playback.mode='remux';playback.url='/api/v1/playback/native-expiry/master.m3u8';}
+   await route.fulfill({response,json:playback});
+  });
+  const mediaURL=kind==='native HLS'?'**/api/v1/playback/native-expiry/master.m3u8':'**/api/v1/items/'+item.id+'/file';
+  let rejected=0,checks=0,progress=0;
+  page.on('request',r=>{const u=new URL(r.url());if(u.pathname==='/api/v1/me')checks++;if(u.pathname.endsWith('/progress'))progress++;});
+  await page.route(mediaURL,async route=>{
+   if(kind==='native HLS')await expect(page.locator('video')).toHaveAttribute('src','/api/v1/playback/native-expiry/master.m3u8');
+   if(!rejected++)expect((await page.request.post('/api/v1/logout',{headers})).status()).toBe(200);
+   await route.fulfill({status:401,contentType:'text/plain',body:'authentication required'});
+  });
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+  await expect(page.getByRole('heading',{name:'Welcome back.'})).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText('Your session has ended. Sign in again.');
+  expect(rejected).toBeGreaterThan(0);expect(checks).toBe(1);expect(progress).toBe(0);
+  await expect(page.locator('video,audio')).toHaveCount(0);
+ });
+}
+
+test('media errors coalesce bounded session checks and retain valid accounts',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ if(!(await (await page.request.get('/api/v1/libraries')).json()).some((l:{kind:string})=>l.kind==='tv'))expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Media errors TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const libraries=await (await page.request.get('/api/v1/libraries')).json();
+ const library=libraries.find((l:{kind:string})=>l.kind==='tv');
+ const item=(await (await page.request.get('/api/v1/items?library='+library.id)).json())[0];
+ await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ await page.getByRole('button',{name:'All media',exact:true}).click();
+ await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+ await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
+ await page.clock.install();
+ const checks:Route[]=[];await page.route('**/api/v1/me',route=>{checks.push(route);});
+ const fail=()=>page.locator('video').evaluate(v=>{v.dispatchEvent(new Event('error'));});
+ try{
+  await fail();await expect.poll(()=>checks.length).toBe(1);
+  await fail();await fail();expect(checks.length).toBe(1);
+  // A stuck status check releases its admission slot after ten seconds.
+  await page.clock.runFor(10001);
+  await fail();await expect.poll(()=>checks.length).toBe(2);
+  await checks[1].fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'busy'})});
+  await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveText('This media could not be played. Try transcoding.');
+  // Closing aborts a pending check; its later 401 must not expire the account.
+  // The previous response may still be settling. Repeated errors coalesce once
+  // this third check starts, so wait for that observable request boundary.
+  await expect.poll(async()=>{await fail();return checks.length;}).toBe(3);
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+  await checks[2].fulfill({status:401,contentType:'application/json',body:'{}'}).catch(()=>{});
+  await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
+ }finally{await page.unrouteAll({behavior:'ignoreErrors'});}
+});

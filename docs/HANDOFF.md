@@ -1,6 +1,6 @@
 # OpenVideoLibrary migration handoff
 
-Updated 17 November 2026 (unowned workspace and artwork cleanup). This file records the handoff
+Updated 22 November 2026 (native media-load expiry continuation). This file records the handoff
 for agents resuming work. Read AGENTS.md, STATUS.md, PARITY.md,
 VALIDATION.md, BENCHMARKS.md, ROLLOUT.md, ADR-001-rust.md and openapi.json
 before changing code or making acceptance claims.
@@ -128,7 +128,7 @@ needs a read-only fixture mount.
   See `validation-nginx-n100-retained.json`. Older amd64/arm64 image
   smoke evidence applies to its recorded source only.
 
-## Stopping point (13 November 2026)
+## Historical stopping point (13 November 2026)
 
 The user chose to stop here. Every remaining item below needs something
 from the user that is not available now:
@@ -143,7 +143,8 @@ from the user that is not available now:
 
 There is no real HDR content. Self-contained work that needs none of these
 is still possible: more generated-corpus coverage and the next
-benchmark-harness steps. Ask the user before resuming.
+benchmark-harness steps. The user authorized resuming on 22 November; see
+the continuation section and root `todo.md`.
 
 ## Review stack (13 November 2026)
 
@@ -727,3 +728,17 @@ openapi.json and regenerate frontend types. No Go source or Go build
 jobs belong in the Rust repository. Jellyfin API compatibility and loading
 Jellyfin plugin binaries are outside scope. Follow AGENTS.md for independent
 review and update STATUS, PARITY and VALIDATION when evidence changes.
+
+## Continuation — 22 November 2026
+
+Work resumed at the user's request. Use root `todo.md` as the outstanding-work
+checklist and update it as acceptance changes. The native media-load expiry gap
+is closed by bounded session checks and multi-engine regressions. Full local
+verification passed (72 browser cases), along with all eight isolated N100
+backend checks. See VALIDATION.md and `validation-*-media-expiry.json` for
+source identities and limits. The work is on local branch
+`fix/native-media-session-expiry`; no push or hosted workflow was run. The historical expiry limitation
+above describes the earlier source. Stale image/browser status paragraphs in
+STATUS, LOCAL-VERIFICATION, ROLLOUT and PARITY were reconciled against recorded
+snapshot evidence. Production deployment, physical-device and broader parity
+acceptance remain outstanding.

@@ -58,11 +58,16 @@ after a trial queue edit. The default mode uses one Rust binary throughout.
 The two-binary mode passed on the disposable N100 fixture. Production TLS,
 cutover and the read-only production media mount remain unverified.
 
-The Docker Desktop VM had zero free space at the last check. No images,
-volumes or build caches were deleted. For current-source image acceptance,
-provide more Docker storage or an isolated Docker builder and runtime with
-adequate space. Build and test each platform separately, using disposable
-tags and keeping the media fixture mounted read-only:
+Early Docker builds exhausted storage. An explicitly authorized build-cache
+prune later enabled the 12 November arm64 native and amd64 emulated image
+smokes. See VALIDATION.md for their exact source identities, the later arm64
+read-only test correction and the unrerun amd64 correction. Later source
+changes still need fresh image acceptance. Check storage before rebuilding
+and obtain dedicated storage or another authorized builder when needed.
+A 22 November cached-container check again reported zero free Docker storage,
+so fresh builds need dedicated storage or another authorized builder.
+Do not delete unrelated images, volumes or caches. Build and test each
+platform separately, using disposable tags and read-only media fixtures:
 
 ```sh
 docker buildx build --platform linux/amd64 --load -t ovl-acceptance:amd64 .

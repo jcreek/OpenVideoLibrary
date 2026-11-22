@@ -2,8 +2,9 @@
 
 Target: Jellyfin **v12.4**, published 26 October 2026. GitHub release and Docker
 manifest were checked directly on 9 November 2026; see `jellyfin-baseline.json`.
-The immutable image is pinned in `bench/jellyfin.compose.yaml`. It has not been
-pulled or benchmarked in this Rust migration.
+The immutable image is pinned in `bench/jellyfin.compose.yaml`. The pinned container comparison remains unrun. Native extracted Jellyfin
+and Rust diagnostics have been measured on the N100; see BENCHMARKS.md for
+workload equivalence limits and remaining production acceptance.
 
 Statuses describe the Rust application only: **verified** means the named local
 automated scenario passed, **implemented** means code exists without that external
@@ -12,7 +13,7 @@ A locally verified slice does not imply parity with every Jellyfin behavior.
 
 | Area | Rust status | Acceptance / remaining gap |
 | --- | --- | --- |
-| Setup, login, logout, cookies, password hashing, sessions | Verified slice | API tests: CSRF, account migration, session revocation; external review pending |
+| Setup, login, logout, cookies, password hashing, sessions | Verified slice | API tests: CSRF, account migration, session revocation; initial direct/audio/native-HLS expiry and bounded session-check browser regressions (`validation-browser-media-expiry.json`); external security review pending |
 | Users and per-library access | Verified slice | API tests: viewer isolation and grant revocation; parental controls missing |
 | Library scans and incremental updates | Verified slice | API tests: NFO import, existing metadata and unavailable-root preservation; filesystem watching missing |
 | Movies/TV, series and seasons | Verified slice | Browse/search API tests and browser workflow; editions/extras/versions missing |
@@ -28,7 +29,7 @@ A locally verified slice does not imply parity with every Jellyfin behavior.
 | Hardware HDR tone mapping | Verified slice | Opt-in VAAPI limited-range HDR10; N100 calibrated multi-frame picture/seek/audio/API tests with isolated full driver; installed black-output driver rejected. HLG/Dolby Vision, broader visual corpus, devices and container GPU acceptance pending; see HDR.md |
 | Personal collections and ordered playlists | Verified slice | API ordering/ownership/conflicts plus browser persistence; shared/smart collections missing |
 | Persistent playback queues | Verified slice | Atomic cursor conflicts, offline/revoked-entry preservation and restart tested on N100; twelve local Chrome/Firefox/WebKit cases passed, plus four full Chromium cases; delayed lifecycle operations covered; queue add keeps the clicked title during in-flight requests (`validation-browser-queue-repeats.json`); broader session coordination missing |
-| Backup/restore and rollback | Verified slice | Live WAL snapshot preserves list expansion and revokes restored sessions; deployment drill pending |
+| Backup/restore and rollback | Verified slice | Live WAL snapshot preserves list expansion and revokes restored sessions; disposable native Nginx and retained-binary snapshot rollback verified, production cutover pending |
 | Desktop web | Partial | Automated browser results recorded separately; accessibility and larger codec/device matrix pending |
 | Mobile web | Partial | Responsive UI exists; real iOS/Android acceptance pending |
 | Native mobile/TV apps | Missing | Later clients; existing Jellyfin apps are explicitly unsupported |
@@ -40,7 +41,7 @@ A locally verified slice does not imply parity with every Jellyfin behavior.
 | Session/device management, synchronized playback | Missing | Concurrent client lifecycle and permission tests |
 | Parental rules, ratings and per-user preferences | Missing | Enforce on every browse, list and media path |
 | Tasks, notifications, reporting and administration | Partial | Bounded scans and structured logs; richer scheduling/dashboard/reporting pending |
-| Deployment and platform packaging | Implemented | Disposable N100 native Nginx/TLS, live restore and same-binary data rollback pass; Linux amd64/ARM64 CI smoke passed at 97bc011; retained-binary snapshot rollback passed on the N100; current Linux amd64/arm64 images smoke-tested locally (`validation-image-*-current.json`; amd64 under emulation); production mount/TLS pending |
+| Deployment and platform packaging | Implemented | Disposable N100 native Nginx/TLS, live restore and same-binary data rollback pass; Linux amd64/ARM64 CI smoke passed at 97bc011; retained-binary snapshot rollback passed on the N100; 12 November Linux amd64/arm64 image snapshots smoke-tested locally (`validation-image-*-current.json`; amd64 under emulation); production mount/TLS pending |
 | Plugin-equivalent integrations | Missing | Explicit selection required before implementation; no .NET binary loading |
 
 ## Plugin capability candidates (unselected)

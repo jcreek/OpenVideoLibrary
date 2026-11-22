@@ -1800,3 +1800,65 @@ directory.
   - an unreadable `transcodes/` can log twice per minute;
   - `Swept.failed` counts failed removals, not failed inspections, which are
     only logged.
+
+## Initial native media-load session expiry — 2026-11-22
+
+A failed first direct-video, music or native-HLS load could leave an expired
+account signed in. Native media elements do not expose HTTP status, and before
+metadata loads no progress request runs to reveal the 401.
+
+Both media elements now request `/api/v1/me` on a playback error. Only a 401
+ends the account; codec, media, network and non-401 API failures retain the
+ordinary playback error. The check is single-flight, aborts after ten seconds,
+and is aborted on player cleanup/account reset. Existing account-generation
+checks reject stale responses. Successful playback adds no authentication
+request, and the check does not read media again. No public API types changed.
+
+Four new scenarios run across Chromium, Firefox and Playwright WebKit:
+
+- initial video failure after server logout;
+- initial music failure after server logout;
+- native-HLS fallback failure after server logout, with all MSE aliases
+  disabled and the element's playlist URL asserted;
+- duplicate-error coalescing, ten-second abort/re-admission, non-401 retention
+  and cancellation on close.
+
+The expiry scenarios assert no progress write was needed to detect the expiry.
+The native-HLS response is deliberately synthetic and allocates no transcoder;
+it tests authentication recovery, not native-HLS codec/device acceptance.
+
+Verification:
+
+- Full `make verify-local` passed after the test corrections: npm ci/check/build,
+  Rust format and Clippy (all targets and all features), 6 unit tests, 49 API
+  tests, socket shutdown, 39 Python regressions, generated-type consistency,
+  benchmark crate checks, 19 explicit ignored CPU tests, all 72 browser cases
+  and the cached-image Nginx/TLS backup/restore drill.
+- All eight isolated N100 SSH checks passed, including the 19 CPU tests and
+  separate physical VAAPI SDR and HDR10 tests with the isolated full driver.
+  The separate known-broken installed-driver rejection also passed with
+  process overrides cleared. Rust/scripts source hash remains `3121f0af…`;
+  these backend checks do not
+  execute the changed frontend.
+- Evidence: `validation-media-expiry-local.json`,
+  `validation-browser-media-expiry.json`, `validation-nginx-media-expiry.json`
+  and `validation-n100-media-expiry.json`. The browser/local reports pin the
+  frontend/test source hash and record engine/tool versions.
+- The first full attempt had 66 browser passes and six failures. Three were
+  new watched-label-dependent selectors; three were original TV-only tests
+  encountering the music library registered by the new scenario. Exact-title
+  selectors and placing new scenarios after the original workflows fixed the
+  fixture interference. No old test was skipped or weakened. The subsequent
+  full 72-case run passed.
+- Independent adversarial review required a native-HLS MSE-alias/src assertion
+  and explicit response-settlement polling. Both were fixed; follow-up review
+  found no blocking code/test issue.
+
+Linux browser checks remain unrun because the N100 lacks Node/Playwright.
+Physical mobile/TV, other GPUs/HDR formats, new container-image builds,
+production cutover and performance benchmarks were not certified by this
+increment. On 22 November, `docker run --rm --pull=never busybox:latest df -h /`
+reported a 15.6 GiB filesystem at 100% with zero available space. Fresh image
+builds were therefore not attempted; more dedicated Docker storage or an
+authorized builder is required. No images, volumes or build caches were deleted.
+Existing image reports remain tied to their recorded snapshots.

@@ -64,15 +64,25 @@ docker buildx build --platform linux/arm64 --load -t ovl:acceptance-arm64 .
 python3 scripts/test_container.py --image ovl:acceptance-arm64 --output test-results/image-arm64.json
 ```
 
-The local Docker VM is currently full, and the N100 has no usable isolated
-container runtime. Fresh image acceptance therefore needs additional dedicated
-Docker storage or another authorized local Linux runtime. Do not delete unrelated
-images, volumes or data to make room. Earlier native Linux CI image results apply
-only to their recorded source. No automatic hosted replacement will be started.
+The recorded 12 November image builds passed arm64 native and amd64 emulated
+smoke checks after an explicitly authorized build-cache prune. The amd64 image's
+binary also passed a native N100 smoke. These apply only to the source identities
+in [VALIDATION](VALIDATION.md#current-linux-images--2026-11-12), which also records
+the later arm64 read-only test correction and the unrerun amd64 check. Later source
+changes require fresh image acceptance. Check available dedicated Docker storage
+before rebuilding; do not delete unrelated images, volumes or data. The N100 test
+account still needs an authorized runtime for container and GPU-in-container runs.
+On 22 November, a cached BusyBox `df -h /` check again reported zero free
+space (15.6 GiB, 100% used). Fresh builds currently need dedicated storage
+or another authorized builder; nothing was pruned for this continuation.
+No automatic hosted replacement will be started.
 
-## Outstanding browser failure
+## Historical browser failure
 
-The last hosted run at `9572feb` passed both image jobs but failed one Chromium
-queue workflow (eight browser cases passed); its Nginx step was not reached.
-The failure remains open. A deterministic delayed-player regression is in
-progress locally; disabling hosted workflows does not remove or waive that check.
+The hosted run at `9572feb` failed one Chromium queue workflow and did not reach
+Nginx. Later player-lifecycle and queue-capture fixes have local multi-engine
+regression evidence in [VALIDATION](VALIDATION.md). The latest recorded full
+local run before this continuation passed 60 browser cases and Nginx on
+17 November; see "Unowned workspaces and artwork downloads" there. This does
+not retroactively pass the failed hosted run or certify Linux browsers and
+physical mobile devices. Run the current local suite for each increment.

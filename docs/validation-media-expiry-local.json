@@ -1,0 +1,57 @@
+{
+  "recorded_utc": "2026-11-22T19:38:13.581289+00:00",
+  "host": "macOS-26.5-arm64-arm-64bit",
+  "source": {
+    "sha256": "73cad6c20d96ef015ba6d6d92c4fbdc7ec414a87c5c8d1df6f7052b972fb20e7",
+    "scope": "web/src, web/tests, package manifests and Playwright config; framed path and content-hash records"
+  },
+  "command": "make verify-local",
+  "prerequisites": "FFmpeg/FFprobe on PATH, installed Playwright engines, PLAYWRIGHT_CHROMIUM_CHANNEL=chromium, cached OVL_NGINX_IMAGE",
+  "tools": {
+    "node": "v22.22.0",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)",
+    "ffmpeg": "ffmpeg version 6.0 Copyright (c) 2000-2023 the FFmpeg developers",
+    "ffprobe": "ffprobe version 4.4-tessus  https://evermeet.cx/ffmpeg/  Copyright (c) 2007-2021 the FFmpeg developers"
+  },
+  "complete": true,
+  "checks": {
+    "npm_ci": true,
+    "svelte_check": true,
+    "web_build": true,
+    "rust_fmt": true,
+    "rust_clippy_all_targets": true,
+    "rust_clippy_all_features": true,
+    "workspace_tests": {
+      "unit": 6,
+      "api": 49,
+      "socket_shutdown": 1
+    },
+    "python_regressions": 39,
+    "generated_types_consistent": true,
+    "benchmark_crate_check_and_format": true,
+    "explicit_cpu_ignored_tests": 19,
+    "browser_cases": 72,
+    "nginx_tls_backup_restore": true
+  },
+  "first_full_attempt": {
+    "stats": {
+      "startTime": "2026-11-22T19:26:53.356Z",
+      "duration": 390074.00700000004,
+      "expected": 66,
+      "skipped": 0,
+      "unexpected": 6,
+      "flaky": 0
+    },
+    "causes": [
+      "watched labels changed an accessible button name",
+      "new music library setup preceded original TV-only fixture workflows"
+    ],
+    "disposition": "Exact-title selectors and new scenarios after original workflows; full suite rerun passed"
+  },
+  "limits": [
+    "macOS desktop browser engines only; no Linux browser or physical mobile/TV acceptance",
+    "no new container-image, production cutover or performance acceptance",
+    "physical N100 GPU checks are recorded separately; backend Rust source is unchanged"
+  ]
+}

@@ -1,0 +1,172 @@
+# Outstanding work
+
+Updated 22 November 2026. This is the root checklist for the remaining Rust
+migration and Jellyfin capability roadmap. Unchecked items are incomplete or
+lack the required acceptance evidence. Completing a tested slice does not
+complete its whole capability. Work resumed on 22 November 2026 at the user’s request.
+
+Read [AGENTS.md](AGENTS.md) and [the handoff](docs/HANDOFF.md) before starting.
+Use [STATUS](docs/STATUS.md), [PARITY](docs/PARITY.md),
+[VALIDATION](docs/VALIDATION.md), [BENCHMARKS](docs/BENCHMARKS.md),
+[ROLLOUT](docs/ROLLOUT.md), [PLAYBACK](docs/PLAYBACK.md) and
+[HDR](docs/HDR.md) for contracts, evidence and limitations. Update this list
+and those documents together as work is accepted.
+
+## 1. Audit and stabilize the preview
+
+- [ ] Continue contract/reference audits for correctness, security, current
+  permissions, SQLite migration/data preservation, resource limits,
+  concurrency, cancellation and shutdown. Add behavioral regressions for defects.
+- [ ] Detect and flag overlapping library roots inherited from older databases.
+- [x] Detect session expiry when initial direct/audio/native-HLS media loading
+  fails before any progress API request can expose the 401 (22 November).
+  Bounded, single-flight checks and 12 new browser cases pass in the full
+  72-case run; see VALIDATION and `validation-browser-media-expiry.json`.
+- [ ] Provide recovery for playback starts that never answer and keep the
+  player on Preparing; account for stream slots held until idle reaping when
+  cleanup cannot reach the server.
+- [ ] Measure the 10-second progress-save timeout during N100 scanning.
+- [ ] Close documented regression gaps for login/reset races, cold hardware
+  detection cancellation, maintenance pruning, delayed subtitle response
+  bodies, stale-account responses, double-submit and status-check races.
+- [ ] Complete broader external security/provider review and accessibility
+  acceptance. Preserve endpoint-wide permission checks, including artwork,
+  subtitles, lists and existing playback sessions.
+- [ ] Resolve or explicitly accept the documented cleanup-reporting residuals:
+  duplicate unreadable-transcodes logs and removal-only `Swept.failed` counts
+  while inspection failures are logged separately.
+- [ ] Add filesystem watching and validate safe incremental reconciliation.
+  Missing, empty or replaced media mounts must preserve existing records.
+- [x] Reconcile stale image, benchmark-baseline and historical browser status
+  text in LOCAL-VERIFICATION, STATUS, ROLLOUT and PARITY against recorded
+  evidence (22 November). Source identities, emulation limits, the arm64
+  read-only test correction and unrerun amd64 correction remain explicit.
+
+Queue capture, concurrent cursor updates, unavailable/revoked entries and
+restart already have recorded coverage. They are regression obligations,
+not newly missing implementations. Multi-client coordination remains below.
+
+## 2. Complete video and audio acceptance
+
+- [ ] Implement and verify surround passthrough, including AC-3/E-AC-3 copying,
+  and audio layout/profile negotiation. Broaden sample-rate/device acceptance.
+- [ ] Complete video codec profile/level and transport/device negotiation.
+- [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
+  containers, long playback, seeking, VFR/delayed tracks and timestamp origins.
+- [ ] Improve bounded pre-roll for program-stream/MPEG-TS bitmap subtitle seeks;
+  cover VOB cell PTS discontinuities and late first DVD subpictures. Existing
+  sequential DVD burn-in is correct for its fixture but expensive at long seeks.
+- [ ] Expand subtitle fonts, languages, SSA/ASS effects, duration interpretation,
+  extended XSUB alpha/DXSA and real imagery acceptance.
+- [ ] Expand HLG/HDR10+ software coverage and real HDR10/HLG/Dolby Vision visual
+  acceptance. Existing synthetic PQ/HLG and isolated N100 HDR10 evidence do
+  not establish general HDR quality or format support.
+- [ ] Complete broader Intel decode/encode paths, HEVC, QSV and physical
+  AMD/NVIDIA acceptance. Validate hardware HDR paths and sustained quality
+  separately from CPU tests; include GPU-in-container acceptance.
+- [ ] Verify real desktop/mobile browsers and devices, codec support, audio
+  output, seeks, stalls and sustained playback. Playwright engines are separate
+  evidence from physical iOS/Android/TV devices.
+
+Generated surround downmix, legacy containers, long-file A/V seek alignment,
+bitmap subtitles and embedded-font ASS already have tested slices. Consult
+VALIDATION before extending or repeating them.
+
+## 3. Establish production performance
+
+- [ ] Finish authenticated paired 10k/100k browse/search acceptance against the
+  pinned Jellyfin v12.4 baseline, including broader search with equivalent
+  result semantics. Warm browse/exact-title diagnostics already exist.
+- [ ] Complete repeated sustained saturation and mixed scanning/streaming
+  comparisons, with explicit admission errors and concurrency budgets.
+- [ ] Run OS-cold trials on an authorized dedicated host with page-cache control.
+  Do not evict caches on the shared N100.
+- [ ] Measure LAN first decoded frame, seek latency, stalls and sustained
+  direct/remux/transcode concurrency on equivalent read-only SMB fixtures.
+- [ ] Extend paired startup diagnostics to remux, concurrency and LAN/browser
+  decoding. Use real or high-entropy media, equivalent rate control/quality
+  and metadata/background work. Current mostly-black CPU fixtures do not
+  exercise bitrate targets and use unequal encoder settings.
+- [ ] Attribute request-to-FFmpeg spawn, FFmpeg CPU and segment close-to-response
+  time. Record server and FFmpeg resources separately.
+- [ ] Record hardware, versions, source/binary identity, errors, CPU/RAM and
+  repeated-run uncertainty. Profile measured bottlenecks before optimizing.
+- [ ] Demonstrate browse/search p95 <150 ms and LAN direct first decoded frame
+  <2 s for the accepted workloads; establish remaining budgets from measurements.
+
+Existing warm loopback passes and Rust-only LAN/mixed-load diagnostics do not
+certify these production gates or a general Jellyfin speed advantage.
+
+## 4. Complete deployment acceptance
+
+- [ ] Run isolated production-host Nginx/TLS cutover, read-only media mount,
+  shutdown/process cleanup, backup/fresh restore and rollback acceptance.
+  Native disposable Nginx and retained-binary snapshot rollback already pass.
+- [ ] Run N100 containers and GPU-in-container checks after an administrator
+  provides an authorized runtime. The test account lacks a runtime and
+  rootless user namespaces are blocked.
+- [ ] Repeat platform image checks when relevant source changes invalidate prior
+  evidence. Recorded 12 November arm64 native and amd64 emulated image smoke,
+  plus native N100 amd64 binary smoke, do not certify production deployment.
+- [ ] Provision a separate read-only fixture mount for NAS and deployment tests.
+  Never substitute household media mounts or delete unrelated Docker data.
+
+## 5. Deliver subsequent parity stages
+
+Audit the complete inventory against the pinned release before claiming parity.
+
+- [ ] Finish music artwork/lyrics/formats and real-device audio acceptance;
+  extend the existing album/artist browsing, direct audio and AAC HLS slices.
+- [ ] Inventory and implement books, comics, photos, music videos and other
+  supported library types with their own clients and acceptance scenarios.
+- [ ] Add editions, extras and versions; richer discovery, filtering, metadata,
+  automated matching and provider failure-preservation behavior.
+- [ ] Add shared/smart collections, per-user preferences, ratings and parental
+  controls enforced consistently across browse, lists and media endpoints.
+- [ ] Expand scheduled tasks, administration, notifications and reporting.
+- [ ] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback.
+- [ ] Implement DVR scheduling, conflicts, retention and recovery. Require a
+  separate explicitly configured writable recording destination.
+- [ ] Implement DLNA, casting, remote control, device/session management and
+  synchronized playback with current authorization and interoperability tests.
+- [ ] Build first-party native mobile/TV clients and complete real-device tests.
+- [ ] Obtain product selection before committing to plugin-equivalent providers,
+  credentials, accounts, terms or major scope choices. Candidates remain
+  OpenSubtitles, intro/credit detection, watched-state scrobbling, LDAP/OIDC,
+  reporting, DLNA and additional metadata providers; see PARITY.
+
+Jellyfin API compatibility and loading existing Jellyfin plugin binaries are
+excluded. Rust is the chosen backend; retain Svelte and introduce no Go builds.
+
+## External prerequisites
+
+- [ ] Separate read-only N100 fixture mount and representative real media,
+  including HDR content, for NAS/visual acceptance.
+- [ ] Additional dedicated Docker storage or an authorized builder for fresh
+  images. The 22 November cached-container check reported zero free space;
+  do not delete unrelated images, volumes or caches.
+- [ ] Administrator-provided isolated container runtime for N100 container/GPU runs.
+- [ ] Separate LAN client and physical mobile/TV/other GPU devices as required.
+- [ ] Dedicated authorized host/page-cache control for OS-cold measurements.
+- [ ] Node/Playwright and dependencies on a Linux test host for Linux browsers.
+- [ ] Product decisions and explicit connection/terms authorization for selected
+  external integrations. Continue independent core work while these are pending.
+
+## Completion requirements for each increment
+
+- [ ] Add meaningful success/failure/boundary regression coverage and regenerate
+  frontend types with `python3 scripts/generate-types.py` after OpenAPI changes.
+- [ ] Run `make verify-local` with prerequisites from
+  [LOCAL-VERIFICATION](docs/LOCAL-VERIFICATION.md). This includes npm ci/check/build,
+  Rust format/Clippy/workspace tests, Python regressions, generated-type checks,
+  benchmark crate checks, explicit CPU ignored media tests, browser workflows
+  and disposable Nginx acceptance. Discover any additional available suites.
+- [ ] Run relevant isolated N100 SSH checks with `scripts/validate_n100.py`.
+  Keep CPU, physical GPU, platform and performance evidence separate.
+- [ ] Obtain independent read-only adversarial review, address findings and
+  obtain follow-up review of fixes as required by AGENTS.md.
+- [ ] Update evidence and outstanding items. Record blocked/unrun checks and the
+  minimum external action required; never treat scaffolding as acceptance.
+- [ ] Keep hosted Actions disabled. Do not push, publish or dispatch workflows
+  without the applicable explicit authorization. Do not push the historical
+  local-only unredacted migration branch; see HANDOFF.

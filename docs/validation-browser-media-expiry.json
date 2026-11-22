@@ -1,0 +1,1028 @@
+{
+  "recorded_utc": "2026-11-22T19:38:13.567031+00:00",
+  "host": "macOS-26.5-arm64-arm-64bit",
+  "note": "Desktop engine automation; not real mobile/TV certification or GPU acceptance.",
+  "results": [
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "household workflow and viewer authorization",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 6097
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "household workflow and viewer authorization",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 6507
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "household workflow and viewer authorization",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 6108
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "browse filters reset and account switches drop the previous account state",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 5435
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "browse filters reset and account switches drop the previous account state",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 5648
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "browse filters reset and account switches drop the previous account state",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 5335
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "persistent queue ordering and automatic next episode",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2975
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "persistent queue ordering and automatic next episode",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 3157
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "persistent queue ordering and automatic next episode",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2912
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "queue preserves offline entries and saved positions",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 421
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "queue preserves offline entries and saved positions",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 469
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "queue preserves offline entries and saved positions",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 490
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "HLS timeline follows the server-reported stream start",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1318
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "HLS timeline follows the server-reported stream start",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1336
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "HLS timeline follows the server-reported stream start",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1196
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "an expired session stops playback and every timer for the previous account",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2727
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "an expired session stops playback and every timer for the previous account",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2736
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "an expired session stops playback and every timer for the previous account",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2612
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "a 401 to an HLS playlist or a subtitle request also ends the session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 5279
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "a 401 to an HLS playlist or a subtitle request also ends the session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 5269
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "a 401 to an HLS playlist or a subtitle request also ends the session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 5348
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "a request that fails after the session ends keeps the session-ended message",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1290
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "a request that fails after the session ends keeps the session-ended message",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1303
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "a request that fails after the session ends keeps the session-ended message",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1283
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "a signed-in 401 ends the session even when its body cannot be read",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 242
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "a signed-in 401 ends the session even when its body cannot be read",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 240
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "a signed-in 401 ends the session even when its body cannot be read",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 251
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "an interrupted sign-out does not sign out the next account (cleanup held)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2512
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "an interrupted sign-out does not sign out the next account (cleanup held)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2702
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "an interrupted sign-out does not sign out the next account (cleanup held)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2518
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "an interrupted sign-out does not sign out the next account (logout held)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2102
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "an interrupted sign-out does not sign out the next account (logout held)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2180
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "an interrupted sign-out does not sign out the next account (logout held)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2116
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "a late logout response does not sign out the next account",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1617
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "a late logout response does not sign out the next account",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1647
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "a late logout response does not sign out the next account",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1600
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "a progress save that never answers does not hold up later saves",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1172
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "a progress save that never answers does not hold up later saves",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1182
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "a progress save that never answers does not hold up later saves",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1188
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "a failed progress save does not stop the next title from opening",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 640
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "a failed progress save does not stop the next title from opening",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 691
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "a failed progress save does not stop the next title from opening",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 688
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "applying playback settings after a failed save restarts from the playhead",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 549
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "applying playback settings after a failed save restarts from the playhead",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 585
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "applying playback settings after a failed save restarts from the playhead",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 541
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "player cleanup that never answers does not block the next title or signing out",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1496
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "player cleanup that never answers does not block the next title or signing out",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1514
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "player cleanup that never answers does not block the next title or signing out",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1429
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "the next account does not wait for the previous account's playback cleanup",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2197
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "the next account does not wait for the previous account's playback cleanup",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2263
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "the next account does not wait for the previous account's playback cleanup",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2185
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "the next account does not wait for the previous account's playback cleanup (closed while starting)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2137
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "the next account does not wait for the previous account's playback cleanup (closed while starting)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2365
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "the next account does not wait for the previous account's playback cleanup (closed while starting)",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2154
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "player lifecycle ignores delayed opening and closing",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2027
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "player lifecycle ignores delayed opening and closing",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2280
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "player lifecycle ignores delayed opening and closing",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2648
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "music library tags and decoded audio queue playback",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2725
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "music library tags and decoded audio queue playback",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 2454
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "music library tags and decoded audio queue playback",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 3325
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "initial video media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 458
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "initial video media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 459
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "initial video media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 454
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "initial music media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1080
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "initial music media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1118
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "initial music media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1134
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "initial native HLS media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1096
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "initial native HLS media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1116
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "initial native HLS media failure detects an expired session",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1120
+        }
+      ]
+    },
+    {
+      "project": "chromium",
+      "browser_versions": [
+        "158.0.8127.18"
+      ],
+      "test": "media errors coalesce bounded session checks and retain valid accounts",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1400
+        }
+      ]
+    },
+    {
+      "project": "firefox",
+      "browser_versions": [
+        "159.0"
+      ],
+      "test": "media errors coalesce bounded session checks and retain valid accounts",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1572
+        }
+      ]
+    },
+    {
+      "project": "webkit",
+      "browser_versions": [
+        "27.2"
+      ],
+      "test": "media errors coalesce bounded session checks and retain valid accounts",
+      "status": "expected",
+      "runs": [
+        {
+          "status": "passed",
+          "duration_ms": 1253
+        }
+      ]
+    }
+  ],
+  "errors": [],
+  "stats": {
+    "startTime": "2026-11-22T19:35:28.175Z",
+    "duration": 154231.875,
+    "expected": 72,
+    "skipped": 0,
+    "unexpected": 0,
+    "flaky": 0
+  },
+  "source": {
+    "sha256": "73cad6c20d96ef015ba6d6d92c4fbdc7ec414a87c5c8d1df6f7052b972fb20e7",
+    "scope": "web/src, web/tests, package manifests and Playwright config; framed path and content-hash records"
+  }
+}

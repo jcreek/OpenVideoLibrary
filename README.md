@@ -5,6 +5,8 @@ capability parity with measured performance on an Intel N100 and SMB media.
 **Rust preview, not release ready or full Jellyfin parity.** No Jellyfin speedup
 or stream-capacity claim is established. See [status](docs/STATUS.md),
 [parity matrix](docs/PARITY.md) and [architecture decision](docs/ADR-001-rust.md).
+Remaining implementation and acceptance work is tracked in [todo.md](todo.md);
+agent continuation details are in [the handoff](docs/HANDOFF.md).
 
 ## Build and run
 

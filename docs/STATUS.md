@@ -51,12 +51,17 @@ zero errors on a shared macOS development host. It is neither N100/SMB acceptanc
 nor a Jellyfin comparison. Historical N100/VAAPI results describe the earlier
 application/prototypes and must not be attributed to this Rust implementation.
 
-The local Rust image build failed because Docker storage is full (`no space
-left on device`); no unrelated images or volumes were deleted. GitHub CI later
-built and smoke-tested both Linux amd64 and ARM64 images on native runners at
-source `97bc011` (see `validation-linux-amd64.json` and
-`validation-linux-arm64.json`). Production-host deployment acceptance remains
-pending; these smoke checks do not certify full deployment or GPU behavior.
+Early local image builds failed with `no space left on device`. Later,
+explicitly authorized build-cache pruning allowed the recorded 12 November
+arm64 native and amd64 emulated image smokes to pass. The amd64 image binary
+also passed a native N100 smoke. These source-specific results, the arm64
+read-only test correction and the unrerun amd64 correction are detailed in
+VALIDATION.md. Later source changes need fresh image acceptance. Earlier hosted
+native image evidence at `97bc011` remains historical. Production-host
+containers, GPU-in-container and production cutover remain pending. No unrelated
+images or volumes were deleted; hosted Actions remain disabled. A new cached-
+container check on 22 November again found zero Docker storage available;
+fresh image builds need dedicated storage or another authorized builder.
 
 Library media reach FFmpeg, ffprobe and the file server only through anchored,
 symlink-free handles. Library inputs are also confined to local files and
@@ -186,3 +191,10 @@ direct-play negotiation and AAC output. The web client leaves it unset.
 The native N100 Nginx drill also passed a retained-to-candidate upgrade
 and a rollback to the retained binary from the pre-upgrade snapshot.
 Production cutover and current container image acceptance remain open.
+
+Initial direct-video, music and native-HLS load failures now perform a bounded,
+single-flight session check, closing the gap before progress can start. The
+72-case local browser run and full local checks pass; N100 backend/software and
+physical VAAPI checks pass separately at unchanged Rust source. See the
+22 November evidence in VALIDATION.md. Linux browsers, physical clients and
+production deployment remain separate acceptance.
