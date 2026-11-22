@@ -36,9 +36,11 @@ and those documents together as work is accepted.
 - [x] Keep current playback preparation usable when a queue cursor update
   fails or stalls. Verified in Chromium, Firefox and Playwright WebKit.
 - [ ] Measure the 10-second progress-save timeout during N100 scanning.
-- [ ] Close documented regression gaps for login/reset races, cold hardware
-  detection cancellation, maintenance pruning, delayed subtitle response
-  bodies, stale-account responses, double-submit and status-check races.
+- [x] Verify cancellation during cold hardware detection. The simulated QSV
+  probe is reaped and the workspace removed while the server stays running.
+- [ ] Close documented regression gaps for login/reset races, maintenance
+  pruning, delayed subtitle response bodies, stale-account responses,
+  double-submit and status-check races.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.

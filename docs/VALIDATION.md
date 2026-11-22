@@ -1941,3 +1941,17 @@ Full local verification passed, including one additional CPU media test,
 all 72 browser cases and the Nginx drill. Independent review found no blocking
 issues. SSH still returned no route to host before staging, so this backend
 change awaits the N100 matrix.
+
+## Cold hardware detection cancellation
+
+The software fault harness starts a fresh server and holds the first QSV
+encoder smoke test. Playback DELETE must finish within three seconds, before
+the detector's eight-second subprocess deadline, and leave the server running.
+The test checks that the probe PID no longer exists and the playback workspace
+is gone. The disposable source remains byte-identical. The simulated probe
+does not validate a physical QSV encode.
+
+The full local suite passed, including all 72 browser cases and the Nginx
+drill. After review narrowed the fault wrapper and made PID sampling robust,
+the final fault test, formatting and Clippy checks passed again. N100 SSH
+still returned no route to host. No files were staged for that run.

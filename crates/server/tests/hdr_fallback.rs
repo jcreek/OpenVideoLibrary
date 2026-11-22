@@ -128,6 +128,11 @@ if [ "$OVL_TEST_FAULT" = quota ]; then
   printf '%s' "$$" > "$OVL_TEST_PID"
   exec sleep 60
 fi
+case "$OVL_TEST_FAULT:$*" in
+  cold-cancel:*color=size=128x128:rate=1*h264_qsv*)
+    printf '%s' "$$" > "$OVL_TEST_PID"
+    exec sleep 60 ;;
+esac
 case "$*" in
   *tonemap_vaapi*)
     printf 'hardware\n' >> "$OVL_TEST_MARKER"
@@ -165,7 +170,14 @@ esac
     std::fs::write(&valid_rgb, &rgb).unwrap();
     std::fs::write(&black_rgb, vec![0u8; rgb.len()]).unwrap();
     for scenario in [
-        "cpu", "before", "after", "black", "cancel", "shutdown", "quota",
+        "cpu",
+        "before",
+        "after",
+        "black",
+        "cancel",
+        "cold-cancel",
+        "shutdown",
+        "quota",
     ] {
         let data = root.path().join(format!("data-{scenario}"));
         let marker = root.path().join(format!("{scenario}.marker"));
@@ -314,14 +326,19 @@ esac
             assert_eq!(std::fs::read(&source).unwrap(), original);
             continue;
         }
-        if ["cancel", "shutdown"].contains(&scenario) {
+        if ["cancel", "cold-cancel", "shutdown"].contains(&scenario) {
             let deadline = Instant::now() + Duration::from_secs(10);
-            while !child_pid.exists() {
-                assert!(Instant::now() < deadline, "picture probe did not start");
+            let pid = loop {
+                if let Ok(raw) = std::fs::read_to_string(&child_pid)
+                    && let Ok(pid) = raw.parse::<u32>()
+                    && pid > 0
+                {
+                    break pid.to_string();
+                }
+                assert!(Instant::now() < deadline, "{scenario} probe did not start");
                 tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            let pid = std::fs::read_to_string(&child_pid).unwrap();
-            if scenario == "cancel" {
+            };
+            if ["cancel", "cold-cancel"].contains(&scenario) {
                 let stopped = Instant::now();
                 let reply = client
                     .delete(format!("{base}/playback/{id}"))
@@ -361,7 +378,7 @@ esac
                 "cancelled probe workspace survived"
             );
             assert_eq!(std::fs::read(&source).unwrap(), original);
-            if scenario == "cancel" {
+            if ["cancel", "cold-cancel"].contains(&scenario) {
                 assert!(server.0.try_wait().unwrap().is_none());
                 terminate(&mut server).await;
             }
