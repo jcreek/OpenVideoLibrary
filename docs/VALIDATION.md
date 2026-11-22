@@ -1886,3 +1886,27 @@ a creation timeout and advancing its queue. Full local verification passed,
 including all 72 browser cases and the Nginx drill. Independent review found
 no blocking issue after the test assertions were strengthened. Rust and SSH
 harness sources match the prior N100 evidence.
+
+## Queue selection during playback preparation
+
+A manual queue selection waits for cursor confirmation before replacing the
+current player. The cursor write and confirming read share a ten-second
+deadline. A delayed list summary refresh has its own deadline. Manual intent
+takes precedence over automatic advancement in the client, while completion
+progress is still saved. An automatic cursor write already sent to the server
+can still win a revision race. The existing revision check reports the conflict.
+If a manual selection fails at the end of a title, the user can resume the queue.
+
+The focused browser regression passed in Chromium, Firefox and Playwright WebKit.
+It covers a rejected cursor and an unanswered cursor while an earlier playback
+POST is held. The earlier title must decode after the POST is released. The
+first full run had 69 passes and three failures when the test intercepted the
+playback request with an expiring route. Keeping that route registered until
+playback recovered resolved the harness issue. Rust and the N100 SSH harness
+sources match the prior backend evidence.
+
+Final frontend type checking and build passed. The full browser rerun passed
+all 72 cases, followed by the Nginx drill. Rust, Python, generated types,
+benchmark crate, and CPU media checks had passed before the initial browser
+failure and their inputs were unchanged for the rerun. Independent review
+found no blocking issue after the ordering and test fixes.

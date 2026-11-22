@@ -296,13 +296,50 @@ async function addToList(){
 async function moveEntry(index:number,direction:number){if(!activeList)return;const entries=[...activeList.entries],other=index+direction;if(other<0||other>=entries.length)return;[entries[index],entries[other]]=[entries[other],entries[index]];await writeList(activeList,entries,0);}
 async function removeEntry(index:number){if(activeList)await writeList(activeList,activeList.entries.filter((_,i)=>i!==index),0);}
 async function moveCursor(list:MediaList,cursor:number){
- const result=await api('lists/'+list.id+'/cursor','PUT',{Revision:list.revision,Cursor:cursor});
- const updated:MediaList=await api('lists/'+list.id);
- if(updated.revision!==result.revision)throw Error('Queue changed in another client. Resume the queue to continue.');
- if(activeList?.id===list.id)activeList=updated;
- await loadLists();return updated;
+ const controller=new AbortController();
+ const timer=setTimeout(()=>controller.abort(),cleanupWait);
+ try{
+  const result=await api('lists/'+list.id+'/cursor','PUT',{Revision:list.revision,Cursor:cursor},controller.signal);
+  const updated:MediaList=await api('lists/'+list.id,'GET',undefined,controller.signal);
+  if(updated.revision!==result.revision)throw Error('Queue changed in another client. Resume the queue to continue.');
+  if(activeList?.id===list.id&&activeList.revision<=updated.revision)activeList=updated;
+  void refreshCursorSummaries();
+  return updated;
+ }catch(error){
+  if(controller.signal.aborted)throw Error('Queue update timed out. Refresh the queue before retrying.');
+  throw error;
+ }finally{clearTimeout(timer);}
 }
-async function playEntry(list:MediaList,entry:MediaListEntry){const generation=++playerGeneration;const queue=list.kind==='queue'?await moveCursor(list,entry.position):null;if(generation!==playerGeneration)return;playingQueue=queue;await open(entry.item,list.kind==='queue');}
+let cursorSummaryRefresh:AbortController|undefined;
+async function refreshCursorSummaries(){
+ const owner=account;
+ cursorSummaryRefresh?.abort();
+ const controller=new AbortController();
+ cursorSummaryRefresh=controller;
+ const timer=setTimeout(()=>controller.abort(),cleanupWait);
+ try{
+  const summaries=await api('lists','GET',undefined,controller.signal);
+  if(owner===account)savedLists=summaries;
+ }catch{/* The confirmed cursor is usable even when the summary cannot refresh. */}
+ finally{
+  clearTimeout(timer);
+  if(cursorSummaryRefresh===controller)cursorSummaryRefresh=undefined;
+ }
+}
+// A pending cursor write must not invalidate the player that is still opening.
+let entryIntent=0,pendingEntry:number|undefined;
+async function playEntry(list:MediaList,entry:MediaListEntry){
+ const generation=playerGeneration,intent=++entryIntent;
+ pendingEntry=generation;
+ const current=()=>generation===playerGeneration&&intent===entryIntent;
+ let queue:MediaList|null;
+ try{queue=list.kind==='queue'?await moveCursor(list,entry.position):null;}
+ catch(error){if(current())throw error;return;}
+ finally{if(entryIntent===intent)pendingEntry=undefined;}
+ if(!current())return;
+ playingQueue=queue;
+ await open(entry.item,list.kind==='queue');
+}
 async function retryPlayback(){
  const item=selected,position=retryPlaybackPosition;
  if(!item||position===undefined||busy)return;
@@ -314,7 +351,23 @@ async function applyPlayback(){
  // Restart from the live playhead: if the save failed, the saved position is out of date.
  await start(video&&video.readyState>0?video.currentTime+startOffset:selected?.position||0);
 }
-async function ended(){if(transition)return;const generation=playerGeneration,playing=playingQueue;await save().catch(saveFailed);if(generation!==playerGeneration||!playing||playingQueue!==playing)return;const queue:MediaList=await api('lists/'+playingQueue.id);if(generation!==playerGeneration||playingQueue!==playing)return;if(queue.revision!==playing.revision)throw Error('Queue changed in another client. Resume the queue to continue.');const next=queue.entries.find(e=>e.position>queue.cursor);const updated=await moveCursor(queue,next?.position??queue.cursor+1);if(generation!==playerGeneration||playingQueue!==playing)return;playingQueue=updated;if(next)await open(next.item,true);else notice='Queue finished.';}
+async function ended(){
+ if(transition)return;
+ const generation=playerGeneration,intent=entryIntent,playing=playingQueue,manualPending=pendingEntry===generation;
+ const current=()=>generation===playerGeneration&&intent===entryIntent&&playingQueue===playing;
+ await save().catch(saveFailed);
+ if(manualPending||!playing||!current())return;
+ try{
+  const queue:MediaList=await api('lists/'+playing.id);
+  if(!current())return;
+  if(queue.revision!==playing.revision)throw Error('Queue changed in another client. Resume the queue to continue.');
+  const next=queue.entries.find(e=>e.position>queue.cursor);
+  const updated=await moveCursor(queue,next?.position??queue.cursor+1);
+  if(!current())return;
+  playingQueue=updated;
+  if(next)await open(next.item,true);else notice='Queue finished.';
+ }catch(error){if(current())throw error;}
+}
 function textSubtitle(codec:string){return ['subrip','ass','ssa','webvtt','mov_text','text'].includes(codec);}
 async function browseShow(show:Series){section='library';seriesFilter=show.name;library=String(show.library_id);season='';offset=0;await load();}
 async function mark(item:Item){await progress(async(order,signal)=>{const watched=!item.watched;const result=await api('items/'+item.id+'/progress','PUT',{Position:item.position,Watched:watched,...order},signal);if(result.applied===false)return;item.watched=watched;if(selected===item)selected=selected;});await load();}

@@ -772,6 +772,34 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  expect(created.status()).toBe(201);const queueID=(await created.json()).id;
  await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
  await page.getByRole('button',{name:'Delayed lifecycle queue · queue',exact:true}).click();
+ // A rejected or stalled queue selection must leave an in-flight start usable.
+ for(const stalled of [false,true]){
+  let startSeen=false,pendingCursor:Route|undefined,releaseStart!:()=>void;
+  const startGate=new Promise<void>(resolve=>releaseStart=resolve);
+  const startURL='**/api/v1/items/'+items[0].id+'/playback';
+  await page.route(startURL,async route=>{
+   startSeen=true;
+   await startGate;
+   await route.continue();
+  });
+  await page.route('**/api/v1/lists/'+queueID+'/cursor',route=>{
+   if(stalled){pendingCursor=route;return;}
+   return route.fulfill({status:409,json:{error:'Queue update rejected'}});
+  },{times:1});
+  await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+  await expect.poll(()=>startSeen).toBe(true);
+  await page.getByRole('button',{name:'Resume queue',exact:true}).click();
+  if(stalled){
+   await expect.poll(()=>!!pendingCursor).toBe(true);
+   await page.clock.fastForward(10001);
+  }
+  await expect(page.getByRole('alert')).toHaveText(stalled?'Queue update timed out. Refresh the queue before retrying.':'Queue update rejected');
+  await pendingCursor?.abort().catch(()=>{});
+  releaseStart();
+  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
+  await expect(page.locator('.player h2')).toHaveText(items[0].title);
+  await page.unroute(startURL);
+ }
  let releaseCursor!:()=>void,cursorStarted!:()=>void;
  const cursorGate=new Promise<void>(r=>releaseCursor=r),cursorWaiting=new Promise<void>(r=>cursorStarted=r);
  await page.route('**/api/v1/lists/'+queueID+'/cursor',async route=>{cursorStarted();await cursorGate;await route.continue();});

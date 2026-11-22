@@ -28,8 +28,8 @@ and those documents together as work is accepted.
   video and music. Three browser engines passed timeout and retry regressions,
   including music queue advancement.
 - [ ] Recover stream slots sooner if the server commits but the response is lost.
-- [ ] Handle failed or stalled queue cursor updates without leaving a player
-  that was already preparing stuck in that state.
+- [x] Keep current playback preparation usable when a queue cursor update
+  fails or stalls. Verified in Chromium, Firefox and Playwright WebKit.
 - [ ] Measure the 10-second progress-save timeout during N100 scanning.
 - [ ] Close documented regression gaps for login/reset races, cold hardware
   detection cancellation, maintenance pruning, delayed subtitle response
