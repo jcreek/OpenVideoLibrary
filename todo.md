@@ -17,7 +17,10 @@ and those documents together as work is accepted.
 - [ ] Continue contract/reference audits for correctness, security, current
   permissions, SQLite migration/data preservation, resource limits,
   concurrency, cancellation and shutdown. Add behavioral regressions for defects.
-- [ ] Detect and flag overlapping library roots inherited from older databases.
+- [x] Flag overlapping registered roots inherited from older databases,
+  including offline mounts. Local regression and review passed.
+- [ ] Repeat the N100 matrix for the startup diagnostic. SSH reported no
+  route to host before staging; restore connectivity to rerun it.
 - [x] Detect session expiry when initial direct/audio/native-HLS media loading
   fails before any progress API request can expose the 401 (22 November).
   Bounded, single-flight checks and 12 new browser cases pass in the full

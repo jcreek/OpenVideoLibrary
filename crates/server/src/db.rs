@@ -3,7 +3,8 @@
 use crate::error::{Error, Result};
 use rusqlite::Connection;
 use std::{
-    path::Path,
+    collections::BTreeMap,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,6 +18,35 @@ pub struct Db {
     tx: mpsc::Sender<Option<Job>>,
     stopping: Arc<AtomicBool>,
     worker: Arc<tokio::sync::Mutex<Option<std::thread::JoinHandle<()>>>>,
+}
+// Compare registered path components without touching a possibly offline mount.
+fn overlapping_library_roots(conn: &Connection) -> rusqlite::Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare("SELECT id,path FROM libraries ORDER BY id")?;
+    let mut rows = stmt.query([])?;
+    let mut roots = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        match row.get_ref(1)?.as_str() {
+            Ok(path) => roots.push((id, PathBuf::from(path))),
+            Err(_) => tracing::warn!(library_id = id, "invalid registered library path"),
+        }
+    }
+    let mut by_path = BTreeMap::new();
+    for (id, root) in &roots {
+        by_path.entry(root.as_path()).or_insert(*id);
+    }
+    let mut overlaps = Vec::new();
+    for (id, root) in &roots {
+        // Include aliases such as a trailing slash, then find the nearest parent.
+        if let Some(other) = root
+            .ancestors()
+            .filter_map(|path| by_path.get(path))
+            .find(|other| *other != id)
+        {
+            overlaps.push((*id, *other));
+        }
+    }
+    Ok(overlaps)
 }
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -50,6 +80,18 @@ impl Db {
         }
         tx.commit()?;
         crate::search::init(&conn)?;
+        match overlapping_library_roots(&conn) {
+            Ok(overlaps) => {
+                for (library_id, overlapping_library_id) in overlaps {
+                    tracing::warn!(
+                        library_id,
+                        overlapping_library_id,
+                        "overlapping registered library roots"
+                    );
+                }
+            }
+            Err(error) => tracing::warn!(%error, "could not inspect registered library roots"),
+        }
         // SQLite's lower() folds ASCII only; music search matches metadata with
         // Rust's Unicode lowercase on both sides.
         conn.create_scalar_function(
@@ -119,5 +161,36 @@ impl Db {
                 .map_err(|_| Error::new(500, "database worker panicked"))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_overlaps_report_ids_without_accessing_or_changing_mounts() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(include_str!("schema.sql")).unwrap();
+        for (id, path) in [
+            (1, "/not-mounted/movies/foreign"),
+            (2, "/not-mounted/movies-old"),
+            (3, "/not-mounted/movies"),
+            (4, "/not-mounted/movies/foreign/"),
+            (5, "/not-mounted/movies/foreign/classics"),
+        ] {
+            conn.execute("INSERT INTO libraries(id,name,path,kind,offline) VALUES(?1,'Fixture',?2,'movie',1)", (id,path)).unwrap();
+        }
+        conn.execute(
+            "INSERT INTO libraries(id,name,path,kind) VALUES(6,'Malformed',x'ff','movie')",
+            [],
+        )
+        .unwrap();
+        let before = conn.total_changes();
+        assert_eq!(
+            overlapping_library_roots(&conn).unwrap(),
+            vec![(1, 3), (4, 1), (5, 1)]
+        );
+        assert_eq!(conn.total_changes(), before);
     }
 }

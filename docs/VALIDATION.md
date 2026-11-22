@@ -1910,3 +1910,18 @@ all 72 cases, followed by the Nginx drill. Rust, Python, generated types,
 benchmark crate, and CPU media checks had passed before the initial browser
 failure and their inputs were unchanged for the rerun. Independent review
 found no blocking issue after the ordering and test fixes.
+
+## Overlapping registered library roots
+
+Startup logs overlapping library IDs from the stored path components, with
+no media filesystem calls. This covers nested roots and equivalent component
+spellings such as a trailing slash. Sibling prefixes are independent.
+Malformed rows produce an ID-only warning and do not stop the diagnostic.
+The regression uses offline registrations and asserts the database is intact.
+
+Local verification passed, including the final Rust suite, Clippy, Python,
+explicit CPU media tests, all 72 browser cases and the Nginx drill. Independent
+review caught startup failure on malformed legacy paths. The fix and regression
+passed follow-up review. The N100 SSH preflight and a separate connectivity
+retry both returned no route to host. Nothing was staged and this change's
+Linux and physical VAAPI validation remains pending.

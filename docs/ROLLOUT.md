@@ -114,3 +114,9 @@ and have a cooperative 30-minute budget after restore; a kernel-blocked
 filesystem call can still depend on mount timeouts. Start the repaired copy,
 scan and verify the original IDs, grants, progress and lists before cutover.
 Deleting and recreating the library is not an equivalent repair.
+
+On startup, overlapping registered library roots produce a warning with both
+library IDs. Malformed stored paths are logged by ID and skipped. Detection
+compares saved path components and works when the mount is offline. It does
+not resolve symlink aliases, case-folded paths or parent traversal components.
+The diagnostic leaves library rows and permissions in place.
