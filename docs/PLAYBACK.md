@@ -282,3 +282,11 @@ fingerprints reuse tags; busy or timed-out probes can retry on a later
 scan. Rows with mismatched recorded fingerprints are hidden. Larger
 libraries may need repeated scans. Seek-dependent M4A metadata layouts,
 artist artwork, separate contributor browsing and large-library performance remain open.
+
+An HLS session has up to 30 seconds after playback creation returns for its
+first authorized playlist or segment request. The shorter configured idle
+limit can expire it sooner. If no request claims the session, the server
+cancels it and uses the same process and workspace cleanup as a stopped
+session. Once claimed, the usual idle and storage limits apply. Native
+clients should request the playlist promptly and create a new session if
+the old URL expires.

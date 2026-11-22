@@ -1925,3 +1925,19 @@ review caught startup failure on malformed legacy paths. The fix and regression
 passed follow-up review. The N100 SSH preflight and a separate connectivity
 retry both returned no route to host. Nothing was staged and this change's
 Linux and physical VAAPI validation remains pending.
+
+## Unclaimed HLS sessions
+
+The server starts a 30-second deadline when an HLS creation response is ready.
+An authorized first playlist or segment request ends the deadline. An unclaimed
+session is cancelled and its workspace removed before its slot is released.
+The regression fills both slots, confirms a 401 cannot claim the unused session,
+and advances the clock with a 600-second ordinary idle period. It checks that
+the unused workspace disappears, the claimed session stays registered and
+another creation succeeds. The short fixture exercises slot and workspace
+recovery rather than measuring cancellation of a still-running encoder.
+
+Full local verification passed, including one additional CPU media test,
+all 72 browser cases and the Nginx drill. Independent review found no blocking
+issues. SSH still returned no route to host before staging, so this backend
+change awaits the N100 matrix.

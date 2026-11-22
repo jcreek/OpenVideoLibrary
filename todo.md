@@ -19,7 +19,7 @@ and those documents together as work is accepted.
   concurrency, cancellation and shutdown. Add behavioral regressions for defects.
 - [x] Flag overlapping registered roots inherited from older databases,
   including offline mounts. Local regression and review passed.
-- [ ] Repeat the N100 matrix for the startup diagnostic. SSH reported no
+- [ ] Repeat the N100 matrix for the startup diagnostic and playback claim deadline. SSH reported no
   route to host before staging; restore connectivity to rerun it.
 - [x] Detect session expiry when initial direct/audio/native-HLS media loading
   fails before any progress API request can expose the 401 (22 November).
@@ -30,7 +30,9 @@ and those documents together as work is accepted.
 - [x] Bound the media probe to 30 seconds and provide an in-player retry for
   video and music. Three browser engines passed timeout and retry regressions,
   including music queue advancement.
-- [ ] Recover stream slots sooner if the server commits but the response is lost.
+- [x] Recover stream slots after a lost playback creation response. An
+  unclaimed HLS session expires after at most 30 seconds. Slot and workspace
+  recovery passed locally; see the pending N100 check above.
 - [x] Keep current playback preparation usable when a queue cursor update
   fails or stalls. Verified in Chromium, Firefox and Playwright WebKit.
 - [ ] Measure the 10-second progress-save timeout during N100 scanning.

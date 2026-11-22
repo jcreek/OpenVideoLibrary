@@ -1878,6 +1878,7 @@ async fn stopping_an_owned_unavailable_stream_still_cleans_up() {
         dir: dir.clone(),
         cancel: cancel.clone(),
         done,
+        first_request: tokio_util::sync::CancellationToken::new(),
         touched: AtomicI64::new(auth::now()),
         finished: AtomicBool::new(false),
         error: tokio::sync::Mutex::new(None),
@@ -5213,6 +5214,92 @@ async fn dropped_start_never_leaves_an_unowned_workspace() {
 }
 
 #[tokio::test]
+#[ignore = "requires FFmpeg/FFprobe with MPEG-4 Part 2 and AAC; software acceptance"]
+async fn unclaimed_playback_releases_slot_and_workspace() {
+    let root = TempDir::new().unwrap();
+    let (app, router, token) = setup_retained(&root).await;
+    let item = add_media(&app, root.path()).await;
+    let path = root.path().join("media/Example.S01E01.mp4");
+    ffmpeg(&[
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=320x180:rate=24",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440",
+        "-t",
+        "2",
+        "-c:v",
+        "mpeg4",
+        "-c:a",
+        "aac",
+        path.to_str().unwrap(),
+    ]);
+    let start = || async {
+        let (status, session) = request(
+            &router,
+            "POST",
+            &format!("/api/v1/items/{item}/playback"),
+            Some(&token),
+            Some(json!({"Mode":"remux"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{session}");
+        session
+    };
+    let unclaimed = start().await;
+    let claimed = start().await;
+    let unclaimed_id = unclaimed["id"].as_str().unwrap();
+    let claimed_id = claimed["id"].as_str().unwrap();
+    let (status, _) = request(
+        &router,
+        "GET",
+        unclaimed["url"].as_str().unwrap(),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, 401);
+    let (status, _) = request(
+        &router,
+        "GET",
+        claimed["url"].as_str().unwrap(),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(app.streams.lock().await.len(), 2);
+
+    // The ordinary idle period is ten minutes. Only the stream that received
+    // no authorized request is eligible after the thirty-second claim period.
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while app.streams.lock().await.contains_key(unclaimed_id) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("unclaimed stream still holds its slot");
+    assert!(
+        !app.config
+            .data
+            .join("transcodes")
+            .join(unclaimed_id)
+            .exists()
+    );
+    assert!(app.streams.lock().await.contains_key(claimed_id));
+    let replacement = start().await;
+    assert_ne!(replacement["id"], unclaimed["id"]);
+    app.shutdown().await;
+}
+
+#[tokio::test]
 #[ignore = "generated surround corpus requires FFmpeg AC-3/E-AC-3/DTS/TrueHD/FLAC/PCM/Opus/AAC encoders and libx264; software acceptance"]
 async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
     let root = TempDir::new().unwrap();
@@ -6560,6 +6647,7 @@ async fn register_session(app: &Arc<App>, id: &str) -> std::path::PathBuf {
         dir: dir.clone(),
         cancel: app.cancel.child_token(),
         done,
+        first_request: tokio_util::sync::CancellationToken::new(),
         touched: std::sync::atomic::AtomicI64::new(auth::now()),
         finished: std::sync::atomic::AtomicBool::new(false),
         error: tokio::sync::Mutex::new(None),

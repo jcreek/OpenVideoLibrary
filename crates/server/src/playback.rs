@@ -78,6 +78,7 @@ pub struct Stream {
     pub item: i64,
     pub dir: PathBuf,
     pub cancel: CancellationToken,
+    pub first_request: CancellationToken,
     pub done: watch::Receiver<bool>,
     pub touched: AtomicI64,
     pub finished: AtomicBool,
@@ -414,6 +415,7 @@ pub async fn start(
         item: item_id,
         dir,
         cancel: app.cancel.child_token(),
+        first_request: CancellationToken::new(),
         done,
         touched: AtomicI64::new(auth::now()),
         finished: AtomicBool::new(false),
@@ -484,6 +486,12 @@ pub async fn start(
         start = reported;
         measured.touched.store(auth::now(), Ordering::Relaxed);
     }
+    // Start the claim window only when preparation is ready to return. The
+    // request drop guard still covers disconnects during preparation.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    app.tasks.spawn(async move {
+        expire_unclaimed(&measured.cancel, &measured.first_request, deadline).await;
+    });
     abandon.disarm();
     let response = json!({"id":session_id,"url":format!("/api/v1/playback/{session_id}/index.m3u8"),"mode":mode,"start":start,"reason":reason});
     Ok((StatusCode::CREATED, Json(response)))
@@ -1250,6 +1258,21 @@ async fn playlist_complete(dir: &std::path::Path, name: &str) -> bool {
     }
     true
 }
+// An authorized client can claim the stream while waiting for the first
+// playlist. Cancellation uses the existing tracked cleanup and reaping path.
+async fn expire_unclaimed(
+    cancel: &CancellationToken,
+    first_request: &CancellationToken,
+    deadline: tokio::time::Instant,
+) {
+    tokio::select! {
+        biased;
+        _ = cancel.cancelled() => {},
+        _ = first_request.cancelled() => {},
+        _ = tokio::time::sleep_until(deadline) => cancel.cancel(),
+    }
+}
+
 async fn owner(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
     let st = app
         .streams
@@ -1268,6 +1291,10 @@ async fn owned(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
     let (_, library) = media::item(app, u, st.item).await?;
     if library != st.library {
         return Err(Error::new(404, "stream not found"));
+    }
+    st.first_request.cancel();
+    if st.cancel.is_cancelled() {
+        return Err(Error::new(404, "stream stopped"));
     }
     st.touched.store(auth::now(), Ordering::Relaxed);
     Ok(st)
