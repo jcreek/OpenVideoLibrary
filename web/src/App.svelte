@@ -109,6 +109,8 @@ async function signOut(){
 // Player cleanup (the playback DELETE, or a late playback request) is waited for so the next stream
 // can reuse its slot, but only this long; a cleanup that never answers must not block the player.
 const cleanupWait=10000;
+// Allow slow inspection and remux preparation while bounding an unanswered POST.
+const playbackStartTimeout=120000;
 function within(p:Promise<unknown>,ms:number):Promise<void>{let timer:ReturnType<typeof setTimeout>|undefined;return Promise.race([p.then(()=>{},()=>{}),new Promise<void>(r=>{timer=setTimeout(r,ms);})]).finally(()=>clearTimeout(timer));}
 // A cleanup request that is no longer waited for is aborted too, so it does not hold one of the
 // browser's few connections to the server.
@@ -182,12 +184,24 @@ async function start(position:number,generation=++playerGeneration){
   const probe=document.createElement('video');
   const request=musicSelected?{Mode:'auto',Start:position,Capabilities:musicCapabilities()}:{Capabilities:clientCapabilities(),Mode:subtitle.startsWith('burn:')?'transcode':mode,Start:position,Audio:audio,Adaptive:adaptive,CanPlayMP4:!!probe.canPlayType('video/mp4; codecs="avc1.42E01E, mp4a.40.2"'),...(subtitle.startsWith('burn:')?{Subtitle:Number(subtitle.slice(5))}:{})};
   if(generation!==playerGeneration)return;
-  // Keep the response observable: a cancelled POST may still create a server session.
-  const creation=api('items/'+item.id+'/playback','POST',request);
+  // Observe superseded responses until the deadline so known sessions can be deleted.
+  // A response lost after server commit leaves cleanup to the server idle reaper.
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),playbackStartTimeout);
+  const creation=api('items/'+item.id+'/playback','POST',request,controller.signal)
+   .catch(error=>{
+    if(controller.signal.aborted)throw Error('Playback preparation timed out. Try again.');
+    throw error;
+   }).finally(()=>clearTimeout(timer));
   // Only the account that created the session can delete it; after a change its 401 would expire the new one.
   const owner=account;
   pendingPlayback=creation.then(async p=>{if(generation!==playerGeneration&&p.id&&owner===account)await cleanupRequest('playback/'+p.id);},()=>{});
-  const p=await creation;await pendingPlayback;if(generation!==playerGeneration)return;
+  let p;
+  try{p=await creation;}catch(error){
+   if(generation!==playerGeneration)return;
+   throw error;
+  }
+  await pendingPlayback;if(generation!==playerGeneration)return;
   session=p.id||'';actualMode=p.mode;playbackReason=p.reason||'';startOffset=p.mode==='direct'?0:(typeof p.start==='number'&&Number.isFinite(p.start)?p.start:position);seekTo=position;
   await tick();if(generation!==playerGeneration)return;
   if(p.mode!=='direct'){

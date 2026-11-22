@@ -1862,3 +1862,15 @@ reported a 15.6 GiB filesystem at 100% with zero available space. Fresh image
 builds were therefore not attempted; more dedicated Docker storage or an
 authorized builder is required. No images, volumes or build caches were deleted.
 Existing image reports remain tied to their recorded snapshots.
+
+## Unanswered playback creation
+
+The frontend aborts playback creation after 120 seconds and reports a retryable
+error if the request still belongs to the current player. A browser regression
+holds the POST before it reaches the server, advances the clock and verifies
+that retrying the same video decodes media. Full local verification passed with
+72 browser cases, 39 Python tests, 19 CPU media tests and the Nginx drill.
+Independent review found no blocking issue in the POST change. An unanswered
+probe remains open. Music can retry by reopening the track. When a session
+commits but its response is lost, the server idle reaper still handles cleanup.
+Rust and SSH harness sources match the preceding N100 evidence.

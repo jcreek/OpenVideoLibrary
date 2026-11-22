@@ -22,9 +22,10 @@ and those documents together as work is accepted.
   fails before any progress API request can expose the 401 (22 November).
   Bounded, single-flight checks and 12 new browser cases pass in the full
   72-case run; see VALIDATION and `validation-browser-media-expiry.json`.
-- [ ] Provide recovery for playback starts that never answer and keep the
-  player on Preparing; account for stream slots held until idle reaping when
-  cleanup cannot reach the server.
+- [x] Recover from an unanswered playback creation POST after two minutes.
+  The timeout and video retry passed in Chromium, Firefox and WebKit.
+- [ ] Bound the earlier media probe and add an in-player retry for music.
+  Recover stream slots sooner if the server commits but the response is lost.
 - [ ] Measure the 10-second progress-save timeout during N100 scanning.
 - [ ] Close documented regression gaps for login/reset races, cold hardware
   detection cancellation, maintenance pruning, delayed subtitle response

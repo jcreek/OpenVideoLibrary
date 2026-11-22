@@ -805,6 +805,22 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
 
  await expect(page.locator('.player h2')).toHaveText(items[1].title);
+
+ // An unanswered creation must release the current player's controls.
+ await page.unrouteAll({behavior:'wait'});
+ await page.clock.install();
+ const unanswered:Route[]=[];
+ await page.route('**/api/v1/items/'+items[1].id+'/playback',route=>{unanswered.push(route);},{times:1});
+ const apply=page.getByRole('button',{name:'Apply playback settings',exact:true});
+ await apply.click();
+ await expect.poll(()=>unanswered.length).toBe(1);
+ await expect(page.getByRole('button',{name:'Preparing…',exact:true})).toBeDisabled();
+ await page.clock.fastForward(120001);
+ await expect(page.getByRole('alert')).toHaveText('Playback preparation timed out. Try again.');
+ await expect(apply).toBeEnabled();
+ await unanswered[0].abort().catch(()=>{});
+ await apply.click();
+ await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
 });
 
 test('music library tags and decoded audio queue playback',async({page,browserName})=>{
