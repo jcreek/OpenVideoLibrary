@@ -48,6 +48,8 @@ pub struct ClientCapabilities {
     pub video_codecs: Vec<String>,
     pub audio_codecs: Vec<String>,
     #[serde(default)]
+    pub hls_audio_passthrough: Vec<String>,
+    #[serde(default)]
     pub max_audio_channels: Option<u8>,
     #[serde(default)]
     pub max_audio_sample_rate: Option<u32>,
@@ -146,6 +148,18 @@ fn audio_limits_supported(track: &media::Track, capabilities: Option<&ClientCapa
                     .parse::<u32>()
                     .is_ok_and(|hz| hz > 0 && hz <= max)
             })
+}
+fn copy_hls_audio(b: &Playback, audio: Option<&media::Track>) -> bool {
+    b.mode == "remux"
+        && audio.is_some_and(|track| {
+            matches!(track.codec_name.as_str(), "ac3" | "eac3")
+                && track.channels == 6
+                && track.sample_rate == "48000"
+                && b.capabilities.as_ref().is_some_and(|c| {
+                    c.hls_audio_passthrough.contains(&track.codec_name)
+                        && audio_limits_supported(track, Some(c))
+                })
+        })
 }
 pub fn negotiate(info: &Info, b: &Playback) -> (String, String) {
     if b.subtitle.is_some() {
@@ -252,6 +266,14 @@ pub async fn start(
             "max_audio_sample_rate must be between 8000 and 384000 Hz",
         ));
     }
+    if b.capabilities.as_ref().is_some_and(|c| {
+        c.hls_audio_passthrough.len() > 2
+            || c.hls_audio_passthrough
+                .iter()
+                .any(|codec| !matches!(codec.as_str(), "ac3" | "eac3"))
+    }) {
+        return Err(Error::new(400, "invalid HLS audio passthrough codecs"));
+    }
     if !b.start.is_finite() || b.start < 0.0 {
         return Err(Error::new(400, "invalid stream options"));
     }
@@ -339,6 +361,7 @@ pub async fn start(
                 }
                 if !info.tracks("audio").is_empty()
                     && !c.audio_codecs.iter().any(|codec| codec == "aac")
+                    && !copy_hls_audio(&b, info.tracks("audio").get(b.audio).copied())
                 {
                     return Err(Error::new(
                         422,
@@ -347,6 +370,9 @@ pub async fn start(
                 }
             }
         }
+    }
+    if copy_hls_audio(&b, info.tracks("audio").get(b.audio).copied()) {
+        reason = "Remuxing video and surround audio without conversion".into();
     }
     if b.subtitle.is_some() && b.mode != "transcode" {
         return Err(Error::new(400, "subtitle burn-in requires transcoding"));
@@ -758,33 +784,39 @@ pub fn encoding_args(
 }
 fn hls_audio_args(b: &Playback, audio: Option<&media::Track>, i: usize) -> Vec<String> {
     let mut args = Vec::new();
-    if let Some(max) = b
-        .capabilities
-        .as_ref()
-        .and_then(|c| c.max_audio_sample_rate)
-    {
-        let input = audio
-            .and_then(|track| track.sample_rate.parse::<u32>().ok())
-            .unwrap_or(max);
-        let ceiling = max.min(input).max(8_000);
-        let rate = [
-            96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
-            8_000,
-        ]
-        .into_iter()
-        .find(|rate| *rate <= ceiling)
-        .unwrap_or(8_000);
-        args.extend(["-ar".into(), rate.to_string()]);
+    if copy_hls_audio(b, audio) {
+        args.extend(["-c:a".into(), "copy".into()]);
+    } else {
+        if let Some(max) = b
+            .capabilities
+            .as_ref()
+            .and_then(|c| c.max_audio_sample_rate)
+        {
+            let input = audio
+                .and_then(|track| track.sample_rate.parse::<u32>().ok())
+                .unwrap_or(max);
+            let ceiling = max.min(input).max(8_000);
+            let rate = [
+                96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000,
+                11_025, 8_000,
+            ]
+            .into_iter()
+            .find(|rate| *rate <= ceiling)
+            .unwrap_or(8_000);
+            args.extend(["-ar".into(), rate.to_string()]);
+        }
+        args.extend([
+            "-c:a".into(),
+            "aac".into(),
+            "-ac".into(),
+            channel_limit(b.capabilities.as_ref())
+                .clamp(1, 2)
+                .to_string(),
+            "-b:a".into(),
+            "128k".into(),
+        ]);
     }
     args.extend([
-        "-c:a".into(),
-        "aac".into(),
-        "-ac".into(),
-        channel_limit(b.capabilities.as_ref())
-            .clamp(1, 2)
-            .to_string(),
-        "-b:a".into(),
-        "128k".into(),
         "-f".into(),
         "hls".into(),
         "-hls_time".into(),

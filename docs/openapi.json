@@ -2681,6 +2681,15 @@
               "type": "string"
             }
           },
+          "hls_audio_passthrough": {
+            "description": "Optional AC-3/E-AC-3 codecs the client can decode from MPEG-TS HLS. For video remux, explicitly listed 48 kHz six-channel tracks may be copied when channel and sample-rate ceilings permit. Omitted or empty lists retain AAC conversion.",
+            "type": "array",
+            "maxItems": 2,
+            "items": {
+              "type": "string",
+              "enum": ["ac3", "eac3"]
+            }
+          },
           "audio_codecs": {
             "type": "array",
             "items": {
@@ -2713,7 +2722,7 @@
             ],
             "minimum": 1,
             "maximum": 8,
-            "description": "Maximum source audio channels for automatic direct playback. Omitted or null reports use a conservative two-channel limit; unknown source channels require conversion. HLS converts to AAC with at most two channels, or mono when the limit is one. This does not certify channel layouts, passthrough or device decoding."
+            "description": "Maximum source audio channels for automatic direct playback. Omitted or null reports use a conservative two-channel limit; unknown source channels require conversion. Unless eligible audio passthrough is explicitly reported, HLS converts to AAC with at most two channels, or mono when the limit is one. Device decoding must be validated separately."
           }
         },
         "required": [

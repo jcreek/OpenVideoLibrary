@@ -2043,3 +2043,19 @@ Python tests, 72 browser cases and the Nginx drill. An independent review
 verified sample classification and report scope. Three SSH trials completed
 on the N100 with a source-identified release binary. See BENCHMARKS.md for
 the results and their local disk, single-writer limits.
+
+## Opt-in AC-3 and E-AC-3 HLS surround copy
+
+With a matching MPEG-TS HLS capability, video remux preserves six-channel
+48 kHz AC-3 or E-AC-3 without audio conversion. The generated test compares
+decoded PCM checksums between the source and the single HLS segment, checks
+the advertised codec and channel count, and verifies rejection without
+stream allocation for incompatible channel or rate ceilings and malformed
+codec declarations. Existing stereo and mono downmix checks still run.
+
+Full local verification passed, including all 72 browser cases and Nginx.
+All eight SSH checks on the N100 passed, including this CPU media regression
+and the separate physical VAAPI video checks. See
+`validation-n100-surround-copy.json`. Independent review found no blocking
+issues. Multi-segment A/V timing, seeking and real-device surround output
+are unverified.

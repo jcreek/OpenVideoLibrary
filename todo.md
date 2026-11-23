@@ -70,8 +70,11 @@ not newly missing implementations. Multi-client coordination remains below.
 
 ## 2. Complete video and audio acceptance
 
-- [ ] Implement and verify surround passthrough, including AC-3/E-AC-3 copying,
-  and audio layout/profile negotiation. Broaden sample-rate/device acceptance.
+- [x] Implement opt-in 48 kHz six-channel AC-3/E-AC-3 copy for video remux
+  into MPEG-TS HLS. Generated single-segment decoded audio matches the source.
+- [ ] Verify surround copy across segment boundaries and seeks, including A/V
+  alignment and actual devices.
+- [ ] Add audio layout/profile negotiation and broaden sample-rate acceptance.
 - [ ] Complete video codec profile/level and transport/device negotiation.
 - [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
   containers, long playback, seeking, VFR/delayed tracks and timestamp origins.

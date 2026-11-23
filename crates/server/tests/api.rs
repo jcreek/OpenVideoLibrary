@@ -769,6 +769,7 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             containers: vec!["matroska".into()],
             video_codecs: vec!["hevc".into()],
             audio_codecs: vec!["truehd".into()],
+            hls_audio_passthrough: vec![],
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: true,
@@ -1570,6 +1571,7 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             containers: vec!["webm".into()],
             video_codecs: vec!["vp9".into()],
             audio_codecs: vec!["opus".into()],
+            hls_audio_passthrough: vec![],
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: false,
@@ -5573,6 +5575,90 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
         let source = info.tracks("audio")[0];
         assert_eq!(source.codec_name, codec, "{name}");
         assert_eq!(source.channels as usize, channels.len(), "{name}");
+        if matches!(codec, "ac3" | "eac3") {
+            let body = |limit, rate, reported: &str| {
+                json!({"Mode":"auto","Capabilities":{
+                    "containers":[], "video_codecs":["h264"], "audio_codecs":[],
+                    "hls_audio_passthrough":[reported], "max_audio_channels":limit,
+                    "max_audio_sample_rate":rate,
+                }})
+            };
+            let endpoint = format!("/api/v1/items/{item}/playback");
+            for (capabilities, expected) in [
+                (body(2, 48000, codec), 422),
+                (body(6, 44100, codec), 422),
+                (body(6, 48000, "unsupported"), 400),
+            ] {
+                let (status, reply) =
+                    request(&router, "POST", &endpoint, Some(&token), Some(capabilities)).await;
+                assert_eq!(status, expected, "{codec}: {reply}");
+                assert!(app.streams.lock().await.is_empty());
+            }
+            let (status, session) = request(
+                &router,
+                "POST",
+                &endpoint,
+                Some(&token),
+                Some(body(6, 48000, codec)),
+            )
+            .await;
+            assert_eq!(status, 201, "{codec}: {session}");
+            assert_eq!(session["mode"], "remux");
+            let playlist = session["url"].as_str().unwrap();
+            assert_eq!(
+                request(&router, "GET", playlist, Some(&token), None)
+                    .await
+                    .0,
+                200
+            );
+            let id = session["id"].as_str().unwrap();
+            let stream = app.streams.lock().await.get(id).unwrap().clone();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !stream.finished.load(std::sync::atomic::Ordering::Acquire) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(stream.error.lock().await.is_none());
+            let copied = stream.dir.join("v0.m3u8");
+            let probed = media::inspect(&app, &copied).await.unwrap();
+            assert_eq!(probed.tracks("audio")[0].codec_name, codec);
+            assert_eq!(probed.tracks("audio")[0].channels, 6);
+            // Decode every channel and compare against the original samples.
+            let decoded = |input: &Path| {
+                let output = std::process::Command::new("ffmpeg")
+                    .args(["-v", "error", "-i"])
+                    .arg(input)
+                    .args(["-map", "0:a:0", "-c:a", "pcm_s24le", "-f", "md5", "-"])
+                    .output()
+                    .unwrap();
+                assert!(
+                    output.status.success(),
+                    "{codec}: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                assert!(output.stdout.starts_with(b"MD5="));
+                output.stdout
+            };
+            assert_eq!(
+                decoded(&copied),
+                decoded(&path),
+                "{codec}: decoded surround changed"
+            );
+            assert_eq!(
+                request(
+                    &router,
+                    "DELETE",
+                    &format!("/api/v1/playback/{id}"),
+                    Some(&token),
+                    None
+                )
+                .await
+                .0,
+                200
+            );
+        }
         // Stereo and mono AAC-only browsers; DTS also proves the mono fold-down.
         let limits: &[u32] = if name == "dts" { &[2, 1] } else { &[2] };
         for &limit in limits {

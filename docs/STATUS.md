@@ -198,3 +198,8 @@ single-flight session check, closing the gap before progress can start. The
 physical VAAPI checks pass separately at unchanged Rust source. See the
 22 November evidence in VALIDATION.md. Linux browsers, physical clients and
 production deployment remain separate acceptance.
+
+Video remux can copy explicitly supported 48 kHz six-channel AC-3 and E-AC-3
+into MPEG-TS HLS. The generated single-segment fixtures verify decoded audio
+equality. Default web playback, video transcodes and music HLS use AAC.
+Multi-segment synchronization, seek behavior and device acceptance remain open.

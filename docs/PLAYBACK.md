@@ -290,3 +290,11 @@ cancels it and uses the same process and workspace cleanup as a stopped
 session. Once claimed, the usual idle and storage limits apply. Native
 clients should request the playlist promptly and create a new session if
 the old URL expires.
+
+Video remux can optionally copy a selected 48 kHz, six-channel AC-3 or E-AC-3
+track into MPEG-TS HLS. A client must explicitly list that codec in
+`hls_audio_passthrough` and report a channel ceiling of at least six. A
+reported sample-rate ceiling must allow 48 kHz. This capability is separate
+from the direct-container codec list. Clients that omit it retain AAC output.
+Video transcodes and music HLS retain AAC. Only report the capability after
+validating the client's MPEG-TS HLS decoder and audio output.
