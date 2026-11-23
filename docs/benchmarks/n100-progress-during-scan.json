@@ -1,0 +1,4611 @@
+{
+  "utc": "2026-11-23T22:33:23.148008+00:00",
+  "host": "Linux 6.8.0-147-generic x86_64",
+  "cpu_count": 4,
+  "cpu_model": "Intel(R) N100",
+  "memory_total": "16152140 kB",
+  "server_version": {
+    "architecture": "x86_64",
+    "os": "linux",
+    "server_version": "0.1.0",
+    "sqlite_version": "3.54.1"
+  },
+  "fixture_sha256": "6122478ea4b386bdc9d724632aa0b1702fad3e16c584c80c6f59e4d237c3fbc1",
+  "ffmpeg_version": "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+  "binary_sha256": "044ff012664825af451fd17136b3414a071bc2602c331e633c2b52230fffbe4a",
+  "harness_sha256": "fe034d6d92f00f8731cf3e59a3c5e895eebb8bc99e1058526c2f05c3dbd31acb",
+  "workload": "3 fresh DBs; idle first then initial 10k local hard-link scan; single writer; 100ms think time",
+  "socket_operation_timeout_seconds": 10,
+  "trials": [
+    {
+      "idle": {
+        "rows": [
+          {
+            "ms": 3.144,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.229,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.92,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.115,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.197,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.599,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.44,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.322,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.643,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.321,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.092,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.632,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.291,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.502,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.513,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.482,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.107,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.451,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.49,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.404,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.759,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.635,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.319,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.309,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.937,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.773,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.719,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.721,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.717,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.189,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.096,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.915,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.61,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.472,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.14,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.371,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.147,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.729,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.445,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.837,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.091,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.061,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.311,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.034,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.204,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.242,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.492,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.499,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.282,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.564,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.096,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.643,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.891,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.406,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.352,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.247,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.249,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.957,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.589,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.685,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.236,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.474,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.158,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.422,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.486,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.454,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.096,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.419,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.32,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.457,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.273,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.442,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.458,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.333,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.195,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.774,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.612,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.648,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.648,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.97,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.644,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.341,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.09,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.953,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.61,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.449,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.795,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.617,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.983,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.824,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.776,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.76,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.755,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.779,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.815,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.815,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.762,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.75,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.766,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.792,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.762,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.795,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.748,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.749,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.758,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.806,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.75,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.256,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.282,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.352,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.16,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.178,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.565,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.154,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.66,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.153,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.327,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.066,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.263,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.264,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.252,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.206,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.508,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.489,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.817,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.612,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.704,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.385,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.452,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.256,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.27,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.307,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.781,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.451,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.258,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.573,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.777,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.0,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.562,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.836,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.347,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.142,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.506,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.5,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.499,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.357,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.457,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.806,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.52,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.22,
+            "outcome": "ok",
+            "bracketed": true
+          }
+        ],
+        "attempted": 150,
+        "bracketed_successes": 150,
+        "errors": 0,
+        "at_or_over_10s": 0,
+        "p50_ms": 4.352,
+        "p95_ms": 4.937,
+        "max_ms": 6.721,
+        "server_peak_sampled_rss_bytes": 11079680,
+        "server_cpu_seconds": 0.56
+      },
+      "scan": {
+        "rows": [
+          {
+            "ms": 4.882,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.255,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.199,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.937,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.951,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.458,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.367,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.291,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.19,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.373,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.326,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.85,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.635,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.7,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.668,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.639,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.922,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.161,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.436,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.551,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.508,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.215,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.86,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.033,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.016,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.246,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.292,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.023,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.631,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.436,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.52,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 8.014,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.056,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.114,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.126,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.985,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.859,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.146,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.021,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.503,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.895,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.21,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.03,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.137,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 8.115,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 8.017,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 11.573,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 10.534,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 11.177,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.639,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.147,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.033,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.731,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.796,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.375,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.805,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.158,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.892,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.188,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.278,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.168,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.866,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.207,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 8.015,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.195,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.878,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.43,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.169,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.432,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.082,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.255,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.218,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 25.596,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.812,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.741,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.269,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.796,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.085,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.699,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.195,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.163,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.923,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.134,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.094,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.808,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.433,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.26,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.441,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.487,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.127,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.564,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.416,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.845,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.066,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.665,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.49,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.864,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.001,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.127,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.423,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.019,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.456,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.097,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.097,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.66,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.492,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.161,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.163,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.048,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.037,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.345,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.659,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.853,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.515,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.27,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.409,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.059,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.285,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.882,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.888,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.589,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 10.368,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 11.333,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.236,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.132,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.409,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.131,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.928,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.452,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.928,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.556,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.278,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.763,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.072,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.705,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.433,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.307,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.738,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.122,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.695,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.679,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.809,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.731,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.31,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.853,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.886,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.344,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.806,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.801,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.251,
+            "outcome": "ok",
+            "bracketed": true
+          }
+        ],
+        "attempted": 150,
+        "bracketed_successes": 150,
+        "errors": 0,
+        "at_or_over_10s": 0,
+        "p50_ms": 6.5115,
+        "p95_ms": 8.115,
+        "max_ms": 25.596,
+        "server_peak_sampled_rss_bytes": 13701120,
+        "server_cpu_seconds": 7.68
+      },
+      "scan_completion_observed_seconds": 17.78793505905196
+    },
+    {
+      "idle": {
+        "rows": [
+          {
+            "ms": 3.097,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.672,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.484,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.556,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.058,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 2.317,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.786,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.763,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.721,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.717,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.717,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.698,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.74,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.733,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.704,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.709,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.733,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.741,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.723,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.731,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.768,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.75,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.758,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 1.749,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.235,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.291,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.198,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.663,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.225,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.246,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.198,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.479,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.648,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.264,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.841,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.801,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.527,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.269,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.383,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.233,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.889,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.043,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.179,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.504,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.351,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.974,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.287,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.387,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.384,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.037,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.071,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.282,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.966,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.062,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.612,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.27,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.241,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.339,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.468,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.298,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.493,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.004,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.729,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.58,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.963,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.455,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.075,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.5,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.509,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.637,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.398,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.712,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.465,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.394,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.362,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.129,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.496,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.423,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.686,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.302,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.293,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.129,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.069,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.308,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.285,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.897,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.304,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.231,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.164,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.167,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.177,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.494,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.297,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.063,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.511,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.459,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.14,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.038,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.781,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.951,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.106,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.528,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.111,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.175,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.49,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.228,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.276,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.922,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.44,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.881,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.465,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.742,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.514,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.396,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.307,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.509,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.101,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.844,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.306,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.226,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.436,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.118,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.271,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.57,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.841,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.958,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.088,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.36,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.97,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.687,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.007,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.025,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.18,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.921,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.247,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.896,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.271,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.241,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.741,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.6,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.489,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.4,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.63,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.23,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.703,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.657,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.573,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.553,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.138,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.026,
+            "outcome": "ok",
+            "bracketed": true
+          }
+        ],
+        "attempted": 150,
+        "bracketed_successes": 150,
+        "errors": 0,
+        "at_or_over_10s": 0,
+        "p50_ms": 4.266500000000001,
+        "p95_ms": 4.742,
+        "max_ms": 5.974,
+        "server_peak_sampled_rss_bytes": 10711040,
+        "server_cpu_seconds": 0.55
+      },
+      "scan": {
+        "rows": [
+          {
+            "ms": 9.452,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.286,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.365,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.261,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.192,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.57,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.301,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.977,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.477,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.234,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.714,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.496,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.061,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.221,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.448,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.761,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.905,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.523,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.408,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.917,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.202,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.23,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.736,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.45,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.614,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 8.193,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.587,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.963,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.974,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.573,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.658,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 11.136,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.722,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.228,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.918,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.171,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.659,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.799,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.097,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.054,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.103,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.79,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.42,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.52,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.178,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.779,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.558,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.074,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.789,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.666,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.363,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.62,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.933,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.317,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.529,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.754,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.506,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.008,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.686,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.735,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.045,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.475,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.017,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.195,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.573,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.451,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.214,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.146,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.402,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.626,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.214,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.262,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.037,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.088,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.814,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.062,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.523,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.875,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.797,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.09,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.072,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.241,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.408,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.448,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.652,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.302,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.198,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.656,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.749,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.74,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.905,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.368,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.392,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.507,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.968,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.486,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.119,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.493,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.412,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.517,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.398,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.446,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.452,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.637,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.531,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.39,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.504,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.553,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.288,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.858,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.193,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 8.354,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.513,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 10.281,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.455,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.573,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.617,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.537,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.866,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.443,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.813,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.258,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.13,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.547,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.652,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.899,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.523,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.101,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.214,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.906,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.01,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.628,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.099,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.344,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.003,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.731,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.109,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.06,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.582,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.695,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.217,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.05,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.022,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.313,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.91,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.365,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.805,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.432,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.389,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.859,
+            "outcome": "ok",
+            "bracketed": true
+          }
+        ],
+        "attempted": 150,
+        "bracketed_successes": 150,
+        "errors": 0,
+        "at_or_over_10s": 0,
+        "p50_ms": 6.501,
+        "p95_ms": 9.23,
+        "max_ms": 11.136,
+        "server_peak_sampled_rss_bytes": 13332480,
+        "server_cpu_seconds": 6.99
+      },
+      "scan_completion_observed_seconds": 16.682017324026674
+    },
+    {
+      "idle": {
+        "rows": [
+          {
+            "ms": 3.21,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.353,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.415,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.327,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.504,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.463,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.271,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.974,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.102,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.326,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.372,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.562,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.651,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.681,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.29,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.378,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.992,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.251,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.801,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.352,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.174,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.172,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.144,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.411,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.478,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.33,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.608,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.405,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.21,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.289,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.381,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.589,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.444,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.264,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.261,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.506,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.267,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.252,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.661,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.292,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.281,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.633,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.6,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.917,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.346,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.278,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.373,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.413,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.31,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.571,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.268,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.424,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.33,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.156,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.498,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.35,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.588,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.319,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.854,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.56,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.561,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.348,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.136,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.736,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.475,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.068,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.145,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.266,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.524,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.387,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.479,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.406,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.445,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.346,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.931,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.305,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.613,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.364,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.12,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.377,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.666,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.489,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.642,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.152,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.522,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.396,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.391,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.532,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.511,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.628,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.382,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.986,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.795,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.552,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.351,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.79,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.323,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.408,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.453,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.255,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.113,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.234,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.331,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.372,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.667,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.641,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.296,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.701,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.252,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.264,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.661,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.011,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.026,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.14,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.511,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.238,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.302,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.359,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.496,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.243,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.28,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.659,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.343,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.357,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.603,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.333,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.063,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.505,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.474,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.138,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.019,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.263,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.162,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.609,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.3,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.297,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.597,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.184,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.254,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.286,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.292,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.247,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 3.922,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.724,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.338,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.521,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.318,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.709,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.252,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.453,
+            "outcome": "ok",
+            "bracketed": true
+          }
+        ],
+        "attempted": 150,
+        "bracketed_successes": 150,
+        "errors": 0,
+        "at_or_over_10s": 0,
+        "p50_ms": 4.349,
+        "p95_ms": 4.681,
+        "max_ms": 4.854,
+        "server_peak_sampled_rss_bytes": 10891264,
+        "server_cpu_seconds": 0.63
+      },
+      "scan": {
+        "rows": [
+          {
+            "ms": 4.937,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.821,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.212,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.473,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.963,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.835,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.488,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.013,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.95,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.628,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.597,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.06,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.803,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.918,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.829,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.312,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.388,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.406,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.532,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.147,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.268,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.027,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.568,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.287,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.104,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.173,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.341,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.455,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.405,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.699,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.593,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.193,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.258,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.598,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.325,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.985,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 4.757,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.284,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.835,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.899,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.679,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.794,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.507,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.221,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.361,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.191,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.218,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.651,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.51,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.48,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.55,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.759,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.387,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.951,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.346,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.422,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.899,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.198,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.272,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.602,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.58,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.844,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.039,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.399,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.5,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.065,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.371,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.401,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.321,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.072,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.231,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.395,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.135,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.699,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.239,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.433,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.31,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.859,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.907,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.554,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.812,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.265,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.57,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.925,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.277,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.49,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.559,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.096,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.592,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.039,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.431,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.133,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.568,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.43,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.435,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.775,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.716,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.376,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.322,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.281,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.93,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.37,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.717,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.156,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.566,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.647,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.529,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.283,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.521,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.607,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.115,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.305,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.914,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.133,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.809,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.177,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.666,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.875,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.59,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.841,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.532,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.537,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.195,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.677,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.281,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 9.535,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.749,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.168,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.682,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.155,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.694,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.734,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 5.918,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.239,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.264,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.257,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.161,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.471,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.373,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.378,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.324,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.279,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.421,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.134,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.045,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.599,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.538,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 7.116,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.897,
+            "outcome": "ok",
+            "bracketed": true
+          },
+          {
+            "ms": 6.001,
+            "outcome": "ok",
+            "bracketed": true
+          }
+        ],
+        "attempted": 150,
+        "bracketed_successes": 150,
+        "errors": 0,
+        "at_or_over_10s": 0,
+        "p50_ms": 6.5035,
+        "p95_ms": 7.433,
+        "max_ms": 9.535,
+        "server_peak_sampled_rss_bytes": 13512704,
+        "server_cpu_seconds": 7.04
+      },
+      "scan_completion_observed_seconds": 16.96316196094267
+    }
+  ],
+  "binary_source_sha256": "bf7c8f62c7715dd4430694fe80363752ea7fd3fee11d0cf7a8f5a9b16456f152",
+  "binary_source_hash_scope": "Cargo files, crates and scripts staged by validate_n100.py before the benchmark harness was added",
+  "binary_build": "cargo build --locked --release --package ovl-server"
+}

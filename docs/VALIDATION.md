@@ -2035,3 +2035,11 @@ in three unrelated browser cases after the new test added a login. Moving the
 assertion to the existing account switch kept the original sign-in count.
 All 72 browser cases and the Nginx drill passed on rerun. Independent review
 found no blocking issue. The backend is unchanged from the latest N100 run.
+
+## Progress-write diagnostic during scanning
+
+The new harness regression and full local verification passed, including 40
+Python tests, 72 browser cases and the Nginx drill. An independent review
+verified sample classification and report scope. Three SSH trials completed
+on the N100 with a source-identified release binary. See BENCHMARKS.md for
+the results and their local disk, single-writer limits.

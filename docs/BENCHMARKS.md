@@ -954,3 +954,43 @@ Jellyfin and 4.24 s for Rust.
 
 **Scope.** This is not LAN or browser first frame, real media, equal rate
 control, OS-cold or concurrency.
+
+## N100 progress writes during an initial scan
+
+Three fresh SQLite databases on the shared Intel N100 ran one authenticated
+progress writer over loopback. Each trial sampled idle first and then an
+initial scan of 10,000 generated local media hard links. The target was already
+indexed. The writer used one new HTTP connection per request, with 100 ms
+between samples. Scan status was queried before and after each write in both
+arms. Every write counted below matched its arm at both checks. Each trial
+verified 10,001 indexed media files in its disposable database after scanning.
+
+| Trial | Idle p95 | Scanning p95 | Scanning max | Scan completion observed |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 4.94 ms | 8.12 ms | 25.60 ms | 17.79 s |
+| 2 | 4.74 ms | 9.23 ms | 11.14 ms | 16.68 s |
+| 3 | 4.68 ms | 7.43 ms | 9.54 ms | 16.96 s |
+
+All 450 writes in each arm succeeded. The scan-arm p95 ranged from 7.43 to
+9.23 ms and the maximum was 25.60 ms, below the web player's ten-second
+deadline in this workload. The harness uses a ten-second socket operation
+timeout and measures the complete API call. The browser's end-to-end abort
+behavior remains covered by its separate tests. Scan-arm server CPU was
+6.99–7.68 seconds and sampled peak RSS was 12.7–13.1 MiB, including status
+polling and partial scan work during the measurement window. FFmpeg generated
+the fixture before measurement. No conversion ran during either arm.
+
+The machine used Linux x86-64 with four logical CPUs and roughly 15.4 GiB of
+RAM. The fixture uses read-only file permissions on local storage and a shared
+inode. Results are fixed-order warm diagnostics from a shared host, with no
+SMB mount, browser or parallel writers. See the [raw report](benchmarks/n100-progress-during-scan.json)
+for workload, versions, source and binary identities, and request samples.
+
+To reproduce over SSH, use the existing isolated N100 account and a staged
+source tree, then run:
+
+```sh
+cargo build --locked --release --package ovl-server
+python3 scripts/benchmark_progress_scan.py --binary target/release/ovl-server \
+  --output progress-during-scan.json
+```

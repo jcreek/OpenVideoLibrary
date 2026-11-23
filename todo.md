@@ -36,7 +36,9 @@ and those documents together as work is accepted.
   recovery passed locally and over SSH on the N100.
 - [x] Keep current playback preparation usable when a queue cursor update
   fails or stalls. Verified in Chromium, Firefox and Playwright WebKit.
-- [ ] Measure the 10-second progress-save timeout during N100 scanning.
+- [x] Measure progress saves during N100 scanning. Three isolated local-disk
+  scans produced 450 successful in-scan writes, with a 25.6 ms maximum.
+  Production SMB and higher-concurrency workloads remain open.
 - [x] Verify cancellation during cold hardware detection. The simulated QSV
   probe is reaped and the workspace removed while the server stays running.
 - [x] Verify scheduled pruning of expired progress ordering metadata while
