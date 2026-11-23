@@ -2009,3 +2009,16 @@ The first run passed the non-browser suites but failed three assertions because
 the alert included the Retry button text. After correcting the message match,
 all 72 browser cases and the Nginx drill passed. Independent review found no
 blocking issues. The Rust source remains covered by the latest N100 run.
+
+## Login and password reset race
+
+The API regression pauses an old-password login at its database lookup. A
+FIFO database marker confirms the lookup ran before a password reset commits.
+Resuming the login must return 401. The test also verifies the previous
+session is revoked and a login with the replacement password is accepted.
+Independent review found no blocking issue.
+
+Full local verification passed, including 72 browser cases and Nginx. All
+eight N100 SSH checks passed at source `bf7c8f62…`, including the
+new regression, CPU media and separate physical VAAPI SDR and HDR checks.
+See `validation-n100-login-reset.json`.

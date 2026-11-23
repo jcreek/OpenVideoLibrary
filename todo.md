@@ -45,8 +45,9 @@ and those documents together as work is accepted.
   bodies after a title change. Verify track cleanup and timeout recovery.
 - [x] Verify duplicate sign-in submissions are ignored and that startup
   recovers when a status retry is followed by a library-load error.
-- [ ] Close documented regression gaps for login/reset races and stale-account
-  responses.
+- [x] Verify an in-flight login that read an old password hash cannot create
+  a session after a password reset commits.
+- [ ] Close the remaining stale-account response regression gaps.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.

@@ -267,6 +267,90 @@ async fn authorization_ranges_lists_revocation_and_csrf() {
     app.shutdown().await;
 }
 #[tokio::test]
+async fn password_reset_rejects_a_login_that_read_the_old_hash() {
+    use std::{
+        future::Future,
+        task::{Context, Poll, Waker},
+    };
+    let root = TempDir::new().unwrap();
+    let (app, router, token) = setup(&root).await;
+    let (entered, waiting) = tokio::sync::oneshot::channel();
+    let (release, blocked) = std::sync::mpsc::channel();
+    let db = app.db.clone();
+    let barrier = tokio::spawn(async move {
+        db.call(move |_| {
+            let _ = entered.send(());
+            let _ = blocked.recv_timeout(Duration::from_secs(5));
+            Ok(())
+        })
+        .await
+        .unwrap();
+    });
+    waiting.await.unwrap();
+
+    // Park login at the hash lookup. Let that lookup finish, but do not
+    // poll the login again until the reset has committed.
+    let mut stale_login = Box::pin(request(
+        &router,
+        "POST",
+        "/api/v1/login",
+        None,
+        Some(json!({"Name":"admin","Password":"test-password-123"})),
+    ));
+    let first_poll = stale_login
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()));
+    release.send(()).unwrap();
+    barrier.await.unwrap();
+    assert!(matches!(first_poll, Poll::Pending));
+    assert_eq!(app.hashing.available_permits(), 1);
+    // The FIFO SQLite worker has already read the old hash when this returns.
+    let admin: i64 = app
+        .db
+        .call(|c| {
+            Ok(
+                c.query_row("SELECT id FROM users WHERE name='admin'", [], |row| {
+                    row.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    let (status, body) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/users/{admin}/password"),
+        Some(&token),
+        Some(json!({"Password":"replacement-password"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(stale_login.await.0, 401);
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&token), None)
+            .await
+            .0,
+        401
+    );
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/api/v1/login",
+        None,
+        Some(json!({"Name":"admin","Password":"replacement-password"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", body["token"].as_str(), None)
+            .await
+            .0,
+        200
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn background_prunes_old_progress_order_without_losing_progress() {
     let root = TempDir::new().unwrap();
     let (app, router, token) = setup(&root).await;
