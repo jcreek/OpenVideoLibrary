@@ -4828,7 +4828,7 @@ async fn beep_onset(app: &Arc<App>, src: &Path, t: f64) -> (f64, f64) {
 }
 
 #[tokio::test]
-#[ignore = "generated 10-minute B-frame corpus requires FFmpeg libx264, AAC and lavfi; software acceptance"]
+#[ignore = "generated 10-minute B-frame corpus requires FFmpeg libx264, AAC, AC-3, E-AC-3 and lavfi; software acceptance"]
 async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
     const FPS: f64 = 24_000.0 / 1_001.0;
     let root = TempDir::new().unwrap();
@@ -4848,14 +4848,60 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
         .collect::<Vec<_>>()
         .join(",");
     // B-frames make FFmpeg's Matroska/MPEG-TS seeks differ from MP4; 23.976 fps
-    // puts keyframes off whole milliseconds. (file, format, seconds, GOP, seeks)
-    let fixtures: [(&str, &str, u32, u32, &[f64]); 4] = [
-        ("Long.S01E01.mp4", "mp4", 600, 240, &[37.3, 301.7, 580.4]),
-        ("Long.S01E02.mkv", "matroska", 600, 240, &[37.3, 301.7]),
-        ("Long.S01E03.ts", "mpegts", 600, 240, &[37.3, 301.7]),
-        ("Long.S01E04.mp4", "mp4", 180, 1080, &[134.0]),
+    // puts keyframes off whole milliseconds. The surround cases use shorter
+    // files with enough segments to cross the tone change at 60 seconds.
+    type SeekFixture = (
+        &'static str,
+        &'static str,
+        u32,
+        u32,
+        &'static [f64],
+        &'static str,
+    );
+    let fixtures: [SeekFixture; 6] = [
+        (
+            "Long.S01E01.mp4",
+            "mp4",
+            600,
+            240,
+            &[37.3, 301.7, 580.4],
+            "aac",
+        ),
+        (
+            "Long.S01E02.mkv",
+            "matroska",
+            600,
+            240,
+            &[37.3, 301.7],
+            "aac",
+        ),
+        ("Long.S01E03.ts", "mpegts", 600, 240, &[37.3, 301.7], "aac"),
+        ("Long.S01E04.mp4", "mp4", 180, 1080, &[134.0], "aac"),
+        (
+            "Surround.S01E01.mkv",
+            "matroska",
+            85,
+            120,
+            &[0.0, 57.3],
+            "ac3",
+        ),
+        (
+            "Surround.S01E02.ts",
+            "mpegts",
+            85,
+            120,
+            &[0.0, 57.3],
+            "eac3",
+        ),
     ];
-    for (name, container, seconds, gop, starts) in fixtures {
+    for (name, container, seconds, gop, starts, codec) in fixtures {
+        let surround = codec != "aac";
+        let beep = r"0.3*lt(mod(t\,1)\,0.1)*sin(2*PI*(200+100*floor(t/60))*t)";
+        let audio = if surround {
+            format!("aevalsrc='{beep}|{beep}|0|0|0|0':s=48000:c=5.1(side)")
+        } else {
+            format!("aevalsrc='{beep}':s=48000")
+        };
         let path = media_dir.join(name);
         let status = std::process::Command::new("ffmpeg")
             .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i"])
@@ -4864,7 +4910,7 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 "-f",
                 "lavfi",
                 "-i",
-                "aevalsrc='0.3*lt(mod(t\\,1)\\,0.1)*sin(2*PI*(200+100*floor(t/60))*t)':s=48000",
+                &audio,
                 "-t",
                 &seconds.to_string(),
                 "-c:v",
@@ -4882,9 +4928,9 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 "-sc_threshold",
                 "0",
                 "-c:a",
-                "aac",
+                codec,
                 "-b:a",
-                "64k",
+                if surround { "448k" } else { "64k" },
                 "-f",
                 container,
             ])
@@ -4905,13 +4951,25 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
             .unwrap();
         let gop_seconds = f64::from(gop) / FPS;
         for &requested in starts {
-            for mode in ["remux", "transcode"] {
+            let modes: &[&str] = if surround {
+                &["remux"]
+            } else {
+                &["remux", "transcode"]
+            };
+            for &mode in modes {
+                let mut body = json!({"Mode":mode,"Start":requested});
+                if surround {
+                    body["Capabilities"] = json!({
+                        "containers":[], "video_codecs":["h264"], "audio_codecs":[],
+                        "hls_audio_passthrough":[codec], "max_audio_channels":6,
+                    });
+                }
                 let (status, session) = request(
                     &router,
                     "POST",
                     &format!("/api/v1/items/{item}/playback"),
                     Some(&token),
-                    Some(json!({"Mode":mode,"Start":requested})),
+                    Some(body),
                 )
                 .await;
                 assert_eq!(status, 201, "{session}");
@@ -4925,6 +4983,14 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                     );
                 } else {
                     assert!((start - requested).abs() < 0.001, "{case}");
+                }
+                if surround {
+                    let url = session["url"].as_str().unwrap();
+                    assert_eq!(
+                        request(&router, "GET", url, Some(&token), None).await.0,
+                        200,
+                        "{case}"
+                    );
                 }
                 let id = session["id"].as_str().unwrap().to_owned();
                 let stream = app.streams.lock().await.get(&id).unwrap().clone();
@@ -4956,6 +5022,12 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 // Decode a closed snapshot of the published segments; FFmpeg treats
                 // a growing event playlist as live, which skews seek timestamps.
                 let listed = tokio::fs::read_to_string(&output).await.unwrap();
+                if surround {
+                    assert!(
+                        listed.lines().filter(|line| line.ends_with(".ts")).count() > 1,
+                        "{case}"
+                    );
+                }
                 let mut snapshot = listed
                     .lines()
                     .filter(|l| *l != "#EXT-X-ENDLIST")
@@ -4971,6 +5043,12 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 snapshot.push_str("\n#EXT-X-ENDLIST\n");
                 let output = root.path().join(format!("snapshot-{id}.m3u8"));
                 tokio::fs::write(&output, snapshot).await.unwrap();
+                if surround {
+                    let info = media::inspect(&app, &output).await.unwrap();
+                    let audio = info.tracks("audio")[0];
+                    assert_eq!(audio.codec_name, codec, "{case}");
+                    assert_eq!(audio.channels, 6, "{case}");
+                }
                 let remaining = f64::from(seconds) - start;
                 // Stream time zero is the earliest presented timestamp.
                 let probe = media::process(
@@ -4999,15 +5077,55 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                     .trim()
                     .parse::<f64>()
                     .unwrap();
+                // The audio may start before the first keyframe. Compare the
+                // first picture at its actual timestamp on the common timeline.
+                let lead = if surround {
+                    let raw = media::process(
+                        &app,
+                        "ffprobe",
+                        [
+                            "-v",
+                            "error",
+                            "-select_streams",
+                            "v:0",
+                            "-show_entries",
+                            "stream=start_time",
+                            "-of",
+                            "csv=p=0",
+                            output.to_str().unwrap(),
+                        ]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                        None,
+                        Duration::from_secs(30),
+                        4096,
+                        app.cancel.child_token(),
+                    )
+                    .await
+                    .unwrap();
+                    let video_start = String::from_utf8_lossy(&raw)
+                        .lines()
+                        .find_map(|line| line.trim().trim_end_matches(',').parse::<f64>().ok())
+                        .unwrap();
+                    (video_start - zero).max(0.0)
+                } else {
+                    0.0
+                };
                 let first = coded_frame(&app, &output, zero).await;
                 assert!(
-                    (f64::from(first) / FPS - start).abs() <= 2.0 / FPS + 0.05,
-                    "{case}: stream begins at frame {first}"
+                    (f64::from(first) / FPS - (start + lead)).abs() <= 2.0 / FPS + 0.05,
+                    "{case}: stream begins at frame {first} with video lead-in {lead:.3}s"
                 );
-                for at in [skip + 0.2, skip + 3.0, skip + 20.0]
-                    .into_iter()
-                    .filter(|at| at + 2.0 < remaining)
-                {
+                let mut samples = if surround {
+                    vec![skip + 0.2, skip + 3.2, skip + 20.2]
+                } else {
+                    vec![skip + 0.2, skip + 3.0, skip + 20.0]
+                };
+                if surround && requested > 0.0 {
+                    samples.push(59.7 - start);
+                }
+                for at in samples.into_iter().filter(|at| at + 2.0 < remaining) {
                     // The picture at stream time `at` is the source at reported start + at.
                     let frame = coded_frame(&app, &output, zero + at).await;
                     let error = f64::from(frame) / FPS - (start + at);
@@ -5018,12 +5136,17 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                     // Audio and video agree: a beep starts on a whole source second.
                     let (onset, tone) = beep_onset(&app, &output, zero + at).await;
                     let beep = f64::from(coded_frame(&app, &output, zero + at + onset).await) / FPS;
-                    let drift = beep - beep.round();
+                    let expected_second = if surround {
+                        (start + at).ceil()
+                    } else {
+                        beep.round()
+                    };
+                    let drift = beep - expected_second;
                     assert!(
                         drift.abs() <= 2.0 / FPS + 0.01,
                         "{case}: at {at} beep at source {beep:.3} drift {drift:+.3}s"
                     );
-                    let expected = 200.0 + 100.0 * (beep.round() / 60.0).floor();
+                    let expected = 200.0 + 100.0 * (expected_second / 60.0).floor();
                     assert!(
                         (tone - expected).abs() < expected * 0.04 + 10.0,
                         "{case}: at {at} tone {tone} expected {expected}"

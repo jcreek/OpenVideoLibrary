@@ -202,4 +202,5 @@ production deployment remain separate acceptance.
 Video remux can copy explicitly supported 48 kHz six-channel AC-3 and E-AC-3
 into MPEG-TS HLS. The generated single-segment fixtures verify decoded audio
 equality. Default web playback, video transcodes and music HLS use AAC.
-Multi-segment synchronization, seek behavior and device acceptance remain open.
+Generated multi-segment and seek samples pass for AC-3 Matroska and E-AC-3 TS.
+Broader media and real-device acceptance remain open.

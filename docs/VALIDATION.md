@@ -2059,3 +2059,28 @@ and the separate physical VAAPI video checks. See
 `validation-n100-surround-copy.json`. Independent review found no blocking
 issues. Multi-segment A/V timing, seeking and real-device surround output
 are unverified.
+
+## Multi-segment surround copy and seeks
+
+The generated A/V corpus now includes 85-second, six-channel 48 kHz AC-3
+Matroska and E-AC-3 MPEG-TS sources. Both use B-frame H.264 with frame numbers
+encoded into the picture and one beep per second. The authenticated HLS
+sessions start at zero and at a requested 57.3 seconds. The test requires
+multiple segments, checks the copied codec and channel count, and checks
+decoded picture position and the expected next audio beep on the shared
+timeline. The seek probes include the frequency transition at source second 60.
+
+The first fixture assertion assumed the first picture shared the earliest
+stream timestamp. E-AC-3 audio in the seeked TS starts earlier, so the test
+now accounts for that measured lead and checks later pictures and beeps
+against the common origin. The assertions cover sampled positions in these
+fixtures. Physical client output and broader source layouts remain open.
+
+Local format, Clippy, standard Rust, Python, CPU media and other build
+checks passed. An unchanged WebKit cleanup scenario failed once with an
+unexpected alert. All 72 browser cases and Nginx passed on rerun.
+Independent review found no blocking issue. On the N100 the initial matrix
+passed seven checks and failed Clippy's fixture type-complexity lint. After
+naming the existing tuple type, N100 format, Clippy and the focused CPU
+media case passed on the final source. Both source identities and outcomes
+are recorded in `validation-n100-surround-seek.json`.

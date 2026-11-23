@@ -72,8 +72,9 @@ not newly missing implementations. Multi-client coordination remains below.
 
 - [x] Implement opt-in 48 kHz six-channel AC-3/E-AC-3 copy for video remux
   into MPEG-TS HLS. Generated single-segment decoded audio matches the source.
-- [ ] Verify surround copy across segment boundaries and seeks, including A/V
-  alignment and actual devices.
+- [x] Verify generated surround copy across multiple segments and seeks.
+  AC-3 Matroska and E-AC-3 TS passed sampled A/V checks locally and on N100.
+- [ ] Verify surround copy on real media and physical client audio outputs.
 - [ ] Add audio layout/profile negotiation and broaden sample-rate acceptance.
 - [ ] Complete video codec profile/level and transport/device negotiation.
 - [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
