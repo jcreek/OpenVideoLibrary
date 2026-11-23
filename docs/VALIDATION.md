@@ -2084,3 +2084,19 @@ passed seven checks and failed Clippy's fixture type-complexity lint. After
 naming the existing tuple type, N100 format, Clippy and the focused CPU
 media case passed on the final source. Both source identities and outcomes
 are recorded in `validation-n100-surround-seek.json`.
+
+## Source audio layout negotiation
+
+The probe exposes the FFprobe channel layout. An optional exact allowlist
+controls source audio eligibility for automatic direct playback and HLS
+passthrough in addition to the channel and sample-rate ceilings. The API
+regression distinguishes same-count layouts and covers unknown, omitted and
+empty layouts. Generated AC-3/E-AC-3 cases verify copy with a correct layout,
+rejection without AAC capability, and decoded stereo AAC with a mismatched
+source layout when the client can play AAC.
+
+Full local verification passed, including all 72 browser cases, generated
+types and Nginx. All eight N100 SSH checks passed, including CPU media and
+separate physical VAAPI video tests. Independent review found no blocking
+issue. See `validation-n100-audio-layout.json`. Audio codec profiles, physical
+client decoding and output remain separate acceptance items.

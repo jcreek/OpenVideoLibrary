@@ -770,6 +770,7 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             video_codecs: vec!["hevc".into()],
             audio_codecs: vec!["truehd".into()],
             hls_audio_passthrough: vec![],
+            source_audio_layouts: None,
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: true,
@@ -1572,6 +1573,7 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             video_codecs: vec!["vp9".into()],
             audio_codecs: vec!["opus".into()],
             hls_audio_passthrough: vec![],
+            source_audio_layouts: None,
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: false,
@@ -3458,6 +3460,22 @@ fn negotiation_respects_audio_channel_limits_and_unknown_sources() {
             "{source}, {limit:?}"
         );
     }
+    b.capabilities.as_mut().unwrap().max_audio_sample_rate = None;
+    b.capabilities.as_mut().unwrap().max_audio_channels = Some(6);
+    info.streams[1].channels = 6;
+    for (source, allowed, expected) in [
+        ("5.1(side)", vec!["5.1(side)"], "direct"),
+        ("5.1", vec!["5.1(side)"], "remux"),
+        ("", vec!["5.1(side)"], "remux"),
+        ("unknown", vec!["unknown"], "remux"),
+        ("5.1", vec![], "remux"),
+    ] {
+        info.streams[1].channel_layout = source.into();
+        b.capabilities.as_mut().unwrap().source_audio_layouts =
+            Some(allowed.into_iter().map(str::to_owned).collect());
+        assert_eq!(playback::negotiate(&info, &b).0, expected);
+    }
+    b.capabilities.as_mut().unwrap().source_audio_layouts = None;
     b.capabilities.as_mut().unwrap().max_audio_sample_rate = Some(8_000);
     let args = playback::encoding_args(
         std::path::Path::new("fixture.mp4"),
@@ -5699,18 +5717,20 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
         assert_eq!(source.codec_name, codec, "{name}");
         assert_eq!(source.channels as usize, channels.len(), "{name}");
         if matches!(codec, "ac3" | "eac3") {
-            let body = |limit, rate, reported: &str| {
+            let body = |limit, rate, reported: &str, layout: &str| {
                 json!({"Mode":"auto","Capabilities":{
                     "containers":[], "video_codecs":["h264"], "audio_codecs":[],
                     "hls_audio_passthrough":[reported], "max_audio_channels":limit,
-                    "max_audio_sample_rate":rate,
+                    "max_audio_sample_rate":rate, "source_audio_layouts":[layout],
                 }})
             };
             let endpoint = format!("/api/v1/items/{item}/playback");
             for (capabilities, expected) in [
-                (body(2, 48000, codec), 422),
-                (body(6, 44100, codec), 422),
-                (body(6, 48000, "unsupported"), 400),
+                (body(2, 48000, codec, &source.channel_layout), 422),
+                (body(6, 44100, codec, &source.channel_layout), 422),
+                (body(6, 48000, "unsupported", &source.channel_layout), 400),
+                (body(6, 48000, codec, "stereo"), 422),
+                (body(6, 48000, codec, " "), 400),
             ] {
                 let (status, reply) =
                     request(&router, "POST", &endpoint, Some(&token), Some(capabilities)).await;
@@ -5722,7 +5742,7 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
                 "POST",
                 &endpoint,
                 Some(&token),
-                Some(body(6, 48000, codec)),
+                Some(body(6, 48000, codec, &source.channel_layout)),
             )
             .await;
             assert_eq!(status, 201, "{codec}: {session}");
@@ -5785,12 +5805,24 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
         // Stereo and mono AAC-only browsers; DTS also proves the mono fold-down.
         let limits: &[u32] = if name == "dts" { &[2, 1] } else { &[2] };
         for &limit in limits {
+            let mut body = json!({"Mode":"auto","Capabilities":{
+                "containers":["mov","mp4","m4a","3gp","3g2","mj2"],
+                "video_codecs":["h264"], "audio_codecs":["aac"], "hdr":false,
+                "max_audio_channels":limit,
+            }});
+            if matches!(codec, "ac3" | "eac3") {
+                // Advertise surround transport but reject this source layout.
+                // A six-channel limit leaves the layout as the deciding factor.
+                body["Capabilities"]["hls_audio_passthrough"] = json!([codec]);
+                body["Capabilities"]["max_audio_channels"] = json!(6);
+                body["Capabilities"]["source_audio_layouts"] = json!(["stereo"]);
+            }
             let (status, session) = request(
                 &router,
                 "POST",
                 &format!("/api/v1/items/{item}/playback"),
                 Some(&token),
-                Some(json!({"Mode":"auto","Capabilities":{"containers":["mov","mp4","m4a","3gp","3g2","mj2"],"video_codecs":["h264"],"audio_codecs":["aac"],"hdr":false,"max_audio_channels":limit}})),
+                Some(body),
             )
             .await;
             assert_eq!(status, 201, "{name}: {session}");

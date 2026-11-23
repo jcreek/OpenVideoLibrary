@@ -52,6 +52,8 @@ pub struct ClientCapabilities {
     #[serde(default)]
     pub max_audio_channels: Option<u8>,
     #[serde(default)]
+    pub source_audio_layouts: Option<Vec<String>>,
+    #[serde(default)]
     pub max_audio_sample_rate: Option<u32>,
     #[serde(default)]
     pub video_pixel_formats: HashMap<String, Vec<String>>,
@@ -140,6 +142,13 @@ fn channel_limit(capabilities: Option<&ClientCapabilities>) -> u32 {
 fn audio_limits_supported(track: &media::Track, capabilities: Option<&ClientCapabilities>) -> bool {
     track.channels > 0
         && track.channels <= channel_limit(capabilities)
+        && capabilities
+            .and_then(|c| c.source_audio_layouts.as_ref())
+            .is_none_or(|layouts| {
+                !track.channel_layout.is_empty()
+                    && track.channel_layout != "unknown"
+                    && layouts.contains(&track.channel_layout)
+            })
         && capabilities
             .and_then(|c| c.max_audio_sample_rate)
             .is_none_or(|max| {
@@ -273,6 +282,18 @@ pub async fn start(
                 .any(|codec| !matches!(codec.as_str(), "ac3" | "eac3"))
     }) {
         return Err(Error::new(400, "invalid HLS audio passthrough codecs"));
+    }
+    if b.capabilities
+        .as_ref()
+        .and_then(|c| c.source_audio_layouts.as_ref())
+        .is_some_and(|layouts| {
+            layouts.len() > 32
+                || layouts
+                    .iter()
+                    .any(|layout| layout.trim().is_empty() || layout.chars().count() > 64)
+        })
+    {
+        return Err(Error::new(400, "invalid source audio layouts"));
     }
     if !b.start.is_finite() || b.start < 0.0 {
         return Err(Error::new(400, "invalid stream options"));

@@ -201,6 +201,7 @@ pub struct Track {
     pub codec_type: String,
     pub disposition: Disposition,
     pub channels: u32,
+    pub channel_layout: String,
     pub sample_rate: String,
     pub width: u32,
     pub height: u32,

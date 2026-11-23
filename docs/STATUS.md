@@ -204,3 +204,8 @@ into MPEG-TS HLS. The generated single-segment fixtures verify decoded audio
 equality. Default web playback, video transcodes and music HLS use AAC.
 Generated multi-segment and seek samples pass for AC-3 Matroska and E-AC-3 TS.
 Broader media and real-device acceptance remain open.
+
+The probe reports audio channel layouts. Clients can opt into an exact
+source-layout allowlist for automatic direct playback and HLS passthrough.
+Generated surround checks verify AAC fallback when that allowlist rejects
+the track. See the layout negotiation evidence in VALIDATION.md.

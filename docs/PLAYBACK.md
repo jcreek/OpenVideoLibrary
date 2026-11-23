@@ -298,3 +298,12 @@ reported sample-rate ceiling must allow 48 kHz. This capability is separate
 from the direct-container codec list. Clients that omit it retain AAC output.
 Video transcodes and music HLS retain AAC. Only report the capability after
 validating the client's MPEG-TS HLS decoder and audio output.
+
+A client can also set `source_audio_layouts` to an exact list of FFprobe
+layout names for automatic direct playback and HLS passthrough. For example,
+`5.1` and `5.1(side)` are distinct. The media probe exposes
+`channel_layout` on each track. A missing or null allowlist keeps the
+channel-count and sample-rate checks. An empty allowlist or an unknown
+source layout blocks copying when the allowlist is present. AAC fallback
+still uses the existing mono/stereo output rules. This declaration does not
+describe codec profiles or establish device compatibility.
