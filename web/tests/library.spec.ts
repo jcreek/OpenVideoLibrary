@@ -45,7 +45,35 @@ test('household workflow and viewer authorization',async({page,browserName})=>{
  // A login failure after setup succeeded must retry the login, not setup.
  await page.route('**/api/v1/login',route=>route.fulfill({status:503,contentType:'application/json',body:JSON.stringify({error:'login unavailable'})}),{times:1});
  await page.getByRole('button',{name:'Create library',exact:true}).click();await expect(page.getByRole('alert')).toHaveText('login unavailable');
- await page.getByLabel('Password',{exact:true}).fill(password);await page.getByRole('button',{name:'Sign in',exact:true}).click();await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ await page.getByLabel('Password',{exact:true}).fill(password);
+ await page.evaluate(()=>{
+  const original=window.fetch;
+  document.body.dataset.loginCalls='0';
+  window.fetch=(input,init)=>{
+   if(typeof input==='string'&&input.endsWith('/login')){
+    document.body.dataset.loginCalls=String(Number(document.body.dataset.loginCalls)+1);
+   }
+   return original(input,init);
+  };
+ });
+ let releaseLogin!:()=>void;
+ const loginGate=new Promise<void>(resolve=>releaseLogin=resolve);
+ await page.route('**/api/v1/login',async route=>{
+  await loginGate;
+  await route.continue();
+ });
+ const signInButton=page.getByRole('button',{name:'Sign in',exact:true});
+ try{
+  await signInButton.click();
+  await expect(signInButton).toBeDisabled();
+  // Submit directly to exercise the handler even with a disabled button.
+  expect(await signInButton.evaluate(button=>
+   button.closest('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))
+  )).toBe(false);
+  await expect(page.locator('body')).toHaveAttribute('data-login-calls','1');
+ }finally{releaseLogin();}
+ await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ await page.unroute('**/api/v1/login');
  await page.getByText('Manage libraries',{exact:true}).click();await page.getByLabel('Name',{exact:true}).fill('Test TV');await page.getByLabel('Server folder').fill(media);await page.getByLabel('Media type').selectOption('tv');await page.getByRole('button',{name:'Add library',exact:true}).click();
  const scanStarted=page.waitForResponse(r=>r.url().endsWith('/api/v1/scan')&&r.request().method()==='POST');
  await page.getByRole('button',{name:'Scan libraries',exact:true}).click();expect((await scanStarted).status()).toBe(202);
@@ -104,9 +132,14 @@ test('browse filters reset and account switches drop the previous account state'
  await page.route('**/api/v1/status',route=>route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'status unavailable'})}),{times:1});
  await page.goto('/');await expect(page.getByRole('alert')).toContainText('status unavailable');await expect(page.getByText('Opening your library…')).toBeVisible();
  await page.getByRole('button',{name:'Retry',exact:true}).click();await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();await expect(page.getByRole('alert')).toHaveCount(0);
- // A failed startup load keeps the signed-in session and offers a retry.
- await page.route('**/api/v1/lists',route=>route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({error:'lists unavailable'})}),{times:1});
- await page.goto('/');await expect(page.getByRole('alert')).toContainText('lists unavailable');await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
+ // Fail status once, then fail library loading after the status retry.
+ await page.route('**/api/v1/status',route=>route.fulfill({status:500,json:{error:'status unavailable'}}),{times:1});
+ await page.route('**/api/v1/lists',route=>route.fulfill({status:500,json:{error:'lists unavailable'}}),{times:1});
+ await page.goto('/');
+ await expect(page.getByRole('alert')).toContainText('status unavailable');
+ await page.getByRole('button',{name:'Retry',exact:true}).click();
+ await expect(page.getByRole('alert')).toContainText('lists unavailable');
+ await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
  const reloaded=page.waitForResponse(r=>r.url().endsWith('/api/v1/lists')&&r.request().method()==='GET');
  await page.getByRole('button',{name:'Retry',exact:true}).click();expect((await reloaded).status()).toBe(200);
  await expect(page.getByRole('alert')).toHaveCount(0);await expect(page.getByRole('button',{name:'Retry',exact:true})).toHaveCount(0);

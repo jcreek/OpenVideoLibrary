@@ -1997,3 +1997,15 @@ bundle for the new track-cleanup assertion. After rebuilding, all three
 focused engine checks and all 72 cases in a full browser rerun passed.
 The Nginx drill passed on the final bundle. The Rust source and SSH harness
 match the existing N100 evidence.
+
+## Sign-in and startup retry regressions
+
+A held sign-in request verifies that submitting the form again reaches the
+handler without sending a second request. The chained startup test verifies
+that a failed status check can be retried, then a library-load error preserves
+the signed-in session and can be retried independently.
+
+The first run passed the non-browser suites but failed three assertions because
+the alert included the Retry button text. After correcting the message match,
+all 72 browser cases and the Nginx drill passed. Independent review found no
+blocking issues. The Rust source remains covered by the latest N100 run.

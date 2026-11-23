@@ -43,8 +43,10 @@ and those documents together as work is accepted.
   preserving saved progress and active-client sequence protection.
 - [x] Bound subtitle fetches and discard delayed subtitle success and error
   bodies after a title change. Verify track cleanup and timeout recovery.
-- [ ] Close documented regression gaps for login/reset races, stale-account
-  responses, double-submit and status-check races.
+- [x] Verify duplicate sign-in submissions are ignored and that startup
+  recovers when a status retry is followed by a library-load error.
+- [ ] Close documented regression gaps for login/reset races and stale-account
+  responses.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.
