@@ -77,7 +77,10 @@ not newly missing implementations. Multi-client coordination remains below.
 - [ ] Verify surround copy on real media and physical client audio outputs.
 - [x] Add optional source audio layout negotiation for automatic direct play
   and remux passthrough, with AAC fallback.
-- [ ] Add audio codec profile negotiation and broaden sample-rate acceptance.
+- [x] Add per-codec source audio profile negotiation, including real AAC-LC
+  direct and conversion coverage.
+- [ ] Broaden sample-rate and codec profile acceptance across real sources and
+  device outputs.
 - [ ] Complete video codec profile/level and transport/device negotiation.
 - [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
   containers, long playback, seeking, VFR/delayed tracks and timestamp origins.

@@ -209,3 +209,7 @@ The probe reports audio channel layouts. Clients can opt into an exact
 source-layout allowlist for automatic direct playback and HLS passthrough.
 Generated surround checks verify AAC fallback when that allowlist rejects
 the track. See the layout negotiation evidence in VALIDATION.md.
+
+Clients can restrict source audio profiles per codec. The generated AAC-LC
+fixture validates direct playback when accepted and stereo AAC fallback when
+rejected. Broader source profiles and physical client outputs remain open.

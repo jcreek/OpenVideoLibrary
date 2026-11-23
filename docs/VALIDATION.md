@@ -2100,3 +2100,18 @@ types and Nginx. All eight N100 SSH checks passed, including CPU media and
 separate physical VAAPI video tests. Independent review found no blocking
 issue. See `validation-n100-audio-layout.json`. Audio codec profiles, physical
 client decoding and output remain separate acceptance items.
+
+## Source audio profile negotiation
+
+Clients may declare exact source profiles per codec. Tests cover matches,
+unknown profiles, empty restrictions, missing codec keys and malformed
+reports. The generated 7.1 AAC-LC fixture uses the same container and channel
+capabilities in both requests. Allowing LC selects direct playback. Allowing
+only HE-AAC for the source yields decoded stereo AAC-LC fallback because the
+client separately reports AAC conversion support.
+
+Full local verification passed, including all 72 browser cases, generated
+types and Nginx. All eight N100 SSH checks passed, including the CPU media
+suite and separate physical VAAPI video tests. Independent review found no
+blocking issue. See `validation-n100-audio-profile.json`. Profile coverage for
+other source codecs and physical client outputs remains open.

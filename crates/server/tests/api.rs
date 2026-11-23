@@ -771,6 +771,7 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             audio_codecs: vec!["truehd".into()],
             hls_audio_passthrough: vec![],
             source_audio_layouts: None,
+            source_audio_profiles: Default::default(),
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: true,
@@ -1574,6 +1575,7 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             audio_codecs: vec!["opus".into()],
             hls_audio_passthrough: vec![],
             source_audio_layouts: None,
+            source_audio_profiles: Default::default(),
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: false,
@@ -3476,6 +3478,19 @@ fn negotiation_respects_audio_channel_limits_and_unknown_sources() {
         assert_eq!(playback::negotiate(&info, &b).0, expected);
     }
     b.capabilities.as_mut().unwrap().source_audio_layouts = None;
+    for (profile, profiles, expected) in [
+        ("LC", json!({"aac":["LC"]}), "direct"),
+        ("HE-AAC", json!({"aac":["LC"]}), "remux"),
+        ("", json!({"aac":["LC"]}), "remux"),
+        ("unknown", json!({"aac":["unknown"]}), "remux"),
+        ("LC", json!({"aac":[]}), "remux"),
+        ("LC", json!({"ac3":[]}), "direct"),
+    ] {
+        info.streams[1].profile = profile.into();
+        b.capabilities.as_mut().unwrap().source_audio_profiles =
+            serde_json::from_value(profiles).unwrap();
+        assert_eq!(playback::negotiate(&info, &b).0, expected);
+    }
     b.capabilities.as_mut().unwrap().max_audio_sample_rate = Some(8_000);
     let args = playback::encoding_args(
         std::path::Path::new("fixture.mp4"),
@@ -3521,6 +3536,26 @@ async fn invalid_audio_channel_reports_fail_before_probe_or_allocation() {
             assert_eq!(status, 400, "{mode}, {limit}: {body}");
             assert!(app.streams.lock().await.is_empty());
         }
+    }
+    for invalid in [
+        json!({"aac":[" "]}),
+        json!({" ":["LC"]}),
+        json!({"aac":vec!["LC"; 33]}),
+        json!({"aac":["x".repeat(65)]}),
+    ] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            &format!("/api/v1/items/{item}/playback"),
+            Some(&token),
+            Some(json!({"Mode":"auto","Capabilities":{
+                "containers":["mp4"], "video_codecs":["h264"], "audio_codecs":["aac"],
+                "source_audio_profiles":invalid,
+            }})),
+        )
+        .await;
+        assert_eq!(status, 400, "{invalid}");
+        assert!(app.streams.lock().await.is_empty());
     }
     for (rate, expected) in [(7999, 400), (8000, 200), (384000, 200), (384001, 400)] {
         let (status, body) = request(
@@ -5715,6 +5750,26 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
         let info: media::Info = serde_json::from_value(probe).unwrap();
         let source = info.tracks("audio")[0];
         assert_eq!(source.codec_name, codec, "{name}");
+        if codec == "aac" {
+            assert_eq!(
+                source.profile, "LC",
+                "real AAC probe must expose its profile"
+            );
+            let (status, direct) = request(
+                &router,
+                "POST",
+                &format!("/api/v1/items/{item}/playback"),
+                Some(&token),
+                Some(json!({"Mode":"auto","Capabilities":{
+                    "containers":["matroska","webm"], "video_codecs":["h264"],
+                    "audio_codecs":["aac"], "max_audio_channels":8,
+                    "source_audio_profiles":{"aac":["LC"]},
+                }})),
+            )
+            .await;
+            assert_eq!(status, 200, "{direct}");
+            assert_eq!(direct["mode"], "direct");
+        }
         assert_eq!(source.channels as usize, channels.len(), "{name}");
         if matches!(codec, "ac3" | "eac3") {
             let body = |limit, rate, reported: &str, layout: &str| {
@@ -5817,6 +5872,11 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
                 body["Capabilities"]["max_audio_channels"] = json!(6);
                 body["Capabilities"]["source_audio_layouts"] = json!(["stereo"]);
             }
+            if codec == "aac" {
+                body["Capabilities"]["containers"] = json!(["matroska", "webm"]);
+                body["Capabilities"]["max_audio_channels"] = json!(8);
+                body["Capabilities"]["source_audio_profiles"] = json!({"aac":["HE-AAC"]});
+            }
             let (status, session) = request(
                 &router,
                 "POST",
@@ -5841,6 +5901,9 @@ async fn real_surround_codec_corpus_downmixes_with_correct_channel_routing() {
             let output = stream.dir.join("v0.m3u8");
             let converted = media::inspect(&app, &output).await.unwrap();
             assert_eq!(converted.tracks("audio")[0].codec_name, "aac");
+            if codec == "aac" {
+                assert_eq!(converted.tracks("audio")[0].profile, "LC");
+            }
             assert_eq!(converted.tracks("audio")[0].channels, limit, "{name}");
             let args = [
                 "-v",

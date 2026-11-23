@@ -198,6 +198,7 @@ pub async fn file(
 pub struct Track {
     pub index: i32,
     pub codec_name: String,
+    pub profile: String,
     pub codec_type: String,
     pub disposition: Disposition,
     pub channels: u32,

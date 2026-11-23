@@ -2581,6 +2581,10 @@
             "type": "string",
             "description": "Audio sample rate in Hz as reported by FFprobe, or an empty string when unavailable."
           },
+          "profile": {
+            "type": "string",
+            "description": "Codec profile reported by FFprobe, or an empty string when unavailable."
+          },
           "channel_layout": {
             "type": "string",
             "description": "Audio channel layout reported by FFprobe, or an empty string when unavailable."
@@ -2718,6 +2722,17 @@
             "minimum": 8000,
             "maximum": 384000,
             "description": "Optional audio sample-rate ceiling in Hz for automatic negotiation and AAC output."
+          },
+          "source_audio_profiles": {
+            "description": "Optional per-codec lists of exact, untrimmed FFprobe profile names for automatic direct audio and HLS passthrough. Codec keys use FFprobe codec names. Missing codec keys leave profile selection unrestricted. An empty list rejects every source profile for its codec; unavailable profiles cannot match. Keys and values must not be blank. AAC conversion capability is reported separately.",
+            "type": "object",
+            "maxProperties": 32,
+            "propertyNames": {"minLength": 1, "maxLength": 64},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {"type": "string", "minLength": 1, "maxLength": 64}
+            }
           },
           "source_audio_layouts": {
             "description": "Optional untrimmed exact FFprobe layout allowlist (no whitespace-only entries) for source audio in automatic direct play and HLS passthrough. Omitted or null preserves channel-count negotiation. An empty list prevents source-audio copy and unknown source layouts cannot match. AAC conversion uses the configured output channel limit independently.",

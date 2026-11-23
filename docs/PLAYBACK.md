@@ -141,17 +141,18 @@ Absent audio streams remain eligible for direct playback; an audio stream with
 unknown channel count requires conversion. Legacy `CanPlayMP4` also defaults to
 stereo. An alternate audio track still requires remux/transcode selection.
 
-HLS audio uses AAC, with stereo output or mono when the reported limit is one.
-A larger limit permits suitable source multichannel direct playback; HLS does
-not currently preserve surround or provide passthrough. Manual direct mode is
-an explicit override. Channel counts do not prove support for layouts, codec
-profiles, sample rates, object audio or a physical device. When automatic mode needs HLS and a capability report is present, the
-server requires H.264 support and, for newly encoded video, support for the
+HLS audio defaults to AAC, with stereo output or mono when the reported limit
+is one. A larger limit permits suitable source multichannel direct playback.
+Manual direct mode is an explicit override. Channel counts do not prove support for layouts, codec
+profiles, sample rates, object audio or a physical device. When automatic mode
+needs HLS and a capability report is present, the server requires H.264 support
+and, for newly encoded video, support for the
 8-bit `yuv420p` output. Remux keeps the already checked source pixel format.
-AAC support is required only if the source has audio. Incompatible reports
+If the source has audio, the client must support AAC conversion or qualify
+for the opt-in remux passthrough described below. Incompatible reports
 receive HTTP 422 before session allocation. Manual modes and legacy requests
-without capability reports keep their previous fallback behavior. The report
-does not negotiate HLS transport, codec profiles/levels or hardware decoding.
+without capability reports keep their previous fallback behavior. Video profile,
+level and hardware decoding negotiation remain open.
 
 The software corpus generates AAC 5.1 with distinct front, center, surround and
 LFE frequencies and a separate stereo track. Decoded mono/stereo assertions
@@ -307,3 +308,11 @@ channel-count and sample-rate checks. An empty allowlist or an unknown
 source layout blocks copying when the allowlist is present. AAC fallback
 still uses the existing mono/stereo output rules. This declaration does not
 describe codec profiles or establish device compatibility.
+
+The probe also reports the FFprobe codec `profile`. A client may report
+`source_audio_profiles`, for example `{"aac":["LC"]}`, to restrict
+automatic direct playback and HLS audio copy for that codec. Matching is
+exact. An omitted codec key imposes no profile restriction. An empty list
+rejects source copy for that codec, and an unknown profile does not match.
+Channel, layout and sample-rate limits still apply. The declaration covers
+source audio and leaves AAC fallback governed by the existing AAC capability.

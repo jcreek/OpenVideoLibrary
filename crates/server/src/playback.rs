@@ -54,6 +54,8 @@ pub struct ClientCapabilities {
     #[serde(default)]
     pub source_audio_layouts: Option<Vec<String>>,
     #[serde(default)]
+    pub source_audio_profiles: HashMap<String, Vec<String>>,
+    #[serde(default)]
     pub max_audio_sample_rate: Option<u32>,
     #[serde(default)]
     pub video_pixel_formats: HashMap<String, Vec<String>>,
@@ -148,6 +150,13 @@ fn audio_limits_supported(track: &media::Track, capabilities: Option<&ClientCapa
                 !track.channel_layout.is_empty()
                     && track.channel_layout != "unknown"
                     && layouts.contains(&track.channel_layout)
+            })
+        && capabilities
+            .and_then(|c| c.source_audio_profiles.get(&track.codec_name))
+            .is_none_or(|profiles| {
+                !track.profile.is_empty()
+                    && track.profile != "unknown"
+                    && profiles.contains(&track.profile)
             })
         && capabilities
             .and_then(|c| c.max_audio_sample_rate)
@@ -294,6 +303,19 @@ pub async fn start(
         })
     {
         return Err(Error::new(400, "invalid source audio layouts"));
+    }
+    if b.capabilities.as_ref().is_some_and(|c| {
+        c.source_audio_profiles.len() > 32
+            || c.source_audio_profiles.iter().any(|(codec, profiles)| {
+                codec.trim().is_empty()
+                    || codec.chars().count() > 64
+                    || profiles.len() > 32
+                    || profiles
+                        .iter()
+                        .any(|profile| profile.trim().is_empty() || profile.chars().count() > 64)
+            })
+    }) {
+        return Err(Error::new(400, "invalid source audio profiles"));
     }
     if !b.start.is_finite() || b.start < 0.0 {
         return Err(Error::new(400, "invalid stream options"));
