@@ -47,7 +47,8 @@ and those documents together as work is accepted.
   recovers when a status retry is followed by a library-load error.
 - [x] Verify an in-flight login that read an old password hash cannot create
   a session after a password reset commits.
-- [ ] Close the remaining stale-account response regression gaps.
+- [x] Verify a delayed 401 from the previous account cannot sign out the
+  active viewer. Existing regressions cover obsolete success and network errors.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.

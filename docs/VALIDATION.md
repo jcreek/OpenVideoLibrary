@@ -2022,3 +2022,16 @@ Full local verification passed, including 72 browser cases and Nginx. All
 eight N100 SSH checks passed at source `bf7c8f62…`, including the
 new regression, CPU media and separate physical VAAPI SDR and HDR checks.
 See `validation-n100-login-reset.json`.
+
+## Obsolete 401 after an account switch
+
+The browser account-switch scenario holds an old administrator request until
+an ungranted viewer is signed in, then returns a 401. It verifies the viewer
+stays signed in, the authenticated identity is not an administrator, and the
+obsolete response does not surface an alert.
+
+The first run passed non-browser checks but hit the fixture login rate limit
+in three unrelated browser cases after the new test added a login. Moving the
+assertion to the existing account switch kept the original sign-in count.
+All 72 browser cases and the Nginx drill passed on rerun. Independent review
+found no blocking issue. The backend is unchanged from the latest N100 run.

@@ -184,15 +184,38 @@ test('browse filters reset and account switches drop the previous account state'
  // A response requested by the previous account must not restore its list after the switch.
  await page.getByRole('button',{name:'Sign out',exact:true}).click();await expect(page.getByRole('heading',{name:'Welcome back.'})).toBeVisible();
  await page.getByLabel('Username',{exact:true}).fill(username);await page.getByLabel('Password',{exact:true}).fill(password);await page.getByRole('button',{name:'Sign in',exact:true}).click();
- await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
- let release=()=>{};const gate=new Promise<void>(r=>{release=r;});let fetched=()=>{};const held=new Promise<void>(r=>{fetched=r;});let sent=()=>{};const delivered=new Promise<void>(r=>{sent=r;});
- await page.route('**/api/v1/lists/'+listID,async route=>{const response=await route.fetch();fetched();await gate;await route.fulfill({response});sent();},{times:1});
- await page.getByRole('button',{name:'Private admin playlist · playlist',exact:true}).click();await held;
- await page.getByRole('button',{name:'Sign out',exact:true}).click();await expect(page.getByRole('heading',{name:'Welcome back.'})).toBeVisible();
- await page.getByLabel('Username',{exact:true}).fill(viewer);await page.getByLabel('Password',{exact:true}).fill(viewerPassword);await page.getByRole('button',{name:'Sign in',exact:true}).click();
- await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
- release();await delivered;await page.evaluate(()=>new Promise(r=>setTimeout(r,250)));
- await expect(page.getByText('Private admin playlist')).toHaveCount(0);await expect(page.getByText(item.title,{exact:true})).toHaveCount(0);await expect(page.getByRole('alert')).toHaveCount(0);
+ let releaseOld401!:()=>void,old401Started!:()=>void;
+ const old401Gate=new Promise<void>(resolve=>releaseOld401=resolve);
+ const old401Seen=new Promise<void>(resolve=>old401Started=resolve);
+ const oldArtistsURL=(u:URL)=>u.pathname==='/api/v1/music/artists';
+ await page.route(oldArtistsURL,async route=>{
+  old401Started();
+  await old401Gate;
+  await route.fulfill({status:401,json:{error:'authentication required'}});
+ });
+ try{
+  await page.getByRole('button',{name:'Music artists',exact:true}).click();
+  await old401Seen;
+  await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
+  let release=()=>{};const gate=new Promise<void>(r=>{release=r;});let fetched=()=>{};const held=new Promise<void>(r=>{fetched=r;});let sent=()=>{};const delivered=new Promise<void>(r=>{sent=r;});
+  await page.route('**/api/v1/lists/'+listID,async route=>{const response=await route.fetch();fetched();await gate;await route.fulfill({response});sent();},{times:1});
+  await page.getByRole('button',{name:'Private admin playlist · playlist',exact:true}).click();await held;
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();await expect(page.getByRole('heading',{name:'Welcome back.'})).toBeVisible();
+  await page.getByLabel('Username',{exact:true}).fill(viewer);await page.getByLabel('Password',{exact:true}).fill(viewerPassword);await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
+  release();await delivered;await page.evaluate(()=>new Promise(r=>setTimeout(r,250)));
+  await expect(page.getByText('Private admin playlist')).toHaveCount(0);await expect(page.getByText(item.title,{exact:true})).toHaveCount(0);await expect(page.getByRole('alert')).toHaveCount(0);
+  const obsolete401=page.waitForResponse(r=>oldArtistsURL(new URL(r.url()))&&r.status()===401);
+  releaseOld401();
+  await obsolete401;
+  await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  const me=await page.request.get('/api/v1/me');
+  expect(me.status()).toBe(200);
+  expect((await me.json()).Admin).toBe(false);
+  await expect(page.getByText('Manage accounts',{exact:true})).toHaveCount(0);
+ }finally{releaseOld401();}
 });
 
 test('persistent queue ordering and automatic next episode',async({page})=>{
