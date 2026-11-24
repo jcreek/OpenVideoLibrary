@@ -1860,6 +1860,49 @@ async fn generated_h264_level_31_caps_every_adaptive_rendition() {
     app.shutdown().await;
 }
 
+async fn assert_fmp4_assets(router: &Router, base: &str, token: &str, content_type: &str) {
+    let (status, playlist) =
+        request(router, "GET", &format!("{base}/v0.m3u8"), Some(token), None).await;
+    assert_eq!(status, 200);
+    let playlist = playlist["text"].as_str().unwrap();
+    assert!(playlist.contains("#EXT-X-MAP:URI=\"v0-init.mp4\""));
+    assert!(playlist.lines().any(|line| line == "v0-0.m4s"));
+    for asset in ["v0-init.mp4", "v0-0.m4s"] {
+        let url = format!("{base}/{asset}");
+        assert_eq!(request(router, "GET", &url, None, None).await.0, 401);
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(url)
+                    .header("Authorization", format!("Bearer {token}"))
+                    .header("Range", "bytes=0-15")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 206);
+        assert_eq!(response.headers()["content-type"], content_type);
+        assert_eq!(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .len(),
+            16
+        );
+    }
+    assert_eq!(
+        request(router, "GET", &format!("{base}/v0-0.ts"), Some(token), None)
+            .await
+            .0,
+        404
+    );
+}
+
 #[tokio::test]
 #[ignore = "generated software corpus requires FFmpeg with VP9, Opus, H.264, MPEG4 and MP2"]
 async fn real_media_container_audio_matrix_decodes_negotiated_output() {
@@ -1894,6 +1937,15 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
         ),
         (
             "mkv", "matroska", "libx264", "yuv420p", "aac", "matroska", "remux",
+        ),
+        (
+            "mkv",
+            "matroska",
+            "libx264",
+            "yuv420p",
+            "aac",
+            "matroska",
+            "transcode",
         ),
         (
             "webm",
@@ -2012,25 +2064,31 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
             body["Capabilities"]["generated_h264_profile"] = json!("constrained_baseline");
         }
         let endpoint = format!("/api/v1/items/{item}/playback");
+        let fmp4 = extension == "mkv" && expected_mode == "transcode";
         if matches!(expected_mode, "remux" | "transcode") {
-            for transports in [json!([]), json!(["fmp4"])] {
-                body["Capabilities"]["hls_transports"] = transports;
+            {
+                body["Capabilities"]["hls_transports"] = json!([]);
                 let (status, reply) =
                     request(&router, "POST", &endpoint, Some(&token), Some(body.clone())).await;
                 assert_eq!(status, 422, "{extension}: {reply}");
-                assert_eq!(reply["error"], "Client does not support MPEG-TS HLS");
+                assert_eq!(reply["error"], "Client does not support an HLS transport");
                 assert!(app.streams.lock().await.is_empty());
             }
             if extension == "mkv" {
                 let mut manual = body.clone();
                 manual["Mode"] = json!("remux");
+                manual["Capabilities"]["hls_transports"] = json!(["fmp4"]);
                 let (status, reply) =
                     request(&router, "POST", &endpoint, Some(&token), Some(manual)).await;
                 assert_eq!(status, 422, "{reply}");
-                assert_eq!(reply["error"], "Client does not support MPEG-TS HLS");
+                assert_eq!(reply["error"], "Fragmented MP4 HLS requires transcoding");
                 assert!(app.streams.lock().await.is_empty());
             }
-            body["Capabilities"]["hls_transports"] = json!(["mpegts"]);
+            body["Capabilities"]["hls_transports"] = if fmp4 {
+                json!(["fmp4"])
+            } else {
+                json!(["mpegts"])
+            };
         } else {
             // Rejecting HLS must not change otherwise eligible direct playback.
             body["Capabilities"]["hls_transports"] = json!(["fmp4"]);
@@ -2057,6 +2115,16 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
             )
             .await;
             assert_eq!(status, 200, "{extension}: {master}");
+            if fmp4 {
+                let base = format!("/api/v1/playback/{}", session["id"].as_str().unwrap());
+                assert!(
+                    master["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("#EXT-X-VERSION:7")
+                );
+                assert_fmp4_assets(&router, &base, &token, "video/mp4").await;
+            }
             app.config
                 .data
                 .join("transcodes")
@@ -2220,6 +2288,8 @@ async fn stopping_an_owned_unavailable_stream_still_cleans_up() {
         cancel: cancel.clone(),
         done,
         first_request: tokio_util::sync::CancellationToken::new(),
+        fmp4: false,
+        audio_only: false,
         touched: AtomicI64::new(auth::now()),
         finished: AtomicBool::new(false),
         error: tokio::sync::Mutex::new(None),
@@ -4572,7 +4642,7 @@ async fn real_music_library_tags_playback_and_current_grants() {
     let mut body = json!({"Mode":"auto","Start":0.25,"Capabilities":{
         "containers":["flac","hls"], "video_codecs":[], "audio_codecs":["flac","aac"],
         "max_audio_channels":1, "max_audio_sample_rate":25000,
-        "hls_transports":["fmp4"],
+        "hls_transports":[],
     }});
     let (status, _) = request(
         &router,
@@ -4585,115 +4655,150 @@ async fn real_music_library_tags_playback_and_current_grants() {
     assert_eq!(status, 422);
     assert!(app.streams.lock().await.is_empty());
     body["Capabilities"]["containers"] = json!(["flac"]);
-    body["Capabilities"]["hls_transports"] = json!(["mpegts"]);
-    let (status, converted) =
-        request(&router, "POST", &endpoint, Some(&listener), Some(body)).await;
-    assert_eq!(status, 201, "{converted}");
-    assert_eq!(converted["mode"], "transcode");
-    let id = converted["id"].as_str().unwrap();
-    let base = format!("/api/v1/playback/{id}");
-    for (playlist, entry) in [
-        (converted["url"].as_str().unwrap().to_owned(), "v0.m3u8"),
-        (format!("{base}/v0.m3u8"), "v0-0.ts"),
-    ] {
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(playlist)
-                    .header("Authorization", format!("Bearer {listener}"))
-                    .body(Body::empty())
-                    .unwrap(),
+    for transport in ["mpegts", "fmp4"] {
+        body["Capabilities"]["hls_transports"] = json!([transport]);
+        let (status, converted) = request(
+            &router,
+            "POST",
+            &endpoint,
+            Some(&listener),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, 201, "{converted}");
+        assert_eq!(converted["mode"], "transcode");
+        let id = converted["id"].as_str().unwrap();
+        let base = format!("/api/v1/playback/{id}");
+        let entry = if transport == "fmp4" {
+            assert_fmp4_assets(&router, &base, &listener, "audio/mp4").await;
+            "v0-0.m4s"
+        } else {
+            "v0-0.ts"
+        };
+        for (playlist, entry) in [
+            (converted["url"].as_str().unwrap().to_owned(), "v0.m3u8"),
+            (format!("{base}/v0.m3u8"), entry),
+        ] {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(playlist)
+                        .header("Authorization", format!("Bearer {listener}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            assert!(
+                std::str::from_utf8(&bytes)
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == entry)
+            );
+        }
+        let sample = if transport == "fmp4" {
+            app.config.data.join("transcodes").join(id).join("v0.m3u8")
+        } else {
+            let segment = router
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("{base}/v0-0.ts"))
+                        .header("Authorization", format!("Bearer {listener}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(segment.status(), 200);
+            let sample = root.path().join("converted.ts");
+            std::fs::write(
+                &sample,
+                segment.into_body().collect().await.unwrap().to_bytes(),
             )
-            .await
             .unwrap();
-        assert_eq!(response.status(), 200);
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        assert!(
-            std::str::from_utf8(&bytes)
-                .unwrap()
-                .lines()
-                .any(|line| line == entry)
-        );
-    }
-    let segment = router
-        .clone()
-        .oneshot(
-            Request::builder()
-                .uri(format!("{base}/v0-0.ts"))
-                .header("Authorization", format!("Bearer {listener}"))
-                .body(Body::empty())
-                .unwrap(),
+            sample
+        };
+        let info = media::inspect(&app, &sample).await.unwrap();
+        assert!(info.video().is_none());
+        assert_eq!(info.tracks("audio")[0].codec_name, "aac");
+        assert_eq!(info.tracks("audio")[0].channels, 1);
+        assert_eq!(info.tracks("audio")[0].sample_rate, "24000");
+        let decoded = media::process(
+            &app,
+            "ffmpeg",
+            [
+                "-v",
+                "error",
+                "-i",
+                sample.to_str().unwrap(),
+                "-f",
+                "s16le",
+                "-ar",
+                "8000",
+                "pipe:1",
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            None,
+            Duration::from_secs(10),
+            64_000,
+            app.cancel.child_token(),
         )
         .await
         .unwrap();
-    assert_eq!(segment.status(), 200);
-    let sample = root.path().join("converted.ts");
-    std::fs::write(
-        &sample,
-        segment.into_body().collect().await.unwrap().to_bytes(),
-    )
-    .unwrap();
-    let info = media::inspect(&app, &sample).await.unwrap();
-    assert!(info.video().is_none());
-    assert_eq!(info.tracks("audio")[0].codec_name, "aac");
-    assert_eq!(info.tracks("audio")[0].channels, 1);
-    assert_eq!(info.tracks("audio")[0].sample_rate, "24000");
-    let decoded = media::process(
-        &app,
-        "ffmpeg",
-        [
-            "-v",
-            "error",
-            "-i",
-            sample.to_str().unwrap(),
-            "-f",
-            "s16le",
-            "-ar",
-            "8000",
-            "pipe:1",
-        ]
-        .into_iter()
-        .map(str::to_owned)
-        .collect(),
-        None,
-        Duration::from_secs(10),
-        64_000,
-        app.cancel.child_token(),
-    )
-    .await
-    .unwrap();
-    assert!(
-        (11_000..=14_000).contains(&decoded.len()),
-        "unexpected seeked audio length: {}",
-        decoded.len()
-    );
-    assert!(
-        decoded
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .any(|b| i16::from_le_bytes(*b).unsigned_abs() > 1000)
-    );
-    assert_eq!(
-        request(&router, "DELETE", &base, Some(&listener), None)
-            .await
-            .0,
-        200
-    );
+        assert!(
+            (11_000..=14_000).contains(&decoded.len()),
+            "unexpected seeked audio length: {}",
+            decoded.len()
+        );
+        assert!(
+            decoded
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .any(|b| i16::from_le_bytes(*b).unsigned_abs() > 1000)
+        );
+        if transport == "fmp4" {
+            for file in ["v0-init.mp4", "v0-0.m4s"] {
+                let url = format!("{base}/{file}");
+                assert_eq!(
+                    request(&router, "GET", &url, Some(&token), None).await.0,
+                    404
+                );
+            }
+            assert_eq!(
+                request(
+                    &router,
+                    "PUT",
+                    &format!("/api/v1/users/{}/access", viewer["id"]),
+                    Some(&token),
+                    Some(json!({"Libraries":[]}))
+                )
+                .await
+                .0,
+                200
+            );
+            for file in ["v0-init.mp4", "v0-0.m4s"] {
+                let url = format!("{base}/{file}");
+                assert_eq!(
+                    request(&router, "GET", &url, Some(&listener), None).await.0,
+                    404
+                );
+            }
+        }
+        assert_eq!(
+            request(&router, "DELETE", &base, Some(&listener), None)
+                .await
+                .0,
+            if transport == "fmp4" { 404 } else { 200 }
+        );
+    }
     assert!(app.streams.lock().await.is_empty());
-    assert_eq!(
-        request(
-            &router,
-            "PUT",
-            &format!("/api/v1/users/{}/access", viewer["id"]),
-            Some(&token),
-            Some(json!({"Libraries":[]}))
-        )
-        .await
-        .0,
-        200
-    );
     for url in ["/api/v1/music/artists", artist_tracks.as_str()] {
         let (status, rows) = request(&router, "GET", url, Some(&listener), None).await;
         assert_eq!(status, 200);
@@ -7379,6 +7484,8 @@ async fn register_session(app: &Arc<App>, id: &str) -> std::path::PathBuf {
         cancel: app.cancel.child_token(),
         done,
         first_request: tokio_util::sync::CancellationToken::new(),
+        fmp4: false,
+        audio_only: false,
         touched: std::sync::atomic::AtomicI64::new(auth::now()),
         finished: std::sync::atomic::AtomicBool::new(false),
         error: tokio::sync::Mutex::new(None),

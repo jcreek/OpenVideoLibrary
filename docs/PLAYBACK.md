@@ -328,12 +328,18 @@ and output pixel-format support. Additional generated profiles, level limits, ot
 physical device acceptance remain open.
 
 A client may report playable HLS segment formats in `hls_transports`.
-The server currently produces MPEG-TS, so an explicit list must contain
-`mpegts` for either automatic or manual HLS playback. A client that reports
-only `fmp4` or an empty list receives HTTP 422 when playback requires HLS.
-Direct playback is independent of this list. Omitting it or setting it to
-null preserves legacy behavior. For music, an explicit list replaces the
-old `containers: ["hls"]` signal, and AAC support is still required.
+MPEG-TS is the default when the list is omitted, null, or includes `mpegts`.
+An `fmp4`-only list selects fragmented MP4 for software video transcodes and
+AAC music transcodes. Automatic playback transcodes when remux would otherwise
+be selected. Manual remux requires MPEG-TS. An empty list returns HTTP 422
+before allocating an HLS session. Eligible direct playback is independent of
+this list. For music, an explicit list replaces the legacy
+`containers: ["hls"]` signal, and AAC support is still required.
+
+Fragmented MP4 variant playlists name a per-rendition initialization file
+(`v0-init.mp4`) and numbered media fragments (`v0-0.m4s`). Both use the
+session's ownership and current library access checks, accept byte ranges,
+and use `video/mp4` for video or `audio/mp4` for music.
 
 Clients may request `generated_h264_profile: "constrained_baseline"` for
 newly encoded H.264 video. This selects libx264 with its baseline profile

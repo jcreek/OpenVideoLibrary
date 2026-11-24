@@ -2126,13 +2126,14 @@ All eight N100 SSH checks passed on the matching backend source. See
 `validation-n100-video-profile.json`. Independent review found no blocking
 issues. Generated encoder profile and level restrictions remain open.
 
-## Explicit HLS transport negotiation
+## Initial HLS transport negotiation
 
-Generated video fixtures verify that fMP4-only and empty declarations reject
-automatic HLS before stream allocation, and that fMP4-only still permits
-eligible direct playback. Manual remux has the same rejection check. The
-music fixture verifies an explicit transport declaration overrides the legacy
-marker and plays decoded MPEG-TS AAC when the client reports support.
+At this stage the server only produced MPEG-TS. Generated video fixtures
+verified that fMP4-only and empty declarations rejected automatic HLS before
+stream allocation, and that fMP4-only still permitted eligible direct playback.
+Manual remux was also rejected. The music fixture verified that an explicit
+transport declaration overrode the legacy marker and produced decodable
+MPEG-TS AAC when the client reported support.
 
 Full local verification passed, including 72 browser cases and Nginx. All
 eight N100 SSH checks passed on the final backend source, including CPU media
@@ -2186,3 +2187,28 @@ CPU media and physical VAAPI checks. Independent review found no blocking
 issues. See `validation-n100-level31-subtitles.json`. These are sampled
 generated-media checks. Other seek phases, subtitle formats and physical
 device acceptance remain open.
+
+## Fragmented MP4 HLS software transcodes
+
+The generated Matroska fixture selects MPEG-TS remux with MPEG-TS support and
+selects software H.264/AAC conversion with only fMP4 support. It verifies the
+version 7 master and initialization URI, then compares the first decoded
+picture with the source and checks decoded audio length and signal level. The music fixture decodes AAC from both transports
+and checks mono conversion, the negotiated sample-rate ceiling and audio
+duration after a nonzero start.
+
+Both fixture types check authenticated byte ranges and MP4 MIME types for
+initialization and media files. The music fixture also denies both assets to
+an authenticated nonowner and to the owner after a library grant is revoked.
+A revoked owner can still trigger stream cleanup, as verified by an empty
+stream registry after the DELETE returns 404.
+
+Full local verification passed, including generated contract consistency,
+40 Python tests, 72 desktop browser regressions and the disposable Nginx drill.
+All eight source-matched N100 SSH checks passed. The generated fMP4 tests ran
+on CPU. The separate physical VAAPI SDR/HDR tests used existing hardware
+paths. See `validation-n100-fmp4.json`.
+Independent review and follow-up found no remaining blocking issue.
+
+fMP4-specific adaptive switching, video seek accuracy, browser decoding,
+physical client playback, remux and hardware conversion remain open.

@@ -1066,11 +1066,54 @@
     "/api/v1/playback/{session}/{file}": {
       "get": {
         "operationId": "get__playback_session_file",
-        "summary": "Read owned HLS playlist or segment",
+        "summary": "Read an owned HLS playlist, initialization file or segment",
+        "description": "Access requires session ownership and current library permission. Fragmented MP4 sessions serve v0-init.mp4 and v0-0.m4s, with the rendition and segment numbers varying. Their media types are video/mp4 for video and audio/mp4 for music.",
         "responses": {
           "200": {
             "description": "Success",
             "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Requested byte range",
+            "headers": {
+              "Content-Range": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "audio/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
               "application/octet-stream": {
                 "schema": {
                   "type": "string",
@@ -1094,6 +1137,9 @@
           },
           "403": {
             "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Session or asset unavailable to this user"
           }
         },
         "parameters": [
@@ -2697,7 +2743,7 @@
             "type": ["array", "null"],
             "maxItems": 2,
             "items": {"type": "string", "enum": ["mpegts", "fmp4"]},
-            "description": "Optional list of playable HLS segment formats. The server currently generates MPEG-TS only. A supplied list must include mpegts when playback needs HLS, including manual modes. Empty or fmp4-only lists reject HLS before session allocation. Omitted or null preserves legacy behavior. A supplied list replaces the legacy containers:hls marker for AAC HLS music."
+            "description": "Optional list of playable HLS segment formats. MPEG-TS remains the default when both formats are supported. An fmp4-only list selects fragmented MP4 for video or music transcodes. Video fmp4 transcodes use software encoding. Automatic playback may transcode when remux would otherwise be available. Manual remux requires mpegts. An empty list rejects HLS before session allocation. Omitted or null preserves legacy behavior. A supplied list replaces the legacy containers:hls marker for AAC HLS music."
           },
           "hls_audio_passthrough": {
             "description": "Optional AC-3/E-AC-3 codecs the client can decode from MPEG-TS HLS. For video remux, explicitly listed 48 kHz six-channel tracks may be copied when channel and sample-rate ceilings permit. Omitted or empty lists retain AAC conversion.",

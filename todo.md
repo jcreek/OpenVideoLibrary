@@ -1,6 +1,6 @@
 # Outstanding work
 
-Updated 22 November 2026. This is the root checklist for the remaining Rust
+Updated 24 November 2026. This is the root checklist for the remaining Rust
 migration and Jellyfin capability roadmap. Unchecked items are incomplete or
 lack the required acceptance evidence. Completing a tested slice does not
 complete its whole capability. Work resumed on 22 November 2026 at the user’s request.
@@ -84,6 +84,10 @@ not newly missing implementations. Multi-client coordination remains below.
 - [x] Add exact per-codec source video profile and level matching for automatic
   direct play and remux. Verify H.264 direct and decoded fallback cases.
 - [x] Negotiate explicit MPEG-TS HLS support in video and music playback.
+- [x] Implement opt-in fragmented MP4 HLS for software video and AAC music
+  transcoding. Verify decoded output, initialization assets and range requests.
+- [ ] Verify fMP4 adaptive switching, seeking, browser and physical client
+  playback. Evaluate fMP4 remux and hardware output with dedicated acceptance.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
 - [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.
 - [x] Verify sampled Level 3.1 seek and subtitle timing for generated ASS and
@@ -182,7 +186,7 @@ excluded. Rust is the chosen backend; retain Svelte and introduce no Go builds.
 - [ ] Separate read-only N100 fixture mount and representative real media,
   including HDR content, for NAS/visual acceptance.
 - [ ] Additional dedicated Docker storage or an authorized builder for fresh
-  images. The 22 November cached-container check reported zero free space;
+  images. The 24 November cached-container check reported zero free space;
   do not delete unrelated images, volumes or caches.
 - [ ] Administrator-provided isolated container runtime for N100 container/GPU runs.
 - [ ] Separate LAN client and physical mobile/TV/other GPU devices as required.

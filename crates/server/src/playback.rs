@@ -106,6 +106,8 @@ pub struct Stream {
     pub dir: PathBuf,
     pub cancel: CancellationToken,
     pub first_request: CancellationToken,
+    pub fmp4: bool,
+    pub audio_only: bool,
     pub done: watch::Receiver<bool>,
     pub touched: AtomicI64,
     pub finished: AtomicBool,
@@ -218,6 +220,16 @@ fn level_31_size(width: u32, height: u32) -> (u32, u32) {
         (w * max_h / h, max_h)
     };
     ((w as u32 / 2 * 2).max(2), (h as u32 / 2 * 2).max(2))
+}
+// Keep MPEG-TS for clients that support it. fMP4 currently uses the
+// software transcode path, whose seek does not depend on a TS segment probe.
+fn uses_fmp4(b: &Playback) -> bool {
+    b.capabilities
+        .as_ref()
+        .and_then(|c| c.hls_transports.as_ref())
+        .is_some_and(|transports| {
+            transports.contains(&HlsTransport::Fmp4) && !transports.contains(&HlsTransport::Mpegts)
+        })
 }
 fn channel_limit(capabilities: Option<&ClientCapabilities>) -> u32 {
     u32::from(capabilities.and_then(|c| c.max_audio_channels).unwrap_or(2))
@@ -484,6 +496,11 @@ pub async fn start(
         }
         if b.mode == "auto" {
             (b.mode, reason) = negotiate(&info, &b);
+            if b.mode == "remux" && uses_fmp4(&b) {
+                b.mode = "transcode".into();
+                reason = "Generating fragmented MP4 HLS for the client".into();
+            }
+
             if b.mode != "direct"
                 && let Some(c) = &b.capabilities
             {
@@ -514,9 +531,12 @@ pub async fn start(
         && b.capabilities
             .as_ref()
             .and_then(|c| c.hls_transports.as_ref())
-            .is_some_and(|transports| !transports.contains(&HlsTransport::Mpegts))
+            .is_some_and(Vec::is_empty)
     {
-        return Err(Error::new(422, "Client does not support MPEG-TS HLS"));
+        return Err(Error::new(422, "Client does not support an HLS transport"));
+    }
+    if b.mode == "remux" && uses_fmp4(&b) {
+        return Err(Error::new(422, "Fragmented MP4 HLS requires transcoding"));
     }
     if copy_hls_audio(&b, info.tracks("audio").get(b.audio).copied()) {
         reason = "Remuxing video and surround audio without conversion".into();
@@ -589,6 +609,8 @@ pub async fn start(
         dir,
         cancel: app.cancel.child_token(),
         first_request: CancellationToken::new(),
+        fmp4: uses_fmp4(&b),
+        audio_only: info.video().is_none(),
         done,
         touched: AtomicI64::new(auth::now()),
         finished: AtomicBool::new(false),
@@ -979,11 +1001,15 @@ fn hls_audio_args(b: &Playback, audio: Option<&media::Track>, i: usize) -> Vec<S
             "128k".into(),
         ]);
     }
+    let fmp4 = uses_fmp4(b);
+    if fmp4 {
+        args.extend(["-hls_fmp4_init_filename".into(), format!("v{i}-init.mp4")]);
+    }
     args.extend([
         "-f".into(),
         "hls".into(),
         "-hls_segment_type".into(),
-        "mpegts".into(),
+        if fmp4 { "fmp4" } else { "mpegts" }.into(),
         "-hls_time".into(),
         "4".into(),
         "-hls_list_size".into(),
@@ -993,7 +1019,7 @@ fn hls_audio_args(b: &Playback, audio: Option<&media::Track>, i: usize) -> Vec<S
         "-hls_flags".into(),
         "temp_file".into(),
         "-hls_segment_filename".into(),
-        format!("v{i}-%d.ts"),
+        format!("v{i}-%d.{}", if fmp4 { "m4s" } else { "ts" }),
         format!("v{i}.m3u8"),
     ]);
     args
@@ -1064,7 +1090,7 @@ pub fn vaapi_hdr_args(args: Vec<String>, variants: &[Rendition]) -> Vec<String> 
     }
     args
 }
-async fn publish(dir: &std::path::Path, variants: &[Rendition]) -> bool {
+async fn publish(dir: &std::path::Path, variants: &[Rendition], fmp4: bool) -> bool {
     if tokio::fs::metadata(dir.join("index.m3u8")).await.is_ok() {
         return true;
     }
@@ -1076,7 +1102,7 @@ async fn publish(dir: &std::path::Path, variants: &[Rendition]) -> bool {
             return false;
         }
     }
-    let mut master = String::from("#EXTM3U\n#EXT-X-VERSION:3\n");
+    let mut master = format!("#EXTM3U\n#EXT-X-VERSION:{}\n", if fmp4 { 7 } else { 3 });
     for (i, v) in variants.iter().enumerate() {
         let bw = if v.kbps == 0 {
             8_000_000
@@ -1109,7 +1135,7 @@ async fn encode(
     info: Info,
 ) -> Result<()> {
     // Only the software encoder has a verified constrained-baseline path.
-    let accelerator = if wants_constrained_baseline(&b) {
+    let accelerator = if wants_constrained_baseline(&b) || st.fmp4 {
         None
     } else if vaapi_hdr_eligible(&info, &b) {
         crate::hardware::select_hdr(app, &st.dir, &st.cancel).await?
@@ -1214,8 +1240,8 @@ async fn encode_attempt(
     let mut published = false;
     loop {
         tokio::select! {
-            result=&mut conversion=>{result?;if !publish(&st.dir,&variants).await{return Err(Error::new(502,"FFmpeg completed without a playlist"));}return Ok(());},
-            _=tick.tick()=>{if !published&&publish(&st.dir,&variants).await{published=true;tracing::info!(prepare_ms=started.elapsed().as_millis() as u64,"playback playlist ready");}},
+            result=&mut conversion=>{result?;if !publish(&st.dir,&variants,st.fmp4).await{return Err(Error::new(502,"FFmpeg completed without a playlist"));}return Ok(());},
+            _=tick.tick()=>{if !published&&publish(&st.dir,&variants,st.fmp4).await{published=true;tracing::info!(prepare_ms=started.elapsed().as_millis() as u64,"playback playlist ready");}},
             _=quota.tick()=>{
                 if let Err(error) = check_conversion_quota(app, st).await {
                     st.cancel.cancel();
@@ -1491,8 +1517,7 @@ async fn owner(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
     }
     Ok(st)
 }
-async fn owned(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
-    let st = owner(app, u, id).await?;
+async fn claim(app: &Arc<App>, u: User, st: &Stream) -> Result<()> {
     let (_, library) = media::item(app, u, st.item).await?;
     if library != st.library {
         return Err(Error::new(404, "stream not found"));
@@ -1502,7 +1527,7 @@ async fn owned(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
         return Err(Error::new(404, "stream stopped"));
     }
     st.touched.store(auth::now(), Ordering::Relaxed);
-    Ok(st)
+    Ok(())
 }
 pub async fn segment(
     State(app): State<Arc<App>>,
@@ -1510,12 +1535,22 @@ pub async fn segment(
     Path((id, name)): Path<(String, String)>,
     req: Request,
 ) -> Result<Response> {
-    let valid = regex::Regex::new(r"^(index\.m3u8|v[0-2]\.m3u8|v[0-2]-[0-9]+\.ts)$")
-        .expect("segment expression");
-    if !valid.is_match(&name) {
+    let st = owner(&app, u, &id).await?;
+    let valid = if st.fmp4 {
+        r"^(index\.m3u8|v[0-2]\.m3u8|v[0-2]-([0-9]+\.m4s|init\.mp4))$"
+    } else {
+        r"^(index\.m3u8|v[0-2]\.m3u8|v[0-2]-[0-9]+\.ts)$"
+    };
+    if !regex::Regex::new(valid)
+        .expect("segment expression")
+        .is_match(&name)
+    {
         return Err(Error::new(404, "stream not found"));
     }
-    let st = owned(&app, u, &id).await?;
+    claim(&app, u, &st).await?;
+    let init_playlist = name
+        .strip_suffix("-init.mp4")
+        .map(|variant| st.dir.join(format!("{variant}.m3u8")));
     let path = st.dir.join(&name);
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
@@ -1541,8 +1576,23 @@ pub async fn segment(
         {
             return Err(Error::new(502, error));
         }
-        if tokio::fs::metadata(&path).await.is_ok() {
-            return media::serve(&app, path, req).await;
+        let init_ready = match &init_playlist {
+            Some(playlist) => tokio::fs::metadata(playlist).await.is_ok(),
+            None => true,
+        };
+        if init_ready && tokio::fs::metadata(&path).await.is_ok() {
+            let mut response = media::serve(&app, path, req).await?;
+            if st.fmp4 && !name.ends_with(".m3u8") && response.status().is_success() {
+                response.headers_mut().insert(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_static(if st.audio_only {
+                        "audio/mp4"
+                    } else {
+                        "video/mp4"
+                    }),
+                );
+            }
+            return Ok(response);
         }
         if finished {
             return Err(Error::new(

@@ -72,7 +72,7 @@ the later arm64 read-only test correction and the unrerun amd64 check. Later sou
 changes require fresh image acceptance. Check available dedicated Docker storage
 before rebuilding; do not delete unrelated images, volumes or data. The N100 test
 account still needs an authorized runtime for container and GPU-in-container runs.
-On 22 November, a cached BusyBox `df -h /` check again reported zero free
+On 24 November, a cached BusyBox `df -h /` check again reported zero free
 space (15.6 GiB, 100% used). Fresh builds currently need dedicated storage
 or another authorized builder; nothing was pruned for this continuation.
 No automatic hosted replacement will be started.

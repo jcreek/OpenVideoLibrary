@@ -217,9 +217,10 @@ rejected. Broader source profiles and physical client outputs remain open.
 Automatic direct play and remux honor optional exact source video profile and
 level lists per codec. Generated H.264 output constraints remain open.
 
-Clients can explicitly declare MPEG-TS HLS support. A supplied transport
-list without MPEG-TS rejects HLS allocation while eligible direct play
-remains available. Legacy requests keep their existing behavior.
+Clients can explicitly select fragmented MP4 HLS for software video and AAC
+music transcodes. MPEG-TS remains the default and is required for manual
+remux. An empty transport list rejects HLS allocation. Eligible direct play
+is independent of the list.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level
