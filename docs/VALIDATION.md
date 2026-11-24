@@ -2139,3 +2139,17 @@ eight N100 SSH checks passed on the final backend source, including CPU media
 and separate physical VAAPI checks. Independent review found no blocking
 issue. See `validation-n100-hls-transport.json`. Other segment formats and
 physical device acceptance remain open.
+
+## Generated H.264 Constrained Baseline
+
+The generated SDR corpus requests software Constrained Baseline, checks
+the actual encoded profile and decodes the output for picture checks. A
+separate HDR fixture enables simulated VAAPI availability and verifies that
+the opt-in uses CPU encoding and produces BT.709 Constrained Baseline.
+There is no generated level limit or physical client certification in
+these cases.
+
+Full local verification passed, including 72 browser cases and Nginx. All
+eight N100 SSH checks passed on the matching source, including CPU media and
+separate physical VAAPI tests for the existing hardware paths. Independent
+review found no blocking issues. See `validation-n100-h264-output-profile.json`.

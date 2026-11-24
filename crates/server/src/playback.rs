@@ -47,6 +47,11 @@ pub enum HlsTransport {
     Mpegts,
     Fmp4,
 }
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GeneratedH264Profile {
+    ConstrainedBaseline,
+}
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientCapabilities {
@@ -71,6 +76,8 @@ pub struct ClientCapabilities {
     pub source_video_profiles: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub source_video_levels: HashMap<String, Vec<u16>>,
+    #[serde(default)]
+    pub generated_h264_profile: Option<GeneratedH264Profile>,
     #[serde(default)]
     pub hdr: bool,
 }
@@ -179,6 +186,12 @@ fn valid_profile_report(profiles: &HashMap<String, Vec<String>>) -> bool {
                     .iter()
                     .all(|profile| !profile.trim().is_empty() && profile.chars().count() <= 64)
         })
+}
+fn wants_constrained_baseline(b: &Playback) -> bool {
+    b.capabilities
+        .as_ref()
+        .and_then(|c| c.generated_h264_profile)
+        == Some(GeneratedH264Profile::ConstrainedBaseline)
 }
 fn channel_limit(capabilities: Option<&ClientCapabilities>) -> u32 {
     u32::from(capabilities.and_then(|c| c.max_audio_channels).unwrap_or(2))
@@ -854,6 +867,11 @@ pub fn encoding_args(
                 "-force_key_frames".into(),
                 "expr:gte(t,n_forced*4)".into(),
             ]);
+            if wants_constrained_baseline(b) {
+                // Baseline disables CABAC and B-frames. libx264 emits the
+                // constrained-baseline subset for this 8-bit 4:2:0 output.
+                a.extend(["-profile:v".into(), "baseline".into()]);
+            }
             if info.hdr() {
                 a.extend([
                     "-color_primaries".into(),
@@ -1046,7 +1064,10 @@ async fn encode(
     b: Playback,
     info: Info,
 ) -> Result<()> {
-    let accelerator = if vaapi_hdr_eligible(&info, &b) {
+    // Only the software encoder has a verified constrained-baseline path.
+    let accelerator = if wants_constrained_baseline(&b) {
+        None
+    } else if vaapi_hdr_eligible(&info, &b) {
         crate::hardware::select_hdr(app, &st.dir, &st.cancel).await?
     } else if b.mode == "transcode" && info.video().is_some() && !info.hdr() && b.subtitle.is_none()
     {

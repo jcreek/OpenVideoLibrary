@@ -220,3 +220,7 @@ level lists per codec. Generated H.264 output constraints remain open.
 Clients can explicitly declare MPEG-TS HLS support. A supplied transport
 list without MPEG-TS rejects HLS allocation while eligible direct play
 remains available. Legacy requests keep their existing behavior.
+
+Video transcodes can explicitly select software H.264 Constrained Baseline.
+Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level
+limits and physical client acceptance remain open.

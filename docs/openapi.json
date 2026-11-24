@@ -2717,6 +2717,11 @@
           "hdr": {
             "type": "boolean"
           },
+          "generated_h264_profile": {
+            "type": ["string", "null"],
+            "enum": ["constrained_baseline", null],
+            "description": "Optional profile for newly encoded H.264 video. constrained_baseline uses the software encoder. Omitted or null retains the default encoder choice. This does not constrain level, direct play, remux or audio-only HLS."
+          },
           "source_video_profiles": {
             "description": "Optional exact, untrimmed profile names by FFprobe video codec name (no blank keys or profile names), for source video copy in automatic direct playback and remux. Omitted codec keys set no restriction. Empty lists and unavailable profiles reject source copy for a declared codec. These allowlists do not constrain generated H.264 output. Automatic fallback checks H.264 codec and output pixel-format support.",
             "type": "object",

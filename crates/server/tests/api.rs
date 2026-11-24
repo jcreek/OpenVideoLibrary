@@ -775,6 +775,7 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             source_audio_profiles: Default::default(),
             source_video_profiles: Default::default(),
             source_video_levels: Default::default(),
+            generated_h264_profile: None,
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: true,
@@ -1582,6 +1583,7 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             source_audio_profiles: Default::default(),
             source_video_profiles: Default::default(),
             source_video_levels: Default::default(),
+            generated_h264_profile: None,
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: false,
@@ -1899,6 +1901,11 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
             };
             body["Capabilities"]["source_video_levels"] = json!({"h264":[allowed]});
         }
+        let constrained =
+            extension == "mp4" && pixel_format == "yuv420p" && expected_mode == "transcode";
+        if constrained {
+            body["Capabilities"]["generated_h264_profile"] = json!("constrained_baseline");
+        }
         let endpoint = format!("/api/v1/items/{item}/playback");
         if matches!(expected_mode, "remux" | "transcode") {
             for transports in [json!([]), json!(["fmp4"])] {
@@ -1956,6 +1963,9 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
             let track = converted.video().unwrap();
             assert_eq!(track.codec_name, "h264", "{extension}/{pixel_format}");
             assert_eq!(track.pix_fmt, "yuv420p", "{extension}/{pixel_format}");
+            if constrained {
+                assert_eq!(track.profile, "Constrained Baseline");
+            }
         }
         // Compare decoded RGB, not merely encoder exit status or a nonblack frame.
         let mut pictures = Vec::new();

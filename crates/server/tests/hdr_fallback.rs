@@ -171,6 +171,7 @@ esac
     std::fs::write(&black_rgb, vec![0u8; rgb.len()]).unwrap();
     for scenario in [
         "cpu",
+        "baseline",
         "before",
         "after",
         "black",
@@ -271,11 +272,18 @@ esac
         }
         let items = response(client.get(format!("{base}/items")).bearer_auth(token), 200).await;
         let item = items[0]["id"].as_i64().unwrap();
+        let mut playback = json!({"Mode":"transcode"});
+        if scenario == "baseline" {
+            playback["Capabilities"] = json!({
+                "containers":[], "video_codecs":["h264"], "audio_codecs":["aac"],
+                "generated_h264_profile":"constrained_baseline",
+            });
+        }
         let session = response(
             client
                 .post(format!("{base}/items/{item}/playback"))
                 .bearer_auth(token)
-                .json(&json!({"Mode":"transcode"})),
+                .json(&playback),
             201,
         )
         .await;
@@ -412,7 +420,7 @@ esac
         tokio::time::sleep(Duration::from_millis(200)).await;
         let markers = std::fs::read_to_string(&marker).unwrap();
         match scenario {
-            "cpu" => assert_eq!(markers, "cpu\n"),
+            "cpu" | "baseline" => assert_eq!(markers, "cpu\n"),
             "before" => assert_eq!(markers, "hardware\ncpu\n"),
             "black" => assert_eq!(markers, "probe-rejected\ncpu\n"),
             _ => assert_eq!(markers, "hardware\npublished-failure\n"),
@@ -428,6 +436,9 @@ esac
             .await
             .unwrap();
         assert_eq!(output.video().unwrap().color_transfer, "bt709");
+        if scenario == "baseline" {
+            assert_eq!(output.video().unwrap().profile, "Constrained Baseline");
+        }
         if scenario == "after" {
             assert!(
                 !std::fs::read_to_string(dir.join("v0.m3u8"))

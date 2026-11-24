@@ -324,8 +324,8 @@ remux. For example, H.264 level 4.1 uses code `41`. An empty list rejects
 copy for that codec. Missing codec keys preserve existing behavior.
 A restricted field must be known and match the list. These fields apply
 to the source only. Automatic transcode fallback still checks H.264 codec
-and output pixel-format support. Generated output profile and level,
-other HLS transports and physical device acceptance remain open.
+and output pixel-format support. Additional generated profiles, level limits, other HLS transports and
+physical device acceptance remain open.
 
 A client may report playable HLS segment formats in `hls_transports`.
 The server currently produces MPEG-TS, so an explicit list must contain
@@ -334,3 +334,11 @@ only `fmp4` or an empty list receives HTTP 422 when playback requires HLS.
 Direct playback is independent of this list. Omitting it or setting it to
 null preserves legacy behavior. For music, an explicit list replaces the
 old `containers: ["hls"]` signal, and AAC support is still required.
+
+Clients may request `generated_h264_profile: "constrained_baseline"` for
+newly encoded H.264 video. This selects libx264 with its baseline profile
+on the existing 8-bit 4:2:0 output, including HDR-to-SDR conversion. The
+opt-in uses CPU encoding even when a hardware accelerator is configured.
+Direct playback and remux preserve source video. Audio-only HLS does not
+use the option. Omitting it keeps the current encoder selection. It does
+not set a level ceiling or certify a device's decoder.
