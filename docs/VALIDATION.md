@@ -2168,3 +2168,21 @@ These include 72 browser cases and Nginx locally, and separate physical VAAPI
 tests for existing hardware paths. Independent review found no blocking issues.
 See `validation-n100-h264-level31.json`. The new mode uses the software encoder.
 Its seek/subtitle timing, additional levels and device acceptance remain open.
+
+## Level 3.1 subtitle seeks
+
+The generated ASS and PGS fixtures now seek to 1.53 seconds with the
+Level 3.1 transcode option. Both assert the reported start and encoded
+level. Decoded samples verify that the selected track's cue appears and
+later clears, while the other track stays absent. ASS checks audio power
+at the same sample times for zero and five-second source timestamp origins.
+PGS checks initial decoded audio, two adaptive renditions, and SDR and
+HDR-to-SDR paths. The original fixtures still run with the default encoder
+settings.
+
+Full local verification passed, including 72 browser cases and Nginx.
+All eight N100 SSH checks passed on the matching source, with separate
+CPU media and physical VAAPI checks. Independent review found no blocking
+issues. See `validation-n100-level31-subtitles.json`. These are sampled
+generated-media checks. Other seek phases, subtitle formats and physical
+device acceptance remain open.

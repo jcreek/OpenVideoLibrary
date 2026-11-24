@@ -86,8 +86,10 @@ not newly missing implementations. Multi-client coordination remains below.
 - [x] Negotiate explicit MPEG-TS HLS support in video and music playback.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
 - [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.
-- [ ] Extend generated output profiles and level options, verify opt-in
-  seek/subtitle timing, and test other transports and physical clients.
+- [x] Verify sampled Level 3.1 seek and subtitle timing for generated ASS and
+  PGS fixtures, including HDR-to-SDR bitmap burn-in.
+- [ ] Extend generated output profiles and levels, broaden subtitle/seek
+  acceptance, and test other transports and physical clients.
 - [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
   containers, long playback, seeking, VFR/delayed tracks and timestamp origins.
 - [ ] Improve bounded pre-roll for program-stream/MPEG-TS bitmap subtitle seeks;

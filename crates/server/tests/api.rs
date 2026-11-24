@@ -3097,22 +3097,33 @@ async fn real_bitmap_subtitles_select_seek_clear_and_scale() {
                 400
             );
             assert!(app.streams.lock().await.is_empty());
+            let mut cases = vec![
+                (0.0, true, false),
+                (1.5, true, false),
+                (2.5, true, false),
+                (3.5, true, false),
+                (0.0, false, false),
+            ];
+            if expected_codec == "hdmv_pgs_subtitle" {
+                cases.push((1.53, true, true));
+            }
             for subtitle in [0, 1] {
-                for (start, adaptive) in [
-                    (0.0, true),
-                    (1.5, true),
-                    (2.5, true),
-                    (3.5, true),
-                    (0.0, false),
-                ] {
+                for &(start, adaptive, level_31) in &cases {
+                    let mut body = json!({"Mode":"auto","Subtitle":subtitle,"Start":start,"Adaptive":adaptive});
+                    if level_31 {
+                        body["Capabilities"] = json!({
+                            "containers":[], "video_codecs":["h264"], "audio_codecs":["aac"],
+                            "generated_h264_level":31,
+                        });
+                    }
                     let (status, session) = request(
-                    &router,
-                    "POST",
-                    &format!("/api/v1/items/{item}/playback"),
-                    Some(&token),
-                    Some(json!({"Mode":"auto","Subtitle":subtitle,"Start":start,"Adaptive":adaptive})),
-                )
-                .await;
+                        &router,
+                        "POST",
+                        &format!("/api/v1/items/{item}/playback"),
+                        Some(&token),
+                        Some(body),
+                    )
+                    .await;
                     assert_eq!(status, 201, "{session}");
                     assert_eq!(session["mode"], "transcode");
                     let id = session["id"].as_str().unwrap();
@@ -3153,6 +3164,10 @@ async fn real_bitmap_subtitles_select_seek_clear_and_scale() {
                         let output = stream.dir.join(format!("v{variant}.m3u8"));
                         let converted = media::inspect(&app, &output).await.unwrap();
                         assert_eq!(converted.video().unwrap().pix_fmt, "yuv420p");
+                        if level_31 {
+                            assert_eq!(session["start"], start);
+                            assert_eq!(converted.video().unwrap().level, Some(31));
+                        }
                         if hdr {
                             assert!(!converted.hdr());
                             assert_eq!(converted.video().unwrap().color_transfer, "bt709");
@@ -3466,13 +3481,20 @@ async fn real_styled_subtitles_preserve_embedded_font_and_seek_timing() {
                 .all(|t| t.codec_name == "ass")
         );
         for subtitle in [0, 1] {
-            for start in [0.0, 1.5, 3.5] {
+            for (start, level_31) in [(0.0, false), (1.5, false), (3.5, false), (1.53, true)] {
+                let mut body = json!({"Mode":"auto","Subtitle":subtitle,"Start":start});
+                if level_31 {
+                    body["Capabilities"] = json!({
+                        "containers":[], "video_codecs":["h264"], "audio_codecs":["aac"],
+                        "generated_h264_level":31,
+                    });
+                }
                 let (status, session) = request(
                     &router,
                     "POST",
                     &format!("/api/v1/items/{item}/playback"),
                     Some(&token),
-                    Some(json!({"Mode":"auto","Subtitle":subtitle,"Start":start})),
+                    Some(body),
                 )
                 .await;
                 assert_eq!(status, 201, "{session}");
@@ -3498,12 +3520,17 @@ async fn real_styled_subtitles_preserve_embedded_font_and_seek_timing() {
                 assert!(failure.is_none(), "{failure:?}");
                 let samples = if start == 0.0 {
                     vec![(0.25, false), (1.5, true), (3.5, false)]
-                } else if start == 1.5 {
-                    vec![(0.25, true), (1.75, false)]
+                } else if start < 3.0 {
+                    vec![(0.25, true), (3.25 - start, false)]
                 } else {
                     vec![(0.25, false)]
                 };
                 let output = stream.dir.join("v0.m3u8");
+                if level_31 {
+                    let converted = media::inspect(&app, &output).await.unwrap();
+                    assert_eq!(converted.video().unwrap().level, Some(31));
+                    assert_eq!(session["start"], start);
+                }
                 for (at, visible) in samples {
                     let args = [
                         "-v",

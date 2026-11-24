@@ -349,5 +349,6 @@ constant 30 fps. The existing rendition bitrate and buffer caps apply, and
 the encoder uses two reference frames. These choices keep picture size and
 processing rate within the [H.264 Annex A Level 3.1 limits](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.264-202408-I%21%21PDF-E&lang=e&type=items).
 The option does not change direct playback, remux or audio-only HLS.
-Other output levels, physical decoding and the opt-in seek/subtitle timing
-matrix remain open.
+Generated ASS and PGS fixtures cover sampled cue timing after an off-frame
+seek in this mode. Other output levels, broader subtitle/seek combinations
+and physical decoding remain open.
