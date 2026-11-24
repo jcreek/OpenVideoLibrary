@@ -2125,3 +2125,17 @@ Full local verification passed, including 72 browser cases and Nginx.
 All eight N100 SSH checks passed on the matching backend source. See
 `validation-n100-video-profile.json`. Independent review found no blocking
 issues. Generated encoder profile and level restrictions remain open.
+
+## Explicit HLS transport negotiation
+
+Generated video fixtures verify that fMP4-only and empty declarations reject
+automatic HLS before stream allocation, and that fMP4-only still permits
+eligible direct playback. Manual remux has the same rejection check. The
+music fixture verifies an explicit transport declaration overrides the legacy
+marker and plays decoded MPEG-TS AAC when the client reports support.
+
+Full local verification passed, including 72 browser cases and Nginx. All
+eight N100 SSH checks passed on the final backend source, including CPU media
+and separate physical VAAPI checks. Independent review found no blocking
+issue. See `validation-n100-hls-transport.json`. Other segment formats and
+physical device acceptance remain open.

@@ -83,8 +83,9 @@ not newly missing implementations. Multi-client coordination remains below.
   device outputs.
 - [x] Add exact per-codec source video profile and level matching for automatic
   direct play and remux. Verify H.264 direct and decoded fallback cases.
-- [ ] Negotiate generated H.264 output profile/level, transport and actual
-  device capabilities.
+- [x] Negotiate explicit MPEG-TS HLS support in video and music playback.
+- [ ] Negotiate generated H.264 output profile/level, add other transports
+  where needed, and verify actual device capabilities.
 - [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
   containers, long playback, seeking, VFR/delayed tracks and timestamp origins.
 - [ ] Improve bounded pre-roll for program-stream/MPEG-TS bitmap subtitle seeks;

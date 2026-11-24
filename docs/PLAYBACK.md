@@ -325,4 +325,12 @@ copy for that codec. Missing codec keys preserve existing behavior.
 A restricted field must be known and match the list. These fields apply
 to the source only. Automatic transcode fallback still checks H.264 codec
 and output pixel-format support. Generated output profile and level,
-transport and physical device acceptance remain open.
+other HLS transports and physical device acceptance remain open.
+
+A client may report playable HLS segment formats in `hls_transports`.
+The server currently produces MPEG-TS, so an explicit list must contain
+`mpegts` for either automatic or manual HLS playback. A client that reports
+only `fmp4` or an empty list receives HTTP 422 when playback requires HLS.
+Direct playback is independent of this list. Omitting it or setting it to
+null preserves legacy behavior. For music, an explicit list replaces the
+old `containers: ["hls"]` signal, and AAC support is still required.

@@ -41,6 +41,12 @@ const MATROSKA_TEXT_SUBTITLES: [&str; 2] = ["ass", "subrip"];
 /// the idle, workspace and cancellation checks stop an abandoned session
 /// long before this.
 const CONVERSION_TIMEOUT: Duration = Duration::from_secs(6 * 3600);
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HlsTransport {
+    Mpegts,
+    Fmp4,
+}
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ClientCapabilities {
@@ -49,6 +55,8 @@ pub struct ClientCapabilities {
     pub audio_codecs: Vec<String>,
     #[serde(default)]
     pub hls_audio_passthrough: Vec<String>,
+    #[serde(default)]
+    pub hls_transports: Option<Vec<HlsTransport>>,
     #[serde(default)]
     pub max_audio_channels: Option<u8>,
     #[serde(default)]
@@ -351,6 +359,13 @@ pub async fn start(
     }) {
         return Err(Error::new(400, "invalid source video profiles or levels"));
     }
+    if b.capabilities
+        .as_ref()
+        .and_then(|c| c.hls_transports.as_ref())
+        .is_some_and(|transports| transports.len() > 2)
+    {
+        return Err(Error::new(400, "too many HLS transports"));
+    }
     if !b.start.is_finite() || b.start < 0.0 {
         return Err(Error::new(400, "invalid stream options"));
     }
@@ -397,7 +412,8 @@ pub async fn start(
             reason = "Direct music playback".into();
         } else {
             if b.capabilities.as_ref().is_none_or(|c| {
-                !c.containers.iter().any(|container| container == "hls")
+                (c.hls_transports.is_none()
+                    && !c.containers.iter().any(|container| container == "hls"))
                     || !c.audio_codecs.iter().any(|codec| codec == "aac")
             }) {
                 return Err(Error::new(
@@ -447,6 +463,14 @@ pub async fn start(
                 }
             }
         }
+    }
+    if b.mode != "direct"
+        && b.capabilities
+            .as_ref()
+            .and_then(|c| c.hls_transports.as_ref())
+            .is_some_and(|transports| !transports.contains(&HlsTransport::Mpegts))
+    {
+        return Err(Error::new(422, "Client does not support MPEG-TS HLS"));
     }
     if copy_hls_audio(&b, info.tracks("audio").get(b.audio).copied()) {
         reason = "Remuxing video and surround audio without conversion".into();
@@ -896,6 +920,8 @@ fn hls_audio_args(b: &Playback, audio: Option<&media::Track>, i: usize) -> Vec<S
     args.extend([
         "-f".into(),
         "hls".into(),
+        "-hls_segment_type".into(),
+        "mpegts".into(),
         "-hls_time".into(),
         "4".into(),
         "-hls_list_size".into(),

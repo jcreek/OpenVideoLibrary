@@ -770,6 +770,7 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             video_codecs: vec!["hevc".into()],
             audio_codecs: vec!["truehd".into()],
             hls_audio_passthrough: vec![],
+            hls_transports: None,
             source_audio_layouts: None,
             source_audio_profiles: Default::default(),
             source_video_profiles: Default::default(),
@@ -1576,6 +1577,7 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             video_codecs: vec!["vp9".into()],
             audio_codecs: vec!["opus".into()],
             hls_audio_passthrough: vec![],
+            hls_transports: None,
             source_audio_layouts: None,
             source_audio_profiles: Default::default(),
             source_video_profiles: Default::default(),
@@ -1896,6 +1898,30 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
                 level - 1
             };
             body["Capabilities"]["source_video_levels"] = json!({"h264":[allowed]});
+        }
+        let endpoint = format!("/api/v1/items/{item}/playback");
+        if matches!(expected_mode, "remux" | "transcode") {
+            for transports in [json!([]), json!(["fmp4"])] {
+                body["Capabilities"]["hls_transports"] = transports;
+                let (status, reply) =
+                    request(&router, "POST", &endpoint, Some(&token), Some(body.clone())).await;
+                assert_eq!(status, 422, "{extension}: {reply}");
+                assert_eq!(reply["error"], "Client does not support MPEG-TS HLS");
+                assert!(app.streams.lock().await.is_empty());
+            }
+            if extension == "mkv" {
+                let mut manual = body.clone();
+                manual["Mode"] = json!("remux");
+                let (status, reply) =
+                    request(&router, "POST", &endpoint, Some(&token), Some(manual)).await;
+                assert_eq!(status, 422, "{reply}");
+                assert_eq!(reply["error"], "Client does not support MPEG-TS HLS");
+                assert!(app.streams.lock().await.is_empty());
+            }
+            body["Capabilities"]["hls_transports"] = json!(["mpegts"]);
+        } else {
+            // Rejecting HLS must not change otherwise eligible direct playback.
+            body["Capabilities"]["hls_transports"] = json!(["fmp4"]);
         }
         let (status, session) = request(
             &router,
@@ -4400,11 +4426,26 @@ async fn real_music_library_tags_playback_and_current_grants() {
             std::fs::read(dir.join(format!("S01E01 Music {extension}.{extension}"))).unwrap();
         assert_eq!(&content[..], &original[..64]);
     }
-    let (status, converted) = request(
-        &router, "POST", &format!("/api/v1/items/{}/playback", file_id("S01E01 Music flac")),
-        Some(&listener), Some(json!({"Mode":"auto","Start":0.25,"Capabilities":{
-            "containers":["flac","hls"],"video_codecs":[],"audio_codecs":["flac","aac"],"max_audio_channels":1,"max_audio_sample_rate":25000}})),
-    ).await;
+    let endpoint = format!("/api/v1/items/{}/playback", file_id("S01E01 Music flac"));
+    let mut body = json!({"Mode":"auto","Start":0.25,"Capabilities":{
+        "containers":["flac","hls"], "video_codecs":[], "audio_codecs":["flac","aac"],
+        "max_audio_channels":1, "max_audio_sample_rate":25000,
+        "hls_transports":["fmp4"],
+    }});
+    let (status, _) = request(
+        &router,
+        "POST",
+        &endpoint,
+        Some(&listener),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, 422);
+    assert!(app.streams.lock().await.is_empty());
+    body["Capabilities"]["containers"] = json!(["flac"]);
+    body["Capabilities"]["hls_transports"] = json!(["mpegts"]);
+    let (status, converted) =
+        request(&router, "POST", &endpoint, Some(&listener), Some(body)).await;
     assert_eq!(status, 201, "{converted}");
     assert_eq!(converted["mode"], "transcode");
     let id = converted["id"].as_str().unwrap();

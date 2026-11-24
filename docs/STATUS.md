@@ -216,3 +216,7 @@ rejected. Broader source profiles and physical client outputs remain open.
 
 Automatic direct play and remux honor optional exact source video profile and
 level lists per codec. Generated H.264 output constraints remain open.
+
+Clients can explicitly declare MPEG-TS HLS support. A supplied transport
+list without MPEG-TS rejects HLS allocation while eligible direct play
+remains available. Legacy requests keep their existing behavior.

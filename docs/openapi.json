@@ -2693,6 +2693,12 @@
               "type": "string"
             }
           },
+          "hls_transports": {
+            "type": ["array", "null"],
+            "maxItems": 2,
+            "items": {"type": "string", "enum": ["mpegts", "fmp4"]},
+            "description": "Optional list of playable HLS segment formats. The server currently generates MPEG-TS only. A supplied list must include mpegts when playback needs HLS, including manual modes. Empty or fmp4-only lists reject HLS before session allocation. Omitted or null preserves legacy behavior. A supplied list replaces the legacy containers:hls marker for AAC HLS music."
+          },
           "hls_audio_passthrough": {
             "description": "Optional AC-3/E-AC-3 codecs the client can decode from MPEG-TS HLS. For video remux, explicitly listed 48 kHz six-channel tracks may be copied when channel and sample-rate ceilings permit. Omitted or empty lists retain AAC conversion.",
             "type": "array",
