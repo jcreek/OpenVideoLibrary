@@ -220,7 +220,8 @@ level lists per codec. Generated H.264 output constraints remain open.
 Clients can explicitly select fragmented MP4 HLS for software video and AAC
 music transcodes. MPEG-TS remains the default and is required for manual
 remux. An empty transport list rejects HLS allocation. Eligible direct play
-is independent of the list.
+is independent of the list. Generated multi-fragment seek samples verify
+decoded video and audio alignment after nonzero starts.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level

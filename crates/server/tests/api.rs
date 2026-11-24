@@ -5379,17 +5379,24 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
             .unwrap();
         let gop_seconds = f64::from(gop) / FPS;
         for &requested in starts {
-            let modes: &[&str] = if surround {
-                &["remux"]
+            let modes: &[(&str, bool)] = if surround {
+                &[("remux", false)]
+            } else if requested == starts[0] {
+                &[("remux", false), ("transcode", false), ("transcode", true)]
             } else {
-                &["remux", "transcode"]
+                &[("remux", false), ("transcode", false)]
             };
-            for &mode in modes {
+            for &(mode, fmp4) in modes {
                 let mut body = json!({"Mode":mode,"Start":requested});
                 if surround {
                     body["Capabilities"] = json!({
                         "containers":[], "video_codecs":["h264"], "audio_codecs":[],
                         "hls_audio_passthrough":[codec], "max_audio_channels":6,
+                    });
+                } else if fmp4 {
+                    body["Capabilities"] = json!({
+                        "containers":[], "video_codecs":["h264"], "audio_codecs":["aac"],
+                        "hls_transports":["fmp4"],
                     });
                 }
                 let (status, session) = request(
@@ -5402,7 +5409,9 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 .await;
                 assert_eq!(status, 201, "{session}");
                 let start = session["start"].as_f64().unwrap();
-                let case = format!("{name} {mode} requested {requested} reported {start}");
+                let transport = if fmp4 { "fmp4" } else { "mpegts" };
+                let case =
+                    format!("{name} {mode} {transport} requested {requested} reported {start}");
                 if mode == "remux" {
                     // Copied video begins on a keyframe at or before the request.
                     assert!(
@@ -5412,7 +5421,7 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 } else {
                     assert!((start - requested).abs() < 0.001, "{case}");
                 }
-                if surround {
+                if surround || fmp4 {
                     let url = session["url"].as_str().unwrap();
                     assert_eq!(
                         request(&router, "GET", url, Some(&token), None).await.0,
@@ -5421,6 +5430,15 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                     );
                 }
                 let id = session["id"].as_str().unwrap().to_owned();
+                if fmp4 {
+                    assert_fmp4_assets(
+                        &router,
+                        &format!("/api/v1/playback/{id}"),
+                        &token,
+                        "video/mp4",
+                    )
+                    .await;
+                }
                 let stream = app.streams.lock().await.get(&id).unwrap().clone();
                 let output = stream.dir.join("v0.m3u8");
                 // The client skips any remux lead-in to land on the requested start.
@@ -5459,17 +5477,11 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 let mut snapshot = listed
                     .lines()
                     .filter(|l| *l != "#EXT-X-ENDLIST")
-                    .map(|l| {
-                        if l.starts_with('#') || l.is_empty() {
-                            l.to_owned()
-                        } else {
-                            stream.dir.join(l).to_string_lossy().into_owned()
-                        }
-                    })
                     .collect::<Vec<_>>()
                     .join("\n");
                 snapshot.push_str("\n#EXT-X-ENDLIST\n");
-                let output = root.path().join(format!("snapshot-{id}.m3u8"));
+                // Relative segment and initialization URIs resolve alongside the snapshot.
+                let output = stream.dir.join("snapshot.m3u8");
                 tokio::fs::write(&output, snapshot).await.unwrap();
                 if surround {
                     let info = media::inspect(&app, &output).await.unwrap();
@@ -5545,7 +5557,7 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                     (f64::from(first) / FPS - (start + lead)).abs() <= 2.0 / FPS + 0.05,
                     "{case}: stream begins at frame {first} with video lead-in {lead:.3}s"
                 );
-                let mut samples = if surround {
+                let mut samples = if surround || fmp4 {
                     vec![skip + 0.2, skip + 3.2, skip + 20.2]
                 } else {
                     vec![skip + 0.2, skip + 3.0, skip + 20.0]
@@ -5564,7 +5576,7 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                     // Audio and video agree: a beep starts on a whole source second.
                     let (onset, tone) = beep_onset(&app, &output, zero + at).await;
                     let beep = f64::from(coded_frame(&app, &output, zero + at + onset).await) / FPS;
-                    let expected_second = if surround {
+                    let expected_second = if surround || fmp4 {
                         (start + at).ceil()
                     } else {
                         beep.round()

@@ -86,8 +86,11 @@ not newly missing implementations. Multi-client coordination remains below.
 - [x] Negotiate explicit MPEG-TS HLS support in video and music playback.
 - [x] Implement opt-in fragmented MP4 HLS for software video and AAC music
   transcoding. Verify decoded output, initialization assets and range requests.
-- [ ] Verify fMP4 adaptive switching, seeking, browser and physical client
-  playback. Evaluate fMP4 remux and hardware output with dedicated acceptance.
+- [x] Verify sampled fMP4 software video seeks with decoded frame and audio
+  alignment on generated MP4, Matroska and MPEG-TS inputs.
+- [ ] Verify fMP4 adaptive switching, real-media seeking, browser and physical
+  client playback. Evaluate fMP4 remux and hardware output with dedicated
+  acceptance.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
 - [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.
 - [x] Verify sampled Level 3.1 seek and subtitle timing for generated ASS and

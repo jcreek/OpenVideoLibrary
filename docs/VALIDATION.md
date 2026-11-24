@@ -2210,5 +2210,26 @@ on CPU. The separate physical VAAPI SDR/HDR tests used existing hardware
 paths. See `validation-n100-fmp4.json`.
 Independent review and follow-up found no remaining blocking issue.
 
-fMP4-specific adaptive switching, video seek accuracy, browser decoding,
+fMP4-specific adaptive switching, broader video seek accuracy, browser decoding,
 physical client playback, remux and hardware conversion remain open.
+
+
+## Fragmented MP4 HLS seek samples
+
+The generated seek matrix repeats the first nonzero start for four video
+fixtures with only fMP4 support. It covers 37.3 s starts in ten-minute
+MP4, Matroska and MPEG-TS inputs and a 134 s start in an MP4 with a 45 s GOP.
+The test claims the session through HTTP, checks initialization and media
+ranges, and decodes a closed snapshot alongside its initialization file and
+fragments. The checks verify the reported start, decoded frame numbers,
+beep timing against the expected source second, and the expected tone.
+The MPEG-TS remux and transcode cases remain in the matrix.
+
+Full local verification passed, including 40 Python tests, 72 browser
+regressions and disposable Nginx. All eight source-matched N100 SSH checks
+passed, including CPU media and separate existing VAAPI paths. Independent
+review confirmed the fixes to snapshot URI resolution and audio assertions.
+See `validation-n100-fmp4-seek.json`.
+
+This covers sampled CPU seeks across published fragments. Adaptive switches,
+browser decoding, real-media seeks and LAN seek latency remain open.
