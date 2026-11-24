@@ -151,8 +151,8 @@ and, for newly encoded video, support for the
 If the source has audio, the client must support AAC conversion or qualify
 for the opt-in remux passthrough described below. Incompatible reports
 receive HTTP 422 before session allocation. Manual modes and legacy requests
-without capability reports keep their previous fallback behavior. Video profile,
-level and hardware decoding negotiation remain open.
+without capability reports keep their previous fallback behavior. Generated video profile and level constraints and device decoding
+acceptance remain open.
 
 The software corpus generates AAC 5.1 with distinct front, center, surround and
 LFE frequencies and a separate stereo track. Decoded mono/stereo assertions
@@ -316,3 +316,13 @@ exact. An omitted codec key imposes no profile restriction. An empty list
 rejects source copy for that codec, and an unknown profile does not match.
 Channel, layout and sample-rate limits still apply. The declaration covers
 source audio and leaves AAC fallback governed by the existing AAC capability.
+
+The probe exposes the raw FFprobe video `level` code alongside `profile`.
+Clients may declare exact per-codec lists in `source_video_profiles` and
+`source_video_levels` to restrict source video in automatic direct play and
+remux. For example, H.264 level 4.1 uses code `41`. An empty list rejects
+copy for that codec. Missing codec keys preserve existing behavior.
+A restricted field must be known and match the list. These fields apply
+to the source only. Automatic transcode fallback still checks H.264 codec
+and output pixel-format support. Generated output profile and level,
+transport and physical device acceptance remain open.

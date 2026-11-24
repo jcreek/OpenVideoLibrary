@@ -772,6 +772,8 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             hls_audio_passthrough: vec![],
             source_audio_layouts: None,
             source_audio_profiles: Default::default(),
+            source_video_profiles: Default::default(),
+            source_video_levels: Default::default(),
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: true,
@@ -1576,6 +1578,8 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             hls_audio_passthrough: vec![],
             source_audio_layouts: None,
             source_audio_profiles: Default::default(),
+            source_video_profiles: Default::default(),
+            source_video_levels: Default::default(),
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: false,
@@ -1756,6 +1760,15 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
             "mp4",
             "mp4",
             "libx264",
+            "yuv420p",
+            "aac",
+            "mp4",
+            "transcode",
+        ),
+        (
+            "mp4",
+            "mp4",
+            "libx264",
             "yuv420p10le",
             "aac",
             "mp4",
@@ -1867,7 +1880,31 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
         let info = media::inspect(&app, &path).await.unwrap();
         assert_eq!(info.format.format_name, expected_container, "{extension}");
         assert_eq!(info.video().unwrap().pix_fmt, pixel_format, "{extension}");
-        let (status,session)=request(&router,"POST",&format!("/api/v1/items/{item}/playback"),Some(&token),Some(json!({"Mode":"auto","Capabilities":{"containers":["mp4","webm"],"video_codecs":["h264","vp9"],"video_pixel_formats":{"h264":["yuv420p","yuvj420p"],"vp9":["yuv420p"]},"audio_codecs":["aac","opus","mp3"],"hdr":false}}))).await;
+        let mut body = json!({"Mode":"auto","Capabilities":{
+            "containers":["mp4","webm"], "video_codecs":["h264","vp9"],
+            "video_pixel_formats":{"h264":["yuv420p","yuvj420p"],"vp9":["yuv420p"]},
+            "audio_codecs":["aac","opus","mp3"], "hdr":false,
+        }});
+        if extension == "mp4" && pixel_format == "yuv420p" {
+            let track = info.video().unwrap();
+            assert!(!track.profile.is_empty());
+            let level = track.level.filter(|level| *level > 0).unwrap();
+            body["Capabilities"]["source_video_profiles"] = json!({"h264":[track.profile]});
+            let allowed = if expected_mode == "direct" {
+                level
+            } else {
+                level - 1
+            };
+            body["Capabilities"]["source_video_levels"] = json!({"h264":[allowed]});
+        }
+        let (status, session) = request(
+            &router,
+            "POST",
+            &format!("/api/v1/items/{item}/playback"),
+            Some(&token),
+            Some(body),
+        )
+        .await;
         assert!(status == 200 || status == 201, "{extension}: {session}");
         assert_eq!(session["mode"], expected_mode, "{extension}");
         let output = if expected_mode == "direct" {
@@ -2531,6 +2568,37 @@ fn negotiation_requires_source_pixel_format_support() {
         .video_pixel_formats
         .insert("h264".into(), vec![String::new()]);
     assert_eq!(playback::negotiate(&info, &request).0, "transcode");
+}
+
+#[test]
+fn automatic_video_copy_checks_source_profiles_and_levels() {
+    let mut info: media::Info = serde_json::from_value(json!({"streams":[
+        {"codec_type":"video","codec_name":"h264","pix_fmt":"yuv420p","profile":"High","level":41}
+    ], "format":{"format_name":"mp4"}}))
+    .unwrap();
+    let mut request: Playback = serde_json::from_value(json!({"Mode":"auto","Capabilities":{
+        "containers":["mp4"],"video_codecs":["h264"],"audio_codecs":[],
+        "source_video_profiles":{"h264":["High"]},"source_video_levels":{"h264":[41]}
+    }}))
+    .unwrap();
+    assert_eq!(playback::negotiate(&info, &request).0, "direct");
+    info.format.format_name = "matroska".into();
+    assert_eq!(playback::negotiate(&info, &request).0, "remux");
+    for (profile, level) in [
+        ("Main", Some(41)),
+        ("", Some(41)),
+        ("High", Some(42)),
+        ("High", Some(-99)),
+        ("High", None),
+    ] {
+        info.streams[0].profile = profile.into();
+        info.streams[0].level = level;
+        assert_eq!(playback::negotiate(&info, &request).0, "transcode");
+    }
+    let caps = request.capabilities.as_mut().unwrap();
+    caps.source_video_profiles.clear();
+    caps.source_video_levels.clear();
+    assert_eq!(playback::negotiate(&info, &request).0, "remux");
 }
 
 // Original synthetic PGS display sets: a white rectangle from 1s through 3s.
@@ -3555,6 +3623,25 @@ async fn invalid_audio_channel_reports_fail_before_probe_or_allocation() {
         )
         .await;
         assert_eq!(status, 400, "{invalid}");
+        assert!(app.streams.lock().await.is_empty());
+    }
+    for levels in [
+        json!({"h264":[-1]}),
+        json!({"h264":[65536]}),
+        json!({"h264":vec![41; 33]}),
+    ] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            &format!("/api/v1/items/{item}/playback"),
+            Some(&token),
+            Some(json!({"Mode":"auto","Capabilities":{
+                "containers":["mp4"], "video_codecs":["h264"], "audio_codecs":["aac"],
+                "source_video_levels":levels,
+            }})),
+        )
+        .await;
+        assert_eq!(status, 400, "{levels}");
         assert!(app.streams.lock().await.is_empty());
     }
     for (rate, expected) in [(7999, 400), (8000, 200), (384000, 200), (384001, 400)] {

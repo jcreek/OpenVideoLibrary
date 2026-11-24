@@ -199,6 +199,7 @@ pub struct Track {
     pub index: i32,
     pub codec_name: String,
     pub profile: String,
+    pub level: Option<i32>,
     pub codec_type: String,
     pub disposition: Disposition,
     pub channels: u32,

@@ -60,6 +60,10 @@ pub struct ClientCapabilities {
     #[serde(default)]
     pub video_pixel_formats: HashMap<String, Vec<String>>,
     #[serde(default)]
+    pub source_video_profiles: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub source_video_levels: HashMap<String, Vec<u16>>,
+    #[serde(default)]
     pub hdr: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -138,6 +142,36 @@ fn pixel_format_supported(track: &media::Track, capabilities: Option<&ClientCapa
     matches!(track.codec_name.as_str(), "h264" | "hevc" | "vp9" | "av1")
         && matches!(track.pix_fmt.as_str(), "yuv420p" | "yuvj420p")
 }
+fn source_video_supported(track: &media::Track, c: &ClientCapabilities) -> bool {
+    c.video_codecs.contains(&track.codec_name)
+        && pixel_format_supported(track, Some(c))
+        && c.source_video_profiles
+            .get(&track.codec_name)
+            .is_none_or(|profiles| {
+                !track.profile.is_empty()
+                    && track.profile != "unknown"
+                    && profiles.contains(&track.profile)
+            })
+        && c.source_video_levels
+            .get(&track.codec_name)
+            .is_none_or(|levels| {
+                track
+                    .level
+                    .and_then(|level| u16::try_from(level).ok())
+                    .is_some_and(|level| levels.contains(&level))
+            })
+}
+fn valid_profile_report(profiles: &HashMap<String, Vec<String>>) -> bool {
+    profiles.len() <= 32
+        && profiles.iter().all(|(codec, profiles)| {
+            !codec.trim().is_empty()
+                && codec.chars().count() <= 64
+                && profiles.len() <= 32
+                && profiles
+                    .iter()
+                    .all(|profile| !profile.trim().is_empty() && profile.chars().count() <= 64)
+        })
+}
 fn channel_limit(capabilities: Option<&ClientCapabilities>) -> u32 {
     u32::from(capabilities.and_then(|c| c.max_audio_channels).unwrap_or(2))
 }
@@ -191,9 +225,7 @@ pub fn negotiate(info: &Info, b: &Playback) -> (String, String) {
     };
     let audio = info.tracks("audio");
     if let Some(c) = &b.capabilities {
-        let video_ok = c.video_codecs.contains(&v.codec_name)
-            && pixel_format_supported(v, Some(c))
-            && (!info.hdr() || c.hdr);
+        let video_ok = source_video_supported(v, c) && (!info.hdr() || c.hdr);
         let audio_ok = audio.get(b.audio).is_none_or(|a| {
             c.audio_codecs.contains(&a.codec_name) && audio_limits_supported(a, Some(c))
         });
@@ -219,7 +251,7 @@ pub fn negotiate(info: &Info, b: &Playback) -> (String, String) {
             if info.hdr() && !c.hdr {
                 "Client requires HDR to SDR tone mapping"
             } else {
-                "Source video codec or pixel format is unsupported by client"
+                "Source video codec, pixel format, profile or level is unsupported by client"
             }
             .into(),
         );
@@ -304,18 +336,20 @@ pub async fn start(
     {
         return Err(Error::new(400, "invalid source audio layouts"));
     }
+    if b.capabilities
+        .as_ref()
+        .is_some_and(|c| !valid_profile_report(&c.source_audio_profiles))
+    {
+        return Err(Error::new(400, "invalid source audio profiles"));
+    }
     if b.capabilities.as_ref().is_some_and(|c| {
-        c.source_audio_profiles.len() > 32
-            || c.source_audio_profiles.iter().any(|(codec, profiles)| {
-                codec.trim().is_empty()
-                    || codec.chars().count() > 64
-                    || profiles.len() > 32
-                    || profiles
-                        .iter()
-                        .any(|profile| profile.trim().is_empty() || profile.chars().count() > 64)
+        !valid_profile_report(&c.source_video_profiles)
+            || c.source_video_levels.len() > 32
+            || c.source_video_levels.iter().any(|(codec, levels)| {
+                codec.trim().is_empty() || codec.chars().count() > 64 || levels.len() > 32
             })
     }) {
-        return Err(Error::new(400, "invalid source audio profiles"));
+        return Err(Error::new(400, "invalid source video profiles or levels"));
     }
     if !b.start.is_finite() || b.start < 0.0 {
         return Err(Error::new(400, "invalid stream options"));

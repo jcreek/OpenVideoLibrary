@@ -2581,6 +2581,10 @@
             "type": "string",
             "description": "Audio sample rate in Hz as reported by FFprobe, or an empty string when unavailable."
           },
+          "level": {
+            "type": ["integer", "null"],
+            "description": "Raw FFprobe video level code. Its units depend on the codec. Null or a negative value means unavailable."
+          },
           "profile": {
             "type": "string",
             "description": "Codec profile reported by FFprobe, or an empty string when unavailable."
@@ -2707,9 +2711,31 @@
           "hdr": {
             "type": "boolean"
           },
+          "source_video_profiles": {
+            "description": "Optional exact, untrimmed profile names by FFprobe video codec name (no blank keys or profile names), for source video copy in automatic direct playback and remux. Omitted codec keys set no restriction. Empty lists and unavailable profiles reject source copy for a declared codec. These allowlists do not constrain generated H.264 output. Automatic fallback checks H.264 codec and output pixel-format support.",
+            "type": "object",
+            "maxProperties": 32,
+            "propertyNames": {"minLength": 1, "maxLength": 64},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {"type": "string", "minLength": 1, "maxLength": 64}
+            }
+          },
+          "source_video_levels": {
+            "description": "Optional exact list of raw FFprobe level codes per nonblank codec key for source video copy in automatic direct playback and remux. Codes are codec-specific (H.264 level 4.1 is 41). Omitted codec keys set no restriction. Empty lists and unknown source levels reject source copy for a declared codec. These allowlists do not constrain generated H.264 output. Automatic fallback checks H.264 codec and output pixel-format support.",
+            "type": "object",
+            "maxProperties": 32,
+            "propertyNames": {"minLength": 1, "maxLength": 64},
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 32,
+              "items": {"type": "integer", "minimum": 0, "maximum": 65535}
+            }
+          },
           "video_pixel_formats": {
             "type": "object",
-            "description": "Optional per-codec FFprobe pixel format allowlists. An omitted codec uses the conservative 8-bit 4:2:0 baseline; an empty list rejects all source pixel formats for that codec. Unknown source pixel formats require transcoding. This does not establish profile/level, resolution, frame-rate or device acceptance.",
+            "description": "Optional per-codec FFprobe pixel format allowlists. An omitted codec uses the conservative 8-bit 4:2:0 baseline; an empty list rejects all source pixel formats for that codec. Unknown source pixel formats require transcoding. Resolution, frame-rate and device acceptance require separate validation.",
             "additionalProperties": {
               "type": "array",
               "items": {

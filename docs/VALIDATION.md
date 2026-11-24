@@ -2115,3 +2115,13 @@ types and Nginx. All eight N100 SSH checks passed, including the CPU media
 suite and separate physical VAAPI video tests. Independent review found no
 blocking issue. See `validation-n100-audio-profile.json`. Profile coverage for
 other source codecs and physical client outputs remains open.
+
+## Source video profiles and levels
+
+Automatic source copy checks the optional exact profile and raw level lists
+per codec. The generated H.264 corpus verifies direct playback with a matching
+level and decoded transcode fallback when only the level is rejected.
+Full local verification passed, including 72 browser cases and Nginx.
+All eight N100 SSH checks passed on the matching backend source. See
+`validation-n100-video-profile.json`. Independent review found no blocking
+issues. Generated encoder profile and level restrictions remain open.

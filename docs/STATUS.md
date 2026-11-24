@@ -213,3 +213,6 @@ the track. See the layout negotiation evidence in VALIDATION.md.
 Clients can restrict source audio profiles per codec. The generated AAC-LC
 fixture validates direct playback when accepted and stereo AAC fallback when
 rejected. Broader source profiles and physical client outputs remain open.
+
+Automatic direct play and remux honor optional exact source video profile and
+level lists per codec. Generated H.264 output constraints remain open.
