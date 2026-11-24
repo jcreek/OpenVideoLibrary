@@ -224,3 +224,7 @@ remains available. Legacy requests keep their existing behavior.
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level
 limits and physical client acceptance remain open.
+
+Opt-in generated H.264 Level 3.1 uses software Constrained Baseline with a
+bounded picture size and constant 30 fps. The adaptive generated fixture
+passed locally and on N100. Physical clients remain to be verified.

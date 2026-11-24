@@ -776,6 +776,7 @@ fn negotiation_handles_hdr_audio_container_and_subtitles() {
             source_video_profiles: Default::default(),
             source_video_levels: Default::default(),
             generated_h264_profile: None,
+            generated_h264_level: None,
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: true,
@@ -1584,6 +1585,7 @@ fn demuxer_aliases_do_not_claim_webm_compatibility_for_matroska() {
             source_video_profiles: Default::default(),
             source_video_levels: Default::default(),
             generated_h264_profile: None,
+            generated_h264_level: None,
             max_audio_channels: None,
             max_audio_sample_rate: None,
             hdr: false,
@@ -1751,6 +1753,109 @@ async fn browse_pagination_preserves_order_search_and_current_grants() {
         .await
         .1,
         json!([])
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "requires FFmpeg libx264 and FFprobe; generated video acceptance"]
+async fn generated_h264_level_31_caps_every_adaptive_rendition() {
+    let root = TempDir::new().unwrap();
+    let (app, router, token) = setup_retained(&root).await;
+    let item = add_media(&app, root.path()).await;
+    let path = root.path().join("media/Example.S01E01.mp4");
+    ffmpeg(&[
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=1440x810:rate=60",
+        "-t",
+        "2",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "ultrafast",
+        "-threads",
+        "2",
+        path.to_str().unwrap(),
+    ]);
+    let endpoint = format!("/api/v1/items/{item}/playback");
+    let body = |level| {
+        json!({"Mode":"transcode","Adaptive":true,"Capabilities":{
+            "containers":[], "video_codecs":["h264"], "audio_codecs":[],
+            "generated_h264_level":level,
+        }})
+    };
+    let (status, _) = request(&router, "POST", &endpoint, Some(&token), Some(body(32))).await;
+    assert_eq!(status, 400);
+    assert!(app.streams.lock().await.is_empty());
+    let (status, session) = request(&router, "POST", &endpoint, Some(&token), Some(body(31))).await;
+    assert_eq!(status, 201, "{session}");
+    let url = session["url"].as_str().unwrap();
+    assert_eq!(
+        request(&router, "GET", url, Some(&token), None).await.0,
+        200
+    );
+    let id = session["id"].as_str().unwrap();
+    let stream = app.streams.lock().await.get(id).unwrap().clone();
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !stream.finished.load(std::sync::atomic::Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(stream.error.lock().await.is_none());
+    assert!(stream.accelerator.lock().await.is_none());
+    for (i, width, height) in [(0, 1280, 720), (1, 852, 480)] {
+        let playlist = stream.dir.join(format!("v{i}.m3u8"));
+        let out = media::process(
+            &app,
+            "ffprobe",
+            [
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=profile,level,width,height,avg_frame_rate,nb_read_frames",
+                "-of",
+                "json",
+                playlist.to_str().unwrap(),
+            ]
+            .into_iter()
+            .map(str::to_owned)
+            .collect(),
+            None,
+            Duration::from_secs(15),
+            4096,
+            app.cancel.child_token(),
+        )
+        .await
+        .unwrap();
+        let probe: Value = serde_json::from_slice(&out).unwrap();
+        let video = &probe["streams"][0];
+        assert_eq!(video["profile"], "Constrained Baseline");
+        assert_eq!(video["level"], 31);
+        assert_eq!(video["width"], width);
+        assert_eq!(video["height"], height);
+        assert_eq!(video["avg_frame_rate"], "30/1");
+        assert_eq!(video["nb_read_frames"], "60");
+    }
+    assert!(!stream.dir.join("v2.m3u8").exists());
+    assert_eq!(
+        request(
+            &router,
+            "DELETE",
+            &format!("/api/v1/playback/{id}"),
+            Some(&token),
+            None
+        )
+        .await
+        .0,
+        200
     );
     app.shutdown().await;
 }

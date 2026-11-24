@@ -340,5 +340,14 @@ newly encoded H.264 video. This selects libx264 with its baseline profile
 on the existing 8-bit 4:2:0 output, including HDR-to-SDR conversion. The
 opt-in uses CPU encoding even when a hardware accelerator is configured.
 Direct playback and remux preserve source video. Audio-only HLS does not
-use the option. Omitting it keeps the current encoder selection. It does
-not set a level ceiling or certify a device's decoder.
+use the option. Omitting it keeps the current encoder selection. It leaves the level unchanged unless requested separately.
+
+Clients may request `generated_h264_level: 31` for a software Constrained
+Baseline Level 3.1 transcode. It bounds dimensions to 1280×720 or 720×1280
+for portrait, rounds output dimensions to even values, and resamples to
+constant 30 fps. The existing rendition bitrate and buffer caps apply, and
+the encoder uses two reference frames. These choices keep picture size and
+processing rate within the [H.264 Annex A Level 3.1 limits](https://www.itu.int/rec/dologin_pub.asp?id=T-REC-H.264-202408-I%21%21PDF-E&lang=e&type=items).
+The option does not change direct playback, remux or audio-only HLS.
+Other output levels, physical decoding and the opt-in seek/subtitle timing
+matrix remain open.

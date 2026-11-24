@@ -85,8 +85,9 @@ not newly missing implementations. Multi-client coordination remains below.
   direct play and remux. Verify H.264 direct and decoded fallback cases.
 - [x] Negotiate explicit MPEG-TS HLS support in video and music playback.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
-- [ ] Negotiate generated H.264 level limits and additional output profiles,
-  add other transports where needed, and verify actual device capabilities.
+- [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.
+- [ ] Extend generated output profiles and level options, verify opt-in
+  seek/subtitle timing, and test other transports and physical clients.
 - [ ] Expand decoded-picture and decoded-audio corpus checks with real media,
   containers, long playback, seeking, VFR/delayed tracks and timestamp origins.
 - [ ] Improve bounded pre-roll for program-stream/MPEG-TS bitmap subtitle seeks;

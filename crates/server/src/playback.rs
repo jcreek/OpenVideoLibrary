@@ -79,6 +79,8 @@ pub struct ClientCapabilities {
     #[serde(default)]
     pub generated_h264_profile: Option<GeneratedH264Profile>,
     #[serde(default)]
+    pub generated_h264_level: Option<u8>,
+    #[serde(default)]
     pub hdr: bool,
 }
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -187,11 +189,35 @@ fn valid_profile_report(profiles: &HashMap<String, Vec<String>>) -> bool {
                     .all(|profile| !profile.trim().is_empty() && profile.chars().count() <= 64)
         })
 }
+fn wants_level_31(b: &Playback) -> bool {
+    b.capabilities.as_ref().and_then(|c| c.generated_h264_level) == Some(31)
+}
+
 fn wants_constrained_baseline(b: &Playback) -> bool {
-    b.capabilities
-        .as_ref()
-        .and_then(|c| c.generated_h264_profile)
-        == Some(GeneratedH264Profile::ConstrainedBaseline)
+    wants_level_31(b)
+        || b.capabilities
+            .as_ref()
+            .and_then(|c| c.generated_h264_profile)
+            == Some(GeneratedH264Profile::ConstrainedBaseline)
+}
+
+// H.264 Annex A caps Level 3.1 at 3,600 macroblocks per picture and
+// 108,000 per second. A 1280×720 envelope at 30 fps (or its transpose)
+// satisfies both, including macroblock rounding.
+fn level_31_size(width: u32, height: u32) -> (u32, u32) {
+    if width < 2 || height < 2 {
+        return (1280, 720);
+    }
+    let (w, h) = (u64::from(width), u64::from(height));
+    let (max_w, max_h) = if w >= h { (1280, 720) } else { (720, 1280) };
+    let (w, h) = if w <= max_w && h <= max_h {
+        (w, h)
+    } else if w * max_h >= h * max_w {
+        (max_w, h * max_w / w)
+    } else {
+        (w * max_h / h, max_h)
+    };
+    ((w as u32 / 2 * 2).max(2), (h as u32 / 2 * 2).max(2))
 }
 fn channel_limit(capabilities: Option<&ClientCapabilities>) -> u32 {
     u32::from(capabilities.and_then(|c| c.max_audio_channels).unwrap_or(2))
@@ -378,6 +404,13 @@ pub async fn start(
         .is_some_and(|transports| transports.len() > 2)
     {
         return Err(Error::new(400, "too many HLS transports"));
+    }
+    if b.capabilities
+        .as_ref()
+        .and_then(|c| c.generated_h264_level)
+        .is_some_and(|level| level != 31)
+    {
+        return Err(Error::new(400, "generated H.264 level must be 31"));
     }
     if !b.start.is_finite() || b.start < 0.0 {
         return Err(Error::new(400, "invalid stream options"));
@@ -786,8 +819,9 @@ pub fn encoding_args(
         } else {
             format!("[{video_map}]null[base];")
         };
+        let cadence = if wants_level_31(b) { ",fps=30" } else { "" };
         let mut graph = format!(
-            "[{}:s:{subtitle}]setpts=PTS-{:.3}/TB[subs];{base}[base][subs]overlay=eof_action=pass:repeatlast=0[burn];[burn]split={}",
+            "[{}:s:{subtitle}]setpts=PTS-{:.3}/TB[subs];{base}[base][subs]overlay=eof_action=pass:repeatlast=0{cadence}[burn];[burn]split={}",
             if sequential_bitmap { 0 } else { 1 },
             input_seek,
             variants.len()
@@ -843,6 +877,9 @@ pub fn encoding_args(
                 filters.push(format!("{SUBTITLE_SOURCE}si=0"));
                 filters.push(format!("setpts=PTS-({subtitle_offset:.6})/TB"));
             }
+            if wants_level_31(b) {
+                filters.push("fps=30".into());
+            }
             filters.push(format!("scale={}:{}", v.width, v.height));
             if bitmap.is_none() {
                 a.extend(["-vf".into(), filters.join(",")]);
@@ -871,6 +908,13 @@ pub fn encoding_args(
                 // Baseline disables CABAC and B-frames. libx264 emits the
                 // constrained-baseline subset for this 8-bit 4:2:0 output.
                 a.extend(["-profile:v".into(), "baseline".into()]);
+            }
+            if wants_level_31(b) {
+                a.extend(
+                    ["-level:v", "3.1", "-fps_mode", "cfr", "-refs", "2"]
+                        .into_iter()
+                        .map(str::to_owned),
+                );
             }
             if info.hdr() {
                 a.extend([
@@ -1127,7 +1171,12 @@ async fn encode_attempt(
     accelerator: Option<&str>,
 ) -> Result<()> {
     let variants = if let Some(v) = info.video().filter(|_| b.mode == "transcode") {
-        ladder(v.width, v.height, b.adaptive)
+        let (width, height) = if wants_level_31(&b) {
+            level_31_size(v.width, v.height)
+        } else {
+            (v.width, v.height)
+        };
+        ladder(width, height, b.adaptive)
     } else {
         vec![Rendition {
             width: 0,
@@ -1529,6 +1578,27 @@ pub async fn stop(
         return Err(Error::new(404, "stream not found"));
     }
     Ok(Json(json!({"ok":true})))
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::level_31_size;
+
+    #[test]
+    fn level_31_bounds_both_orientations_and_odd_sizes() {
+        for (source, expected) in [
+            ((3840, 2160), (1280, 720)),
+            ((2160, 3840), (720, 1280)),
+            ((1920, 1920), (720, 720)),
+            ((639, 479), (638, 478)),
+            ((u32::MAX, 2), (1280, 2)),
+            ((0, 0), (1280, 720)),
+        ] {
+            let (width, height) = level_31_size(source.0, source.1);
+            assert_eq!((width, height), expected);
+            assert!(width.div_ceil(16) * height.div_ceil(16) <= 3600);
+        }
+    }
 }
 
 #[cfg(test)]

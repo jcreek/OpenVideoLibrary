@@ -2717,6 +2717,11 @@
           "hdr": {
             "type": "boolean"
           },
+          "generated_h264_level": {
+            "type": ["integer", "null"],
+            "enum": [31, null],
+            "description": "Optional Level 3.1 mode for newly encoded H.264. Uses software Constrained Baseline, bounds dimensions to 1280 by 720 or its portrait transpose, and outputs at constant 30 fps. Omitting it retains the default level behavior. Applies to video transcodes only."
+          },
           "generated_h264_profile": {
             "type": ["string", "null"],
             "enum": ["constrained_baseline", null],

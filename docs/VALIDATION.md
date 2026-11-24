@@ -2153,3 +2153,18 @@ Full local verification passed, including 72 browser cases and Nginx. All
 eight N100 SSH checks passed on the matching source, including CPU media and
 separate physical VAAPI tests for the existing hardware paths. Independent
 review found no blocking issues. See `validation-n100-h264-output-profile.json`.
+
+## H.264 Level 3.1 generated video
+
+The adaptive regression starts with a two-second 1440×810, 60 fps source.
+With Level 3.1 requested, the two renditions decode at 1280×720 and 852×480,
+each with 60 frames at 30 fps. FFprobe reports Constrained Baseline and level
+31. The initial output-rate flag produced 62 frames. The final version uses
+an explicit cadence filter and verifies duration through decoded frame count.
+Dimension tests cover both orientations and extreme dimensions.
+
+Full local verification and all eight source-matched N100 SSH checks passed.
+These include 72 browser cases and Nginx locally, and separate physical VAAPI
+tests for existing hardware paths. Independent review found no blocking issues.
+See `validation-n100-h264-level31.json`. The new mode uses the software encoder.
+Its seek/subtitle timing, additional levels and device acceptance remain open.
