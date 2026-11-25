@@ -1099,6 +1099,55 @@ test('music library tags and decoded audio queue playback',async({page,browserNa
  await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.currentTime)).toBeGreaterThan(.25);
  await page.getByRole('button',{name:'Close player',exact:true}).click();
  await expect(player).toHaveCount(0);
+ const endpoint='/api/v1/items/'+tracks[0].id+'/playback';
+ const assets=new Set<string>();
+ const onAsset=(response:import('@playwright/test').Response)=>{
+  const path=new URL(response.url()).pathname;
+  if(response.ok()&&response.headers()['content-type']==='audio/mp4')assets.add(path);
+ };
+ page.on('response',onAsset);
+ await page.route('**'+endpoint,route=>{
+  if(route.request().method()!=='POST')return route.fallback();
+  const body=route.request().postDataJSON();
+  body.Capabilities.containers=[];
+  body.Capabilities.hls_transports=['fmp4'];
+  return route.continue({postData:JSON.stringify(body)});
+ });
+ const creation=(start?:number)=>page.waitForResponse(response=>{
+  const request=response.request();
+  return new URL(response.url()).pathname===endpoint&&request.method()==='POST'
+   &&(start===undefined||request.postDataJSON().Start===start);
+ });
+ async function verifyAudio(response:Awaited<ReturnType<typeof creation>>){
+  expect(response.status()).toBe(201);
+  const session=await response.json();
+  expect(session.mode).toBe('transcode');
+  const base='/api/v1/playback/'+session.id;
+  for(const file of ['v0-init.mp4','v0-0.m4s']){
+   await expect.poll(()=>assets.has(base+'/'+file)).toBe(true);
+  }
+  await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.readyState)).toBeGreaterThanOrEqual(2);
+  const time=await player.evaluate((a:HTMLAudioElement)=>a.currentTime);
+  await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.currentTime)).toBeGreaterThan(time+.1);
+  return session;
+ }
+ const initialCreation=creation();
+ await page.getByRole('button',{name:'Play queue from here',exact:true}).first().click();
+ const initial=await verifyAudio(await initialCreation);
+ const initialSrc=await player.evaluate((a:HTMLAudioElement)=>a.currentSrc);
+ await page.getByRole('button',{name:'Show lyrics',exact:true}).click();
+ await player.evaluate((a:HTMLAudioElement)=>a.pause());
+ const lyricCreation=creation(1);
+ await page.getByRole('button',{name:'Jump here',exact:true}).click();
+ const restarted=await verifyAudio(await lyricCreation);
+ expect(restarted.start).toBe(1);
+ expect(restarted.id).not.toBe(initial.id);
+ expect(await player.evaluate((a:HTMLAudioElement)=>a.currentSrc)).not.toBe(initialSrc);
+ await page.getByRole('button',{name:'Close player',exact:true}).click();
+ await expect.poll(async()=> (await page.request.get(restarted.url)).status()).toBe(404);
+ await page.unroute('**'+endpoint);
+ page.off('response',onAsset);
+
  if(browserName==='chromium'){
   const playback='**/api/v1/items/'+tracks[0].id+'/playback';
   await page.route(playback,async route=>{

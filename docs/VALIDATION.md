@@ -2252,3 +2252,21 @@ selection is unchanged. Adaptive switching, fMP4 music playback, Linux
 browsers and real devices remain open. The N100 SSH test account has no
 Node/npm, Chromium, Firefox or cached Playwright engines. The existing
 N100 acceptance report still matches the backend and script source digest.
+
+
+## Desktop browser playback of generated fragmented MP4 music
+
+The music workflow preserves its direct audio, queue and Chromium MPEG-TS
+coverage. Its fMP4 case explicitly requests the transport, verifies authenticated
+initialization and segment responses with the audio/mp4 media type, and checks
+that the audio playback clock advances. A lyric jump from the LRC fixture
+requests a new stream at 1 s. The case verifies the new session and media source,
+confirms that playback resumes and checks that closing the player removes the
+replacement session. The focused test passed in local Chromium, Firefox and
+Playwright WebKit. The full local run passed all 75 browser cases, 40 Python
+tests, the generated CPU media suite and disposable Nginx. Independent
+review confirmed the session and source checks and MPEG-TS coverage.
+
+The workflow overrides negotiation in the test. Adaptive switching and physical
+client playback remain open. The backend source is unchanged from the recorded
+N100 seek acceptance.

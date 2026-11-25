@@ -90,9 +90,10 @@ not newly missing implementations. Multi-client coordination remains below.
   alignment on generated MP4, Matroska and MPEG-TS inputs.
 - [x] Verify generated fMP4 video playback before and after a seek on local
   Chromium, Firefox and Playwright WebKit with explicit transport negotiation.
-- [ ] Verify fMP4 adaptive switching, real-media seeking, music/browser
-  playback and physical clients. Evaluate fMP4 remux and hardware output with
-  dedicated acceptance.
+- [x] Verify generated fMP4 AAC music playback and a lyric-triggered seek in
+  local Chromium, Firefox and Playwright WebKit.
+- [ ] Verify fMP4 adaptive switching, real-media seeking and physical clients.
+  Evaluate fMP4 remux and hardware output with dedicated acceptance.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
 - [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.
 - [x] Verify sampled Level 3.1 seek and subtitle timing for generated ASS and

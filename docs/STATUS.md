@@ -222,8 +222,8 @@ music transcodes. MPEG-TS remains the default and is required for manual
 remux. An empty transport list rejects HLS allocation. Eligible direct play
 is independent of the list. Generated multi-fragment seek samples verify
 decoded video and audio alignment after nonzero starts. The local desktop
-browser regression requests fMP4 explicitly and verifies video playback
-before and after seeking.
+browser regressions request fMP4 explicitly and verify video playback
+before and after seeking and music playback after a timed lyric jump.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level
