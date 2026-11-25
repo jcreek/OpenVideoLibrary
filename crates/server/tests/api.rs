@@ -2064,7 +2064,7 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
             body["Capabilities"]["generated_h264_profile"] = json!("constrained_baseline");
         }
         let endpoint = format!("/api/v1/items/{item}/playback");
-        let fmp4 = extension == "mkv" && expected_mode == "transcode";
+        let fmp4 = extension == "mkv";
         if matches!(expected_mode, "remux" | "transcode") {
             {
                 body["Capabilities"]["hls_transports"] = json!([]);
@@ -2074,15 +2074,8 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
                 assert_eq!(reply["error"], "Client does not support an HLS transport");
                 assert!(app.streams.lock().await.is_empty());
             }
-            if extension == "mkv" {
-                let mut manual = body.clone();
-                manual["Mode"] = json!("remux");
-                manual["Capabilities"]["hls_transports"] = json!(["fmp4"]);
-                let (status, reply) =
-                    request(&router, "POST", &endpoint, Some(&token), Some(manual)).await;
-                assert_eq!(status, 422, "{reply}");
-                assert_eq!(reply["error"], "Fragmented MP4 HLS requires transcoding");
-                assert!(app.streams.lock().await.is_empty());
+            if fmp4 && expected_mode == "transcode" {
+                body["Mode"] = json!("transcode");
             }
             body["Capabilities"]["hls_transports"] = if fmp4 {
                 json!(["fmp4"])
@@ -2090,8 +2083,16 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
                 json!(["mpegts"])
             };
         } else {
-            // Rejecting HLS must not change otherwise eligible direct playback.
             body["Capabilities"]["hls_transports"] = json!(["fmp4"]);
+            if extension == "webm" {
+                let mut manual = body.clone();
+                manual["Mode"] = json!("remux");
+                let (status, reply) =
+                    request(&router, "POST", &endpoint, Some(&token), Some(manual)).await;
+                assert_eq!(status, 422, "{reply}");
+                assert_eq!(reply["error"], "Fragmented MP4 remux requires H.264 video");
+                assert!(app.streams.lock().await.is_empty());
+            }
         }
         let (status, session) = request(
             &router,
@@ -2177,6 +2178,9 @@ async fn real_media_container_audio_matrix_decodes_negotiated_output() {
         }
         assert_eq!(pictures[0].len(), 320 * 180 * 3);
         assert_eq!(pictures[1].len(), pictures[0].len());
+        if fmp4 && expected_mode == "remux" {
+            assert_eq!(pictures[0], pictures[1]);
+        }
         let difference = pictures[0]
             .iter()
             .zip(&pictures[1])
@@ -5379,10 +5383,17 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
             .unwrap();
         let gop_seconds = f64::from(gop) / FPS;
         for &requested in starts {
-            let modes: &[(&str, bool)] = if surround {
+            let modes: &[(&str, bool)] = if surround && requested > 0.0 {
+                &[("remux", false), ("remux", true)]
+            } else if surround {
                 &[("remux", false)]
             } else if requested == starts[0] {
-                &[("remux", false), ("transcode", false), ("transcode", true)]
+                &[
+                    ("remux", false),
+                    ("transcode", false),
+                    ("transcode", true),
+                    ("remux", true),
+                ]
             } else {
                 &[("remux", false), ("transcode", false)]
             };
@@ -5390,14 +5401,17 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 let mut body = json!({"Mode":mode,"Start":requested});
                 if surround {
                     body["Capabilities"] = json!({
-                        "containers":[], "video_codecs":["h264"], "audio_codecs":[],
+                        "containers":[], "video_codecs":["h264"], "audio_codecs":["aac"],
                         "hls_audio_passthrough":[codec], "max_audio_channels":6,
                     });
-                } else if fmp4 {
-                    body["Capabilities"] = json!({
+                }
+                if fmp4 {
+                    if !surround {
+                        body["Capabilities"] = json!({
                         "containers":[], "video_codecs":["h264"], "audio_codecs":["aac"],
-                        "hls_transports":["fmp4"],
-                    });
+                        });
+                    }
+                    body["Capabilities"]["hls_transports"] = json!(["fmp4"]);
                 }
                 let (status, session) = request(
                     &router,
@@ -5470,7 +5484,11 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 let listed = tokio::fs::read_to_string(&output).await.unwrap();
                 if surround {
                     assert!(
-                        listed.lines().filter(|line| line.ends_with(".ts")).count() > 1,
+                        listed
+                            .lines()
+                            .filter(|line| line.ends_with(if fmp4 { ".m4s" } else { ".ts" }))
+                            .count()
+                            > 1,
                         "{case}"
                     );
                 }
@@ -5486,8 +5504,8 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                 if surround {
                     let info = media::inspect(&app, &output).await.unwrap();
                     let audio = info.tracks("audio")[0];
-                    assert_eq!(audio.codec_name, codec, "{case}");
-                    assert_eq!(audio.channels, 6, "{case}");
+                    assert_eq!(audio.codec_name, if fmp4 { "aac" } else { codec }, "{case}");
+                    assert_eq!(audio.channels, if fmp4 { 2 } else { 6 }, "{case}");
                 }
                 let remaining = f64::from(seconds) - start;
                 // Stream time zero is the earliest presented timestamp.

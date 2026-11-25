@@ -217,9 +217,9 @@ rejected. Broader source profiles and physical client outputs remain open.
 Automatic direct play and remux honor optional exact source video profile and
 level lists per codec. Generated H.264 output constraints remain open.
 
-Clients can explicitly select fragmented MP4 HLS for software video and AAC
-music transcodes. MPEG-TS remains the default and is required for manual
-remux. An empty transport list rejects HLS allocation. Eligible direct play
+Clients can explicitly select fragmented MP4 HLS for H.264 remux or software
+video and AAC music transcodes. MPEG-TS remains the default and is required
+for surround passthrough. An empty transport list rejects HLS allocation. Eligible direct play
 is independent of the list. Generated multi-fragment seek samples verify
 decoded video and audio alignment after nonzero starts. The local desktop
 browser regressions request fMP4 explicitly and verify video playback

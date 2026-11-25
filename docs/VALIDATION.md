@@ -2287,3 +2287,32 @@ disposable Nginx. Independent review confirmed the controlled selection and
 same-session assertions. It steers hls.js explicitly. Bandwidth-driven adaptation and stall budgets,
 native HLS and physical-device switching remain open. The backend and scripts
 match the existing N100 fMP4 seek evidence.
+
+## Fragmented MP4 HLS H.264 remux
+
+An fMP4-only capability report now permits automatic or explicit H.264
+video copy. The generated Matroska test checks exact decoded first-frame
+RGB equality and decodable AAC. Explicit fMP4 remux of VP9 is rejected
+before session allocation. Direct WebM playback remains available.
+
+The seek matrix samples H.264 fMP4 remux from MP4, Matroska and MPEG-TS,
+including a 45 s GOP. It checks the reported source start, decoded frames
+and audio timing across fragments. The AC-3 and E-AC-3 cases request
+surround passthrough and verify that fMP4 produces stereo AAC instead.
+Their existing MPEG-TS cases still verify six-channel passthrough.
+
+For nonzero remux starts, FFprobe reads a closed, server-generated playlist
+containing the initialization asset and first published fragment. Readiness
+waits up to 20 s, and the probe retains its 5 s deadline and output cap.
+The probe uses session cancellation. The existing measured-start fallback
+still applies if the measurement is unavailable or implausible.
+
+Full local verification passed, including 78 browser regressions, 40 Python
+tests, CPU media and disposable Nginx. All eight source-matched N100 SSH
+checks passed. The fMP4 remux cases ran in the CPU media suite. Physical
+VAAPI SDR/HDR ran separately on existing hardware paths. Independent review
+confirmed the session cancellation and negotiation/fixture fixes. See
+`validation-n100-fmp4-remux.json`.
+
+Browser remux, broader real media, physical client playback and hardware
+fMP4 transcodes remain open.

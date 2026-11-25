@@ -329,9 +329,9 @@ physical device acceptance remain open.
 
 A client may report playable HLS segment formats in `hls_transports`.
 MPEG-TS is the default when the list is omitted, null, or includes `mpegts`.
-An `fmp4`-only list selects fragmented MP4 for software video transcodes and
-AAC music transcodes. Automatic playback transcodes when remux would otherwise
-be selected. Manual remux requires MPEG-TS. An empty list returns HTTP 422
+An `fmp4`-only list selects fragmented MP4 for H.264 remux, software video
+transcodes and AAC music transcodes. fMP4 remux copies video and converts the
+selected audio to AAC. AC-3 and E-AC-3 passthrough requires MPEG-TS. An empty list returns HTTP 422
 before allocating an HLS session. Eligible direct playback is independent of
 this list. For music, an explicit list replaces the legacy
 `containers: ["hls"]` signal, and AAC support is still required.

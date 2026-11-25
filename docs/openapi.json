@@ -2743,7 +2743,7 @@
             "type": ["array", "null"],
             "maxItems": 2,
             "items": {"type": "string", "enum": ["mpegts", "fmp4"]},
-            "description": "Optional list of playable HLS segment formats. MPEG-TS remains the default when both formats are supported. An fmp4-only list selects fragmented MP4 for video or music transcodes. Video fmp4 transcodes use software encoding. Automatic playback may transcode when remux would otherwise be available. Manual remux requires mpegts. An empty list rejects HLS before session allocation. Omitted or null preserves legacy behavior. A supplied list replaces the legacy containers:hls marker for AAC HLS music."
+            "description": "Optional list of playable HLS segment formats. MPEG-TS remains the default when both formats are supported. An fmp4-only list selects fragmented MP4 for H.264 remux or for video or music transcodes. Video fmp4 transcodes use software encoding. Remux copies H.264 video and converts selected audio to AAC. AC-3 and E-AC-3 passthrough requires mpegts. An empty list rejects HLS before session allocation. Omitted or null preserves legacy behavior. A supplied list replaces the legacy containers:hls marker for AAC HLS music."
           },
           "hls_audio_passthrough": {
             "description": "Optional AC-3/E-AC-3 codecs the client can decode from MPEG-TS HLS. For video remux, explicitly listed 48 kHz six-channel tracks may be copied when channel and sample-rate ceilings permit. Omitted or empty lists retain AAC conversion.",

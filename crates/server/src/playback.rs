@@ -221,8 +221,7 @@ fn level_31_size(width: u32, height: u32) -> (u32, u32) {
     };
     ((w as u32 / 2 * 2).max(2), (h as u32 / 2 * 2).max(2))
 }
-// Keep MPEG-TS for clients that support it. fMP4 currently uses the
-// software transcode path, whose seek does not depend on a TS segment probe.
+// Keep MPEG-TS for clients that support both HLS transports.
 fn uses_fmp4(b: &Playback) -> bool {
     b.capabilities
         .as_ref()
@@ -262,6 +261,7 @@ fn audio_limits_supported(track: &media::Track, capabilities: Option<&ClientCapa
 }
 fn copy_hls_audio(b: &Playback, audio: Option<&media::Track>) -> bool {
     b.mode == "remux"
+        && !uses_fmp4(b)
         && audio.is_some_and(|track| {
             matches!(track.codec_name.as_str(), "ac3" | "eac3")
                 && track.channels == 6
@@ -496,11 +496,6 @@ pub async fn start(
         }
         if b.mode == "auto" {
             (b.mode, reason) = negotiate(&info, &b);
-            if b.mode == "remux" && uses_fmp4(&b) {
-                b.mode = "transcode".into();
-                reason = "Generating fragmented MP4 HLS for the client".into();
-            }
-
             if b.mode != "direct"
                 && let Some(c) = &b.capabilities
             {
@@ -535,8 +530,11 @@ pub async fn start(
     {
         return Err(Error::new(422, "Client does not support an HLS transport"));
     }
-    if b.mode == "remux" && uses_fmp4(&b) {
-        return Err(Error::new(422, "Fragmented MP4 HLS requires transcoding"));
+    if b.mode == "remux"
+        && uses_fmp4(&b)
+        && info.video().is_none_or(|track| track.codec_name != "h264")
+    {
+        return Err(Error::new(422, "Fragmented MP4 remux requires H.264 video"));
     }
     if copy_hls_audio(&b, info.tracks("audio").get(b.audio).copied()) {
         reason = "Remuxing video and surround audio without conversion".into();
@@ -652,9 +650,18 @@ pub async fn start(
         // Stream copy begins on a keyframe chosen by FFmpeg's container-specific
         // seek. Remux keeps source timestamps, so report where the first published
         // segment actually begins; the client offsets its timeline by it.
-        let segment = measured.dir.join("v0-0.ts");
+        let segment = measured
+            .dir
+            .join(if measured.fmp4 { "v0-0.m4s" } else { "v0-0.ts" });
+        // A published fMP4 fragment needs its initialization section. The
+        // finalized variant playlist establishes that FFmpeg finished both.
+        let ready_path = if measured.fmp4 {
+            measured.dir.join("v0.m3u8")
+        } else {
+            segment.clone()
+        };
         let ready = tokio::time::timeout(Duration::from_secs(20), async {
-            while !tokio::fs::try_exists(&segment).await.unwrap_or(false) {
+            while !tokio::fs::try_exists(&ready_path).await.unwrap_or(false) {
                 if measured.finished.load(Ordering::Acquire) || measured.cancel.is_cancelled() {
                     return false;
                 }
@@ -665,7 +672,7 @@ pub async fn start(
         .await
         .unwrap_or(false);
         let actual = if ready {
-            media::segment_start(&app, &segment, origin)
+            remux_segment_start(&app, &measured, &segment, origin)
                 .await
                 .unwrap_or_else(|e| {
                     tracing::warn!(error=%e,"remux start probe failed");
@@ -762,6 +769,27 @@ pub fn subtitle_extraction_args(
         EXTRACTED_SUBTITLE.into(),
     ]);
     a
+}
+async fn remux_segment_start(
+    app: &Arc<App>,
+    stream: &Stream,
+    segment: &std::path::Path,
+    origin: f64,
+) -> Result<Option<f64>> {
+    if !stream.fmp4 {
+        return media::segment_start(app, segment, origin, stream.cancel.child_token()).await;
+    }
+    // A closed, one-fragment playlist keeps probing bounded and lets FFprobe
+    // resolve the init and fragment without copying either into memory.
+    let probe = stream.dir.join("start-probe.m3u8");
+    tokio::fs::write(
+        &probe,
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MAP:URI=\"v0-init.mp4\"\n#EXTINF:4,\nv0-0.m4s\n#EXT-X-ENDLIST\n",
+    )
+    .await?;
+    let result = media::segment_start(app, &probe, origin, stream.cancel.child_token()).await;
+    let _ = tokio::fs::remove_file(&probe).await;
+    result
 }
 /// Chooses the remux start reported to the client. Copied video begins on a
 /// keyframe at or before the input seek, so a measured start is accepted only

@@ -550,7 +550,12 @@ pub async fn keyframe_at_or_before(
 /// Source position at which a published remux segment begins. Remux runs with
 /// `-copyts`, so segment timestamps are source timestamps; the earliest stream
 /// start minus the source origin is where the client timeline begins.
-pub async fn segment_start(app: &Arc<App>, segment: &FsPath, origin: f64) -> Result<Option<f64>> {
+pub async fn segment_start(
+    app: &Arc<App>,
+    segment: &FsPath,
+    origin: f64,
+    cancel: tokio_util::sync::CancellationToken,
+) -> Result<Option<f64>> {
     let out = process(
         app,
         "ffprobe",
@@ -566,7 +571,7 @@ pub async fn segment_start(app: &Arc<App>, segment: &FsPath, origin: f64) -> Res
         None,
         Duration::from_secs(5),
         64 << 10,
-        app.cancel.child_token(),
+        cancel,
     )
     .await?;
     Ok(String::from_utf8_lossy(&out)
