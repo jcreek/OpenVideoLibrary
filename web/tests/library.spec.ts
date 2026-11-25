@@ -342,6 +342,72 @@ test('HLS timeline follows the server-reported stream start',async({page})=>{
  expect(position).toBeGreaterThanOrEqual(5.9);
  await page.getByRole('button',{name:'Close player',exact:true}).click();
 });
+test('fragmented MP4 video decodes before and after a seek',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Fragmented MP4 TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const item=(await (await page.request.get('/api/v1/items')).json()).find((item:{series:string,season:number,episode:number})=>item.series==='Example'&&item.season===1&&item.episode===2);
+ expect(item).toBeDefined();
+ const endpoint='/api/v1/items/'+item.id+'/playback';
+ let fmp4Requested=false;
+ await page.route('**'+endpoint,route=>{
+  const request=route.request();
+  if(!fmp4Requested||request.method()!=='POST'||request.postDataJSON().Mode!=='transcode')return route.fallback();
+  const body=request.postDataJSON();
+  body.Capabilities.hls_transports=['fmp4'];
+  return route.continue({postData:JSON.stringify(body)});
+ });
+ const assets=new Map<string,string>();
+ page.on('response',response=>{
+  const pathname=new URL(response.url()).pathname;
+  const mime=response.headers()['content-type'];
+  if(response.ok()&&mime&&pathname.startsWith('/api/v1/playback/'))assets.set(pathname,mime);
+ });
+ const creation=(start:number|undefined)=>page.waitForResponse(response=>{
+  const request=response.request();
+  return new URL(response.url()).pathname===endpoint&&request.method()==='POST'
+   &&request.postDataJSON().Mode==='transcode'&&(start===undefined||request.postDataJSON().Start===start);
+ });
+ const video=page.locator('video');
+ async function verifyPlayback(response:Awaited<ReturnType<typeof creation>>,previousSrc?:string){
+  expect(response.status()).toBe(201);
+  const session=await response.json();
+  expect(session.mode).toBe('transcode');
+  const base='/api/v1/playback/'+session.id;
+  for(const file of ['v0-init.mp4','v0-0.m4s']){
+   await expect.poll(()=>assets.get(base+'/'+file)).toBe('video/mp4');
+  }
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>({
+   width:element.videoWidth,ready:element.readyState>=2,decoded:element.getVideoPlaybackQuality().totalVideoFrames>0,
+  }))).toEqual({width:640,ready:true,decoded:true});
+  const source=await video.evaluate((element:HTMLVideoElement)=>element.currentSrc);
+  expect(source).toBeTruthy();
+  if(previousSrc)expect(source).not.toBe(previousSrc);
+  const currentTime=await video.evaluate((element:HTMLVideoElement)=>element.currentTime);
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.currentTime)).toBeGreaterThan(currentTime+0.1);
+  return {session,source};
+ }
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ await page.getByRole('button',{name:'All media',exact:true}).click();
+ await page.getByRole('button').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+ await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.readyState)).toBeGreaterThanOrEqual(2);
+ await page.getByLabel('Playback',{exact:true}).selectOption('transcode');
+ fmp4Requested=true;
+ const first=creation(undefined);
+ await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+ const initial=await verifyPlayback(await first);
+ const seeked=creation(6);
+ await page.getByLabel(/Jump to/).fill('6');
+ const replacement=await verifyPlayback(await seeked,initial.source);
+ expect(replacement.session.id).not.toBe(initial.session.id);
+ expect(replacement.session.start).toBe(6);
+ await page.getByRole('button',{name:'Close player',exact:true}).click();
+});
+
 test('an expired session stops playback and every timer for the previous account',async({page})=>{
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);

@@ -2210,8 +2210,8 @@ on CPU. The separate physical VAAPI SDR/HDR tests used existing hardware
 paths. See `validation-n100-fmp4.json`.
 Independent review and follow-up found no remaining blocking issue.
 
-fMP4-specific adaptive switching, broader video seek accuracy, browser decoding,
-physical client playback, remux and hardware conversion remain open.
+At this stage fMP4 adaptive switching, broader seeks, browser decoding,
+physical client playback, remux and hardware conversion were still open.
 
 
 ## Fragmented MP4 HLS seek samples
@@ -2232,4 +2232,23 @@ review confirmed the fixes to snapshot URI resolution and audio assertions.
 See `validation-n100-fmp4-seek.json`.
 
 This covers sampled CPU seeks across published fragments. Adaptive switches,
-browser decoding, real-media seeks and LAN seek latency remain open.
+real-media seeks and LAN seek latency remain open.
+
+
+## Desktop browser playback of generated fragmented MP4 video
+
+The Playwright workflow requests fMP4 during an explicit transcode, then uses
+the regular player to open the stream and seek to 6 s. It observes successful
+initialization and media responses with the MP4 MIME type for each session,
+decoded frames at the expected width, and playback time advancing on the
+replacement media source. The focused test passed in local Chromium, Firefox
+and Playwright WebKit. The full local run passed 75 browser cases, including
+this workflow in all three engines, plus 40 Python tests, CPU media and the
+disposable Nginx drill. Independent review verified the fixture selection and
+the replacement-source assertions.
+
+The test overrides the capability report. The default browser transport
+selection is unchanged. Adaptive switching, fMP4 music playback, Linux
+browsers and real devices remain open. The N100 SSH test account has no
+Node/npm, Chromium, Firefox or cached Playwright engines. The existing
+N100 acceptance report still matches the backend and script source digest.
