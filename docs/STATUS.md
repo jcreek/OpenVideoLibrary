@@ -223,7 +223,8 @@ remux. An empty transport list rejects HLS allocation. Eligible direct play
 is independent of the list. Generated multi-fragment seek samples verify
 decoded video and audio alignment after nonzero starts. The local desktop
 browser regressions request fMP4 explicitly and verify video playback
-before and after seeking and music playback after a timed lyric jump.
+before and after seeking, music playback after a timed lyric jump, and
+controlled 720p to 480p and back switching within one hls.js video session.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level

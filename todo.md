@@ -92,8 +92,11 @@ not newly missing implementations. Multi-client coordination remains below.
   Chromium, Firefox and Playwright WebKit with explicit transport negotiation.
 - [x] Verify generated fMP4 AAC music playback and a lyric-triggered seek in
   local Chromium, Firefox and Playwright WebKit.
-- [ ] Verify fMP4 adaptive switching, real-media seeking and physical clients.
-  Evaluate fMP4 remux and hardware output with dedicated acceptance.
+- [x] Verify same-session fMP4 switches between decoded 720p and 480p video
+  using controlled hls.js rendition selection in three local browser engines.
+- [ ] Verify autonomous fMP4 bitrate adaptation under controlled bandwidth,
+  switching stalls, real-media seeking and physical clients. Evaluate fMP4
+  remux and hardware output with dedicated acceptance.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
 - [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.
 - [x] Verify sampled Level 3.1 seek and subtitle timing for generated ASS and

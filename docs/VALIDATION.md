@@ -2270,3 +2270,20 @@ review confirmed the session and source checks and MPEG-TS coverage.
 The workflow overrides negotiation in the test. Adaptive switching and physical
 client playback remain open. The backend source is unchanged from the recorded
 N100 seek acceptance.
+
+
+## Controlled browser switches between fMP4 renditions
+
+The Playwright test transcodes one generated 720p movie into fMP4 at 720p and
+480p. It uses hls.js level selection to request 720p, switch to 480p and return
+to 720p. Both renditions serve their own MP4 initialization and media assets.
+The video element reports each requested height and plays further frames after
+each change. One playback creation and an unchanged media source verify that
+the switches occur within one session. Closing the player removes that session.
+
+The focused workflow passed in local Chromium, Firefox and Playwright WebKit.
+The full local run passed 78 browser cases, 40 Python tests, CPU media and
+disposable Nginx. Independent review confirmed the controlled selection and
+same-session assertions. It steers hls.js explicitly. Bandwidth-driven adaptation and stall budgets,
+native HLS and physical-device switching remain open. The backend and scripts
+match the existing N100 fMP4 seek evidence.

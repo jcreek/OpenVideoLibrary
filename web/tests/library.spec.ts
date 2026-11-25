@@ -1,6 +1,6 @@
 import {test,expect,type Route,type Page,type Cookie} from '@playwright/test';
 import {spawn,execFileSync,type ChildProcess} from 'node:child_process';
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 let server:ChildProcess,root:string,media:string,music:string,serverLog='';
@@ -1268,4 +1268,90 @@ test('media errors coalesce bounded session checks and retain valid accounts',as
   await checks[2].fulfill({status:401,contentType:'application/json',body:'{}'}).catch(()=>{});
   await expect(page.getByRole('button',{name:'Sign out',exact:true})).toBeVisible();
  }finally{await page.unrouteAll({behavior:'ignoreErrors'});}
+});
+
+test('fragmented MP4 switches decoded video renditions in one session',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const folder=join(root,'adaptive');mkdirSync(folder);
+ execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=1280x720:rate=24',
+  '-t','24','-c:v','libx264','-preset','ultrafast','-threads','2',join(folder,'Adaptive fixture.mp4')]);
+ expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Adaptive fixture',Path:folder,Kind:'movie'}})).status()).toBe(201);
+ expect((await page.request.post('/api/v1/scan',{headers})).status()).toBe(202);
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const item=(await (await page.request.get('/api/v1/items')).json()).find((item:{title:string})=>item.title==='Adaptive fixture');
+ expect(item).toBeDefined();
+ const endpoint='/api/v1/items/'+item.id+'/playback';
+ let adaptiveRequested=false;
+ await page.route('**'+endpoint,route=>{
+  if(!adaptiveRequested||route.request().method()!=='POST')return route.fallback();
+  const body=route.request().postDataJSON();
+  body.Capabilities.hls_transports=['fmp4'];
+  return route.continue({postData:JSON.stringify(body)});
+ });
+ const assets=new Set<string>();
+ let starts=0;
+ page.on('response',response=>{
+  const path=new URL(response.url()).pathname;
+  if(path===endpoint&&response.request().method()==='POST'&&adaptiveRequested)starts++;
+  if(response.ok()&&response.headers()['content-type']==='video/mp4')assets.add(path);
+ });
+ await page.goto('/');
+ await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ const chunks=readdirSync(resolve('dist/assets')).filter(file=>/^hls-.*\.js$/.test(file));
+ expect(chunks).toHaveLength(1);
+ // Steer the real hls.js instance without simulating bandwidth or replacing segments.
+ await page.evaluate(async path=>{
+  const {default:Hls}=await import(path);
+  const load=Hls.prototype.loadSource;
+  Hls.prototype.loadSource=function(url:string){
+   if(document.body.dataset.testAdaptive==='enabled'){
+    this.config.autoStartLoad=false;
+    this.once(Hls.Events.MANIFEST_PARSED,()=>{
+     this.startLevel=this.levels.findIndex((entry:{height:number})=>entry.height===720);
+     this.startLoad(0);
+    });
+    Reflect.set(window,'ovlTestSelectHeight',(height:number)=>{
+     const level=this.levels.findIndex((entry:{height:number})=>entry.height===height);
+     if(level<0)throw Error('Missing HLS rendition at '+height);
+     this.currentLevel=level;
+    });
+   }
+   return load.call(this,url);
+  };
+ },'/assets/'+chunks[0]);
+ await page.getByRole('button',{name:'All media',exact:true}).click();
+ await page.getByRole('button').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+ const video=page.locator('video');
+ await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.readyState)).toBeGreaterThanOrEqual(2);
+ await page.getByLabel('Playback',{exact:true}).selectOption('transcode');
+ await page.getByLabel('Adaptive renditions (transcoding)',{exact:true}).check();
+ await page.evaluate(()=>{document.body.dataset.testAdaptive='enabled';});
+ adaptiveRequested=true;
+ const creation=page.waitForResponse(response=>new URL(response.url()).pathname===endpoint&&response.request().method()==='POST');
+ await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+ const response=await creation;
+ expect(response.status()).toBe(201);
+ expect(response.request().postDataJSON().Adaptive).toBe(true);
+ const session=await response.json();
+ const base='/api/v1/playback/'+session.id;
+ const checkLevel=async(index:number,height:number)=>{
+  await expect.poll(()=>assets.has(base+'/v'+index+'-init.mp4')).toBe(true);
+  await expect.poll(()=>[...assets].some(path=>path.startsWith(base+'/v'+index+'-')&&path.endsWith('.m4s'))).toBe(true);
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.videoHeight)).toBe(height);
+  const frames=await video.evaluate((element:HTMLVideoElement)=>element.getVideoPlaybackQuality().totalVideoFrames);
+  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.getVideoPlaybackQuality().totalVideoFrames)).toBeGreaterThan(frames);
+ };
+ await checkLevel(0,720);
+ const source=await video.evaluate((element:HTMLVideoElement)=>element.currentSrc);
+ expect(source).toBeTruthy();
+ for(const [index,height] of [[1,480],[0,720]]){
+  await page.evaluate(height=>Reflect.get(window,'ovlTestSelectHeight')(height),height);
+  await checkLevel(index,height);
+  expect(await video.evaluate((element:HTMLVideoElement)=>element.currentSrc)).toBe(source);
+ }
+ expect(starts).toBe(1);
+ await page.getByRole('button',{name:'Close player',exact:true}).click();
+ await expect.poll(async()=> (await page.request.get(session.url)).status()).toBe(404);
 });
