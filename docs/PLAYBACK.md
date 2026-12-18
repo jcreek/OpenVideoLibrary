@@ -339,7 +339,19 @@ this list. For music, an explicit list replaces the legacy
 Fragmented MP4 variant playlists name a per-rendition initialization file
 (`v0-init.mp4`) and numbered media fragments (`v0-0.m4s`). Both use the
 session's ownership and current library access checks, accept byte ranges,
-and use `video/mp4` for video or `audio/mp4` for music.
+and use `video/mp4` for video or `audio/mp4` for music. After measuring
+a nonzero fMP4 remux start, the server removes the common track delay
+from the initialization section and preserves the relative A/V delay.
+An oversized or unrecognized initialization section, or one not ready
+within the start-measurement wait, is served unchanged with a warning.
+
+On Apple WebKit (Safari and every iOS browser) the web player uses native
+HLS for all remux sessions when the element reports HLS support. This
+includes the default MPEG-TS transport, not only fMP4; other engines and
+transcodes keep hls.js. Native playback starts at the session-relative
+target even for an unfinished EVENT playlist. Because native elements hide
+HTTP status, a media error first checks `/me` and then re-reads the
+playlist once; a 401 from either ends the session.
 
 Clients may request `generated_h264_profile: "constrained_baseline"` for
 newly encoded H.264 video. This selects libx264 with its baseline profile

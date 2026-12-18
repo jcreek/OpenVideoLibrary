@@ -96,8 +96,10 @@ not newly missing implementations. Multi-client coordination remains below.
   using controlled hls.js rendition selection in three local browser engines.
 - [x] Implement fMP4 H.264 remux with AAC audio and verify decoded generated
   output, including nonzero seeks and surround-to-AAC fallback.
+- [x] Verify generated fMP4 remux in local Chromium, Firefox and Playwright
+  WebKit, including a seek with copied-video lead-in.
 - [ ] Verify autonomous fMP4 bitrate adaptation under controlled bandwidth,
-  switching stalls, browser remux, real-media seeking and physical clients.
+  switching stalls, real-media seeking and physical clients.
   Evaluate fMP4 hardware output with dedicated acceptance.
 - [x] Offer opt-in software Constrained Baseline for generated H.264.
 - [x] Add opt-in software H.264 Level 3.1 with bounded dimensions and 30 fps.

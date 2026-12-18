@@ -232,7 +232,9 @@ async function start(position:number,generation=++playerGeneration){
   await tick();if(generation!==playerGeneration)return;
   if(p.mode!=='direct'){
    const {default:Hls}=await import('hls.js');if(generation!==playerGeneration)return;
-   if(Hls.isSupported()){
+   // Native HLS can resume copied tracks across a remux lead-in on WebKit.
+   const nativeRemux=p.mode==='remux'&&navigator.vendor==='Apple Computer, Inc.'&&video.canPlayType('application/vnd.apple.mpegurl');
+   if(Hls.isSupported()&&!nativeRemux){
     const instance=new Hls({startPosition:0});hls=instance;
     instance.on(Hls.Events.ERROR,(_event,data)=>{if(hls!==instance)return;if(data.response?.code===401){expire();return;}if(data.fatal)error='Playback failed: '+data.details;});
     instance.loadSource(p.url);instance.attachMedia(video);
@@ -287,16 +289,34 @@ async function captions(generation:number){
   if(captionRequest===controller)captionRequest=undefined;
  }
 }
+// Native HLS may open an unfinished (EVENT) playlist near its live edge, so
+// correct any initial position that differs from the session-relative target.
+function metadataLoaded(){
+ if(!selected)return;
+ if(actualMode==='direct'){video.currentTime=seekTo;return;}
+ const target=Math.max(0,seekTo-startOffset);
+ if(Math.abs(video.currentTime-target)>0.05)video.currentTime=target;
+}
 // Native media elements do not expose an HTTP status. A failed initial load can
 // precede metadata and every progress save, so check the session explicitly.
-// Do not fetch media again: /me is small, and only a 401 may end the session.
+// /me is small and answers first; only a 401 may end the session. Native HLS
+// then re-reads its playlist, as hls.js would, since playback can reject
+// credentials that /me still accepts. Both share one bounded check.
 function mediaFailed(message:string){
  if(transition||!selected||!logged)return;
  error=message;
  if(mediaAuthCheck)return;
  const controller=new AbortController();mediaAuthCheck=controller;
  const timer=setTimeout(()=>controller.abort(),cleanupWait);
- void api('me','GET',undefined,controller.signal).catch(()=>{}).finally(()=>{
+ const playlist=video?.currentSrc&&new URL(video.currentSrc).pathname.endsWith('.m3u8')?video.currentSrc:'',owner=account;
+ const probe=async()=>{
+  await api('me','GET',undefined,controller.signal);
+  if(!playlist||!logged||owner!==account)return;
+  const response=await fetch(playlist,{signal:controller.signal,cache:'no-store'});
+  void response.body?.cancel();
+  if(response.status===401&&owner===account&&controller===mediaAuthCheck)expire();
+ };
+ void probe().catch(()=>{}).finally(()=>{
   clearTimeout(timer);if(mediaAuthCheck===controller)mediaAuthCheck=undefined;
  });
 }
@@ -441,7 +461,7 @@ function formatTime(seconds:number){return Math.floor(seconds/3600)+':'+String(M
 {#if seriesFilter}<div class="toolbar"><button onclick={()=>guard(async()=>{seriesFilter='';season='';offset=0;await load();})}>All titles</button><label>Season<input type="number" min="0" bind:value={season} onchange={()=>{offset=0;guard(load);}} placeholder="All"/></label></div>{/if}
 {#if selected}<section class="player"><div class="heading"><h2>{selected.title}</h2><button onclick={()=>guard(close)}>Close player</button></div>{#if retryPlaybackPosition!==undefined&&!busy}<button onclick={()=>guard(retryPlayback)}>Retry playback</button>{/if}{#if musicSelected}
 {#key selected.id}<img width="160" height="160" alt="" src={'/api/v1/items/'+selected.id+'/artwork?embedded=true'} onerror={e=>{e.currentTarget.setAttribute("hidden","");}}/>{/key}
-<audio aria-label="Music player" bind:this={video} ontimeupdate={()=>{lyricPosition=(video.currentTime+startOffset)*1000;}} controls autoplay onplaying={playing} onwaiting={()=>{if(!frameRequestedAt&&!transition&&!video.paused)waitingAt=performance.now();}} onloadedmetadata={()=>{if(!selected)return;if(actualMode==='direct')video.currentTime=seekTo;else if(seekTo-startOffset>0.05)video.currentTime=seekTo-startOffset;}} onpause={()=>{if(!transition&&selected)save().catch(saveFailed);}} onended={()=>guard(ended)} onerror={()=>mediaFailed('This music track could not be played.')}></audio>
+<audio aria-label="Music player" bind:this={video} ontimeupdate={()=>{lyricPosition=(video.currentTime+startOffset)*1000;}} controls autoplay onplaying={playing} onwaiting={()=>{if(!frameRequestedAt&&!transition&&!video.paused)waitingAt=performance.now();}} onloadedmetadata={metadataLoaded} onpause={()=>{if(!transition&&selected)save().catch(saveFailed);}} onended={()=>guard(ended)} onerror={()=>mediaFailed('This music track could not be played.')}></audio>
 {#if info?.format.tags}{@const tags=info.format.tags}<p>{[tags.title,tags.artist,tags.album].filter(Boolean).join(' · ')}</p>
 {#if tags.disc||tags.track}<p>{[tags.disc?'Disc '+tags.disc:'',tags.track?'Track '+tags.track:''].filter(Boolean).join(' · ')}</p>{/if}{/if}
 {#if lyrics}
@@ -453,7 +473,7 @@ function formatTime(seconds:number){return Math.floor(seconds/3600)+':'+String(M
 {:else}{line.text}{/if}</li>
 {/each}</ol>{/if}
 {:else}<button onclick={()=>guard(loadLyrics)}>Show lyrics</button>{/if}
-{:else}<video bind:this={video} controls autoplay onplaying={playing} onwaiting={()=>{if(!frameRequestedAt&&!transition&&!video.paused)waitingAt=performance.now();}} onseeked={()=>{if(seekRequestedAt&&actualMode==='direct'){reportPlayback('seek',performance.now()-seekRequestedAt);seekRequestedAt=0;}}} onloadedmetadata={()=>{if(!selected)return;if(actualMode==='direct')video.currentTime=seekTo;else if(seekTo-startOffset>0.05)video.currentTime=seekTo-startOffset;}} onpause={()=>{if(!transition&&selected)save().catch(saveFailed);}} onended={()=>guard(ended)} onerror={()=>mediaFailed('This media could not be played. Try transcoding.')}><track kind="subtitles" label="Selected subtitles" srclang="en"/></video>
+{:else}<video bind:this={video} controls autoplay onplaying={playing} onwaiting={()=>{if(!frameRequestedAt&&!transition&&!video.paused)waitingAt=performance.now();}} onseeked={()=>{if(seekRequestedAt&&actualMode==='direct'){reportPlayback('seek',performance.now()-seekRequestedAt);seekRequestedAt=0;}}} onloadedmetadata={metadataLoaded} onpause={()=>{if(!transition&&selected)save().catch(saveFailed);}} onended={()=>guard(ended)} onerror={()=>mediaFailed('This media could not be played. Try transcoding.')}><track kind="subtitles" label="Selected subtitles" srclang="en"/></video>
 <div class="toolbar"><label>Playback<select aria-label="Playback" bind:value={mode}><option value="auto">Automatic</option><option value="direct">Direct play</option><option value="remux">Remux</option><option value="transcode">Transcode to SDR</option></select></label><label>Audio<select aria-label="Audio" bind:value={audio}>{#each info?.streams.filter(t=>t.codec_type==='audio')||[] as t,i}<option value={i}>{t.tags?.language||'Track '+(i+1)} · {t.codec_name}</option>{/each}</select></label><label>Subtitles<select aria-label="Subtitles" bind:value={subtitle}><option value="off">Off</option><option value="external">External sibling SRT</option>{#each info?.streams.filter(t=>t.codec_type==='subtitle')||[] as t,i}<option value={(textSubtitle(t.codec_name)?'text:':'burn:')+i}>{t.tags?.language||'Track '+(i+1)} · {t.codec_name}{textSubtitle(t.codec_name)?' (text)':' (burn in)'}</option>{#if textSubtitle(t.codec_name)}<option value={'burn:'+i}>{t.tags?.language||'Track '+(i+1)} · {t.codec_name} (burn in{['ass','ssa'].includes(t.codec_name)?', preserve styling':''})</option>{/if}{/each}</select></label><label class="inline"><input type="checkbox" bind:checked={adaptive}/>Adaptive renditions (transcoding)</label><button disabled={busy} onclick={()=>guard(applyPlayback)}>{busy?'Preparing…':'Apply playback settings'}</button><button onclick={()=>guard(async()=>{if(selected)await mark(selected);})}>{selected.watched?'Mark unwatched':'Mark watched'}</button></div>{/if}
 {#if duration>0}<label>Jump to {formatTime(Number(seekTo))} / {formatTime(duration)}<input type="range" min="0" max={duration} step="1" bind:value={seekTo} onchange={()=>guard(async()=>{seekRequestedAt=performance.now();if(actualMode==='direct')video.currentTime=Number(seekTo);else await start(Number(seekTo));})}/></label>{/if}<p>{selected.overview}</p><p role="status">{playbackReason}</p><div class="toolbar"><label>Add to list<select aria-label="Add to list" bind:value={targetListID}><option value="">Choose a collection, playlist or queue</option>{#each savedLists as l}<option value={l.id}>{l.name} · {l.kind}</option>{/each}</select></label><button disabled={!targetListID} onclick={()=>guard(addToList)}>Add title</button></div>
 {#if admin}<details><summary>Edit title and metadata</summary><form onsubmit={(e)=>{e.preventDefault();guard(async()=>{const item=selected;if(!item)return;const title=editTitle,overview=editOverview;await api('items/'+item.id,'PATCH',{Title:title,Overview:overview});if(selected?.id!==item.id)return;selected.title=title;selected.overview=overview;await load();notice='Metadata saved.';});}}><label>Title<input bind:value={editTitle} required/></label><label>Overview<textarea bind:value={editOverview}></textarea></label><button>Save metadata</button></form>{#if !musicSelected}<form onsubmit={(e)=>{e.preventDefault();guard(async()=>{const item=selected;if(!item)return;const result=await api('items/'+item.id+'/match','POST',{ID:Number(tmdbID),Kind:tmdbKind});if(selected?.id!==item.id)return;selected.title=editTitle=result.title;selected.overview=editOverview=result.overview;await load();notice='TMDB metadata imported.';});}}><label>TMDB ID<input bind:value={tmdbID} type="number" min="1" required/></label><select bind:value={tmdbKind} aria-label="TMDB media type"><option value="movie">Movie</option><option value="tv">TV series</option></select><button>Match TMDB title</button></form>{/if}</details>{/if}

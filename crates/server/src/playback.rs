@@ -681,6 +681,15 @@ pub async fn start(
         } else {
             None
         };
+        if measured.fmp4 && ready {
+            // Probe the original timeline first. Only the normalized init is
+            // exposed once the response gives the client its session ID.
+            crate::fmp4::normalize_remux_init(&measured.dir).await?;
+        } else if measured.fmp4 {
+            // As with the start probe, a slow first fragment degrades rather
+            // than failing; that init keeps its source-timeline delay.
+            tracing::warn!("fMP4 remux init not ready; serving it unnormalized");
+        }
         let reported = remux_start(start, keyframe, actual);
         if actual.is_none_or(|a| (a * 1000.0).floor() / 1000.0 != reported) {
             tracing::warn!(requested=start,measured=?actual,reported,"remux start not measured; using fallback");
@@ -843,6 +852,13 @@ pub fn encoding_args(
     if b.mode == "remux" {
         // Keep source timestamps so the server can report the actual start.
         a.push("-copyts".into());
+        if uses_fmp4(b) && input_seek > 0.0 {
+            // Copied video starts at the preceding keyframe. Retain that
+            // pre-roll in the AAC encode so both tracks can start together.
+            // Audio-only fMP4 remux also keeps it; its reported start is the
+            // measured earliest stream start, so the client offset still holds.
+            a.push("-noaccurate_seek".into());
+        }
     }
     // Seeking to 0 is a no-op elsewhere but fails on unindexed FLV, where the
     // demuxer then drops leading audio; FFmpeg rebases timestamps either way.

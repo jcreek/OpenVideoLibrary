@@ -2,6 +2,7 @@ pub mod api;
 pub mod auth;
 pub mod db;
 pub mod error;
+mod fmp4;
 pub mod hardware;
 pub mod lists;
 mod lyrics;

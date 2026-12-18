@@ -225,6 +225,10 @@ decoded video and audio alignment after nonzero starts. The local desktop
 browser regressions request fMP4 explicitly and verify video playback
 before and after seeking, music playback after a timed lyric jump, and
 controlled 720p to 480p and back switching within one hls.js video session.
+The desktop remux workflow verifies keyframe lead-in seeking and source
+progress offsets. On Apple WebKit the player now uses native HLS for every
+remux, including the default MPEG-TS transport. This is Playwright WebKit
+evidence on macOS, not Safari, iOS or device evidence.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level

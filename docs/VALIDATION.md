@@ -2314,5 +2314,59 @@ VAAPI SDR/HDR ran separately on existing hardware paths. Independent review
 confirmed the session cancellation and negotiation/fixture fixes. See
 `validation-n100-fmp4-remux.json`.
 
-Browser remux, broader real media, physical client playback and hardware
-fMP4 transcodes remain open.
+Browser remux evidence appears below. Broader real media, physical client
+playback and hardware fMP4 transcodes remain open.
+
+## Desktop fMP4 remux with a copied-video lead-in — 2026-12-18
+
+A generated 2 s GOP fixture seeks to 5 s. Remux reports the earlier source
+start, and the browser regression requires an actual seek event on the
+replacement source at the reported lead-in. It checks decoded frames, a
+moving playback clock and progress saved in source time.
+
+Firefox and WebKit stalled on the original fMP4 seek. The server now retains
+audio pre-roll (`-noaccurate_seek`, fMP4 remux with a nonzero seek only),
+probes the original first fragment for its source start, then subtracts the
+common leading empty edit from the generated init file before returning the
+session. Track-relative offsets are preserved. An oversized, unrecognized or
+late init is served unchanged with a warning rather than refused. WebKit
+still stalled intermittently with hls.js during repeated experiments, so the
+web client uses native HLS for remux on Apple WebKit when available. This
+applies to every remux there, including the default MPEG-TS transport.
+Chromium also advertised native HLS here but stalled during acceptance, so
+it keeps hls.js.
+
+Coverage added: parser unit tests (both edit-list versions, three tracks,
+tracks already at zero, size 0/1 and oversized boxes, trailing bytes,
+unknown versions, bounded/degrading file handling); an `encoding_args`
+check that `-noaccurate_seek` appears only for nonzero fMP4 remux; and in
+`real_long_file_seeks_keep_source_timeline_and_av_sync` an assertion that
+the served init has no common delay but keeps a nonzero relative A/V delay.
+With normalization disabled that assertion fails (delays `[30030, 29909]`).
+
+The first full browser run after the native switch failed the WebKit case
+"a 401 to an HLS playlist or a subtitle request also ends the session":
+native HLS hides the playlist 401. A media error now checks `/me` and then
+re-reads the playlist once. A new case presents an unfinished EVENT
+playlist (no ENDLIST, 40 s fixture) and requires a start near 0; WebKit
+took the native path and did not start at the live edge here, so the
+initial-position correction is defensive and not reproduced in this engine.
+
+Local macOS evidence (Apple Silicon, Playwright Chromium via installed
+Chrome, Firefox and WebKit, static FFmpeg 6.0 / FFprobe 4.4 on PATH): the
+fMP4 transcode/remux cases passed 3 repeats in all three engines, the
+expiry cases 3 repeats, and the unfinished-playlist case 4 repeats. The
+final source passed web check/build, format, Clippy (default and all
+features), 14 unit and 52 normal API tests plus shutdown, all ignored CPU
+media tests (19 API, HDR fallback, subtitle confinement), contract
+regeneration with no diff, the benchmark crate check/format, twelve Python
+script tests, and the full browser suite twice through (168 of 168 cases,
+`--repeat-each=2`). Independent read-only review found no blocking issue;
+its important findings (native live-edge start, documenting the MPEG-TS
+scope) and minor findings were addressed and confirmed in follow-up. WebKit remux
+cases take about 6 s against 1–2 s in other engines; this was not profiled.
+
+Blocked: the N100 SSH rerun could not run because the host was unreachable
+("No route to host"; ping 100% loss) on 2026-12-18. The 45 s-GOP fMP4 remux
+matrix and the 20 s init wait remain unverified on N100. Safari, iOS and
+physical clients were not tested.

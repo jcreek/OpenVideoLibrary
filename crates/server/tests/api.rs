@@ -1860,6 +1860,39 @@ async fn generated_h264_level_31_caps_every_adaptive_rendition() {
     app.shutdown().await;
 }
 
+/// Leading empty-edit durations of each track in the served fMP4 init.
+/// A track without an empty edit reports zero.
+async fn served_init_delays(router: &Router, base: &str, token: &str) -> Vec<u64> {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("{base}/v0-init.mp4"))
+                .header("Authorization", format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let init = response.into_body().collect().await.unwrap().to_bytes();
+    let tracks = init.windows(4).filter(|w| w == b"trak").count();
+    let mut delays = Vec::new();
+    let mut at = 0;
+    while let Some(found) = init[at..].windows(4).position(|w| w == b"elst") {
+        let edit = at + found + 4;
+        let width = if init[edit] == 1 { 8 } else { 4 };
+        let entries = u32::from_be_bytes(init[edit + 4..edit + 8].try_into().unwrap());
+        let record = &init[edit + 8..];
+        let read = |bytes: &[u8]| bytes.iter().fold(0u64, |v, b| v << 8 | u64::from(*b));
+        let empty = entries == 2 && record[width..2 * width].iter().all(|b| *b == 0xff);
+        delays.push(if empty { read(&record[..width]) } else { 0 });
+        at = edit;
+    }
+    delays.resize(tracks.max(delays.len()), 0);
+    delays
+}
+
 async fn assert_fmp4_assets(router: &Router, base: &str, token: &str, content_type: &str) {
     let (status, playlist) =
         request(router, "GET", &format!("{base}/v0.m3u8"), Some(token), None).await;
@@ -5452,6 +5485,23 @@ async fn real_long_file_seeks_keep_source_timeline_and_av_sync() {
                         "video/mp4",
                     )
                     .await;
+                    if mode == "remux" && requested > 0.0 {
+                        // The source-timeline delay shared by every track is
+                        // removed before the session is returned, while a
+                        // track that starts later keeps its relative offset.
+                        let delays =
+                            served_init_delays(&router, &format!("/api/v1/playback/{id}"), &token)
+                                .await;
+                        assert!(delays.len() >= 2, "{case}: {delays:?}");
+                        assert_eq!(delays.iter().min(), Some(&0), "{case}: {delays:?}");
+                        // Audio pre-roll keeps a small relative offset; zeroing
+                        // every track would shift A/V sync by that much.
+                        let spread = *delays.iter().max().unwrap();
+                        assert!(
+                            spread > 0 && (spread as f64) < gop_seconds * 1000.0,
+                            "{case}: {delays:?}"
+                        );
+                    }
                 }
                 let stream = app.streams.lock().await.get(&id).unwrap().clone();
                 let output = stream.dir.join("v0.m3u8");
@@ -5685,6 +5735,27 @@ fn keyframe_selection_and_seek_arguments_keep_requested_start() {
     assert!(args.windows(2).any(|w| w[0] == "-muxdelay" && w[1] == "0"));
     let args = playback::encoding_args(Path::new("media.ts"), &transcode, &info, &variants);
     assert!(!args.contains(&"-copyts".to_owned()));
+    // Only a nonzero fMP4 remux keeps audio pre-roll back to the copied
+    // video keyframe. MPEG-TS remux, transcodes and starts at 0 seek accurately.
+    let fmp4 = |b: &Playback| Playback {
+        capabilities: Some(ClientCapabilities {
+            hls_transports: Some(vec![playback::HlsTransport::Fmp4]),
+            ..Default::default()
+        }),
+        ..b.clone()
+    };
+    let inaccurate = |b: &Playback| {
+        playback::encoding_args(Path::new("media.ts"), b, &info, &variants)
+            .contains(&"-noaccurate_seek".to_owned())
+    };
+    assert!(inaccurate(&fmp4(&remux)));
+    assert!(!inaccurate(&remux));
+    assert!(!inaccurate(&fmp4(&transcode)));
+    assert!(!inaccurate(&fmp4(&Playback {
+        start: 0.0,
+        keyframe: None,
+        ..remux.clone()
+    })));
     // Without a resolved keyframe the original single input seek is kept,
     // rounded up so it can never fall before a keyframe.
     let unresolved = Playback {

@@ -18,7 +18,7 @@ async function signIn(page:Page){
 test.beforeAll(async()=>{
  root=mkdtempSync(join(process.env.OVL_TEST_TMP||tmpdir(),'ovl-browser-'));media=join(root,'media');mkdirSync(media);
  writeFileSync(join(media,'Example.S01E01.srt'),'1\n00:00:00,000 --> 00:00:04,000\nA local subtitle\n');
- execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-i',join(media,'Example.S01E01.srt'),'-t','12','-c:v','libx264','-preset','ultrafast','-g','24','-c:a','aac','-c:s','mov_text',join(media,'Example.S01E01.mp4')]);
+ execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-i',join(media,'Example.S01E01.srt'),'-t','12','-c:v','libx264','-preset','ultrafast','-g','48','-sc_threshold','0','-c:a','aac','-c:s','mov_text',join(media,'Example.S01E01.mp4')]);
  copyFileSync(join(media,'Example.S01E01.mp4'),join(media,'Example.S01E02.mp4'));
 
  music=join(root,'music');mkdirSync(music);
@@ -312,7 +312,7 @@ test('HLS timeline follows the server-reported stream start',async({page})=>{
  if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Timeline TV',Path:media,Kind:'tv'}})).status()).toBe(201);
  // Earlier scenarios can leave titles offline until the next scan.
  await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
- const item=(await (await page.request.get('/api/v1/items')).json()).sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
+ const item=(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series!=='Growing').sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
  await page.getByRole('button',{name:'All media',exact:true}).click();await page.getByRole('button',{name:new RegExp('TV ▶ '+item.title)}).click();
  await page.getByLabel('Playback',{exact:true}).selectOption('remux');await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
@@ -342,7 +342,7 @@ test('HLS timeline follows the server-reported stream start',async({page})=>{
  expect(position).toBeGreaterThanOrEqual(5.9);
  await page.getByRole('button',{name:'Close player',exact:true}).click();
 });
-test('fragmented MP4 video decodes before and after a seek',async({page})=>{
+for(const mode of ['transcode','remux'] as const)test(`fragmented MP4 video decodes before and after a seek (${mode})`,async({page,browserName})=>{
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
  await signIn(page);
@@ -351,11 +351,14 @@ test('fragmented MP4 video decodes before and after a seek',async({page})=>{
  await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
  const item=(await (await page.request.get('/api/v1/items')).json()).find((item:{series:string,season:number,episode:number})=>item.series==='Example'&&item.season===1&&item.episode===2);
  expect(item).toBeDefined();
+ expect((await page.request.put('/api/v1/items/'+item.id+'/progress',{
+  headers,data:{Position:0,Watched:false},
+ })).status()).toBe(200);
  const endpoint='/api/v1/items/'+item.id+'/playback';
  let fmp4Requested=false;
  await page.route('**'+endpoint,route=>{
   const request=route.request();
-  if(!fmp4Requested||request.method()!=='POST'||request.postDataJSON().Mode!=='transcode')return route.fallback();
+  if(!fmp4Requested||request.method()!=='POST'||request.postDataJSON().Mode!==mode)return route.fallback();
   const body=request.postDataJSON();
   body.Capabilities.hls_transports=['fmp4'];
   return route.continue({postData:JSON.stringify(body)});
@@ -369,25 +372,38 @@ test('fragmented MP4 video decodes before and after a seek',async({page})=>{
  const creation=(start:number|undefined)=>page.waitForResponse(response=>{
   const request=response.request();
   return new URL(response.url()).pathname===endpoint&&request.method()==='POST'
-   &&request.postDataJSON().Mode==='transcode'&&(start===undefined||request.postDataJSON().Start===start);
+   &&request.postDataJSON().Mode===mode&&(start===undefined||request.postDataJSON().Start===start);
  });
  const video=page.locator('video');
  async function verifyPlayback(response:Awaited<ReturnType<typeof creation>>,previousSrc?:string){
   expect(response.status()).toBe(201);
   const session=await response.json();
-  expect(session.mode).toBe('transcode');
+  expect(session.mode).toBe(mode);
   const base='/api/v1/playback/'+session.id;
   for(const file of ['v0-init.mp4','v0-0.m4s']){
    await expect.poll(()=>assets.get(base+'/'+file)).toBe('video/mp4');
   }
+  await video.evaluate(async(element:HTMLVideoElement)=>{await element.play();});
   await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>({
    width:element.videoWidth,ready:element.readyState>=2,decoded:element.getVideoPlaybackQuality().totalVideoFrames>0,
   }))).toEqual({width:640,ready:true,decoded:true});
   const source=await video.evaluate((element:HTMLVideoElement)=>element.currentSrc);
   expect(source).toBeTruthy();
+  if(mode==='remux'&&browserName==='webkit'&&await video.evaluate((v:HTMLVideoElement)=>!!v.canPlayType('application/vnd.apple.mpegurl'))){
+   expect(new URL(source).pathname).toBe(base+'/index.m3u8');
+  }
   if(previousSrc)expect(source).not.toBe(previousSrc);
   const currentTime=await video.evaluate((element:HTMLVideoElement)=>element.currentTime);
-  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.currentTime)).toBeGreaterThan(currentTime+0.1);
+  try{
+   await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.currentTime)).toBeGreaterThan(currentTime+0.1);
+  }catch(error){
+   const state=await video.evaluate((element:HTMLVideoElement)=>({
+    time:element.currentTime,paused:element.paused,seeking:element.seeking,ready:element.readyState,
+    buffered:Array.from({length:element.buffered.length},(_,i)=>[element.buffered.start(i),element.buffered.end(i)]),
+    seekable:Array.from({length:element.seekable.length},(_,i)=>[element.seekable.start(i),element.seekable.end(i)]),
+   }));
+   throw Error(JSON.stringify(state),{cause:error});
+  }
   return {session,source};
  }
  await page.goto('/');
@@ -395,16 +411,41 @@ test('fragmented MP4 video decodes before and after a seek',async({page})=>{
  await page.getByRole('button',{name:'All media',exact:true}).click();
  await page.getByRole('button').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
  await expect.poll(()=>video.evaluate((element:HTMLVideoElement)=>element.readyState)).toBeGreaterThanOrEqual(2);
- await page.getByLabel('Playback',{exact:true}).selectOption('transcode');
+ await page.getByLabel('Playback',{exact:true}).selectOption(mode);
  fmp4Requested=true;
  const first=creation(undefined);
  await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
  const initial=await verifyPlayback(await first);
- const seeked=creation(6);
- await page.getByLabel(/Jump to/).fill('6');
+ if(mode==='remux'){
+  await page.evaluate(()=>{
+   const positions:{src:string,time:number}[]=[];
+   Reflect.set(window,'ovlRemuxSeeks',positions);
+   document.addEventListener('seeking',event=>{
+    const element=event.target;
+    if(element instanceof HTMLVideoElement)positions.push({src:element.currentSrc,time:element.currentTime});
+   },true);
+  });
+ }
+ const seeked=creation(5);
+ await page.getByLabel(/Jump to/).fill('5');
  const replacement=await verifyPlayback(await seeked,initial.source);
  expect(replacement.session.id).not.toBe(initial.session.id);
- expect(replacement.session.start).toBe(6);
+ if(mode==='transcode'){
+  expect(replacement.session.start).toBe(5);
+ }else{
+  // The 2 s GOP puts the previous keyframe at 4 s. The player must
+  // use the reported source start to skip the lead-in after reattachment.
+  expect(replacement.session.start).toBeCloseTo(4,1);
+  const lead=5-replacement.session.start;
+  await expect.poll(()=>page.evaluate(({source,lead})=>
+   Reflect.get(window,'ovlRemuxSeeks').some((seek:{src:string,time:number})=>
+    seek.src===source&&Math.abs(seek.time-lead)<.08),{source:replacement.source,lead})).toBe(true);
+  const saved=page.waitForRequest(r=>r.method()==='PUT'&&new URL(r.url()).pathname==='/api/v1/items/'+item.id+'/progress');
+  const playerTime=await video.evaluate((v:HTMLVideoElement)=>{v.pause();return v.currentTime;});
+  const position=(await saved).postDataJSON().Position;
+  expect(position).toBeGreaterThanOrEqual(4.92);
+  expect(position).toBeCloseTo(replacement.session.start+playerTime,1);
+ }
  await page.getByRole('button',{name:'Close player',exact:true}).click();
 });
 
@@ -415,7 +456,7 @@ test('an expired session stops playback and every timer for the previous account
  if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Expiry TV',Path:media,Kind:'tv'}})).status()).toBe(201);
  await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
  // Earlier scenarios rename the first title; the last one keeps its TV label.
- const item=(await (await page.request.get('/api/v1/items')).json()).sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
+ const item=(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series!=='Growing').sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
  // The client cannot delete its playback session once signed out, so the test removes it afterwards.
  const sessions=new Set<string>();
  page.on('request',r=>{const m=new URL(r.url()).pathname.match(/^\/api\/v1\/playback\/([A-Za-z0-9_-]+)\//);if(m)sessions.add(m[1]);});
@@ -451,7 +492,7 @@ test('a 401 to an HLS playlist or a subtitle request also ends the session',asyn
  await signIn(page);
  if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Expiry TV',Path:media,Kind:'tv'}})).status()).toBe(201);
  await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
- const item=(await (await page.request.get('/api/v1/items')).json()).sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
+ const item=(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series!=='Growing').sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
  const sessions=new Set<string>();
  page.on('response',async r=>{if(r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/items/'+item.id+'/playback'&&r.ok())sessions.add((await r.json()).id);});
  // Destroying hls.js from inside its own error handler must not throw.
@@ -535,7 +576,7 @@ for(const held of ['cleanup','logout'] as const)test('an interrupted sign-out do
  await signIn(page);
  if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Sign-out TV',Path:media,Kind:'tv'}})).status()).toBe(201);
  await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
- const item=(await (await page.request.get('/api/v1/items')).json()).sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
+ const item=(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series!=='Growing').sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
  const unauthorized={status:401,contentType:'application/json',body:JSON.stringify({error:'authentication required'})};
  const routes:Route[]=[];let holding=true;const responses=new Map<Route,ReturnType<Route['fetch']>>();
  // A delayed logout is answered with the server's real response; a held DELETE is sent on.
@@ -625,7 +666,7 @@ test('a progress save that never answers does not hold up later saves',async({pa
  await signIn(page);
  if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Progress TV',Path:media,Kind:'tv'}})).status()).toBe(201);
  await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
- const item=(await (await page.request.get('/api/v1/items')).json()).sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
+ const item=(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series!=='Growing').sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
  const progressURL=(u:URL)=>u.pathname==='/api/v1/items/'+item.id+'/progress';
  const held:Route[]=[];const bodies:{Client:string;Sequence:number;Watched:boolean;Position:number}[]=[];
  page.on('request',r=>{if(r.method()==='PUT'&&progressURL(new URL(r.url())))bodies.push(r.postDataJSON());});
@@ -771,7 +812,7 @@ for(const whileCreating of [false,true])test('the next account does not wait for
  await signIn(page);
  if(!(await (await page.request.get('/api/v1/libraries')).json()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Cleanup TV',Path:media,Kind:'tv'}})).status()).toBe(201);
  await page.request.post('/api/v1/scan',{headers});await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
- const item=(await (await page.request.get('/api/v1/items')).json()).sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
+ const item=(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series!=='Growing').sort((a:{id:number},b:{id:number})=>a.id-b.id).at(-1);
  const unauthorized={status:401,contentType:'application/json',body:JSON.stringify({error:'authentication required'})};
  // DELETEs are held only until the new account's player is checked, so later cleanup is not leaked.
  const held:Route[]=[];let holding=true;
@@ -1354,4 +1395,62 @@ test('fragmented MP4 switches decoded video renditions in one session',async({pa
  expect(starts).toBe(1);
  await page.getByRole('button',{name:'Close player',exact:true}).click();
  await expect.poll(async()=> (await page.request.get(session.url)).status()).toBe(404);
+});
+
+// Native HLS may start an unfinished (EVENT, no ENDLIST) playlist near its live
+// edge. A remux that is still being written must still begin at its first frame.
+test('remux of a still-growing playlist starts at the beginning',async({page,browserName})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const live=join(root,'live');
+ let libraries=await (await page.request.get('/api/v1/libraries')).json();
+ if(!libraries.some((l:{name:string})=>l.name==='Live edge')){
+  // This library persists; earlier tests that take the newest item skip its 'Growing' series.
+  mkdirSync(live,{recursive:true});
+  execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-t','40','-c:v','libx264','-preset','ultrafast','-g','48','-sc_threshold','0','-c:a','aac',join(live,'Growing.S01E01.mp4')]);
+  expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Live edge',Path:live,Kind:'tv'}})).status()).toBe(201);
+  libraries=await (await page.request.get('/api/v1/libraries')).json();
+ }
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const libraryID=libraries.find((l:{name:string})=>l.name==='Live edge').id;
+ const item=(await (await page.request.get('/api/v1/items?library='+libraryID)).json())[0];
+ expect((await page.request.put('/api/v1/items/'+item.id+'/progress',{headers,data:{Position:0,Watched:false}})).status()).toBe(200);
+ // Present every variant playlist as unfinished, as during a long remux.
+ let unfinished=0;
+ await page.route('**/api/v1/playback/*/v0.m3u8',async route=>{
+  const response=await route.fetch(),text=await response.text();
+  unfinished++;
+  await route.fulfill({response,body:text.replace('#EXT-X-ENDLIST\n','')});
+ });
+ const sessions:string[]=[];
+ page.on('response',async r=>{if(r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/items/'+item.id+'/playback'&&r.status()===201)sessions.push((await r.json()).id);});
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+  const video=page.locator('video');
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(1);
+  await video.evaluate((v:HTMLVideoElement)=>{v.pause();v.currentTime=0;});
+  await page.getByLabel('Playback',{exact:true}).selectOption('remux');
+  const created=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/items/'+item.id+'/playback'&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+  const session=await (await created).json();
+  expect(session.mode).toBe('remux');
+  expect(session.start).toBe(0);
+  // Autoplay may still replace the source; a superseded play() is aborted.
+  await video.evaluate((v:HTMLVideoElement)=>{void v.play().catch(()=>{});});
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeGreaterThan(0.2);
+  // About 40 s published at 4 s per segment: a live-edge start would be near 28 s.
+  expect(await video.evaluate((v:HTMLVideoElement)=>v.currentTime)).toBeLessThan(3);
+  expect(unfinished).toBeGreaterThan(0);
+  if(browserName==='webkit'&&await video.evaluate((v:HTMLVideoElement)=>!!v.canPlayType('application/vnd.apple.mpegurl'))){
+   expect(new URL(await video.evaluate((v:HTMLVideoElement)=>v.currentSrc)).pathname).toBe('/api/v1/playback/'+session.id+'/index.m3u8');
+  }
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+ }finally{
+  await page.unrouteAll({behavior:'ignoreErrors'});
+  for(const id of sessions)await page.request.delete('/api/v1/playback/'+id,{headers}).catch(()=>{});
+ }
 });
