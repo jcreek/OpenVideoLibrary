@@ -2366,7 +2366,12 @@ its important findings (native live-edge start, documenting the MPEG-TS
 scope) and minor findings were addressed and confirmed in follow-up. WebKit remux
 cases take about 6 s against 1–2 s in other engines; this was not profiled.
 
-Blocked: the N100 SSH rerun could not run because the host was unreachable
-("No route to host"; ping 100% loss) on 2026-12-18. The 45 s-GOP fMP4 remux
-matrix and the 20 s init wait remain unverified on N100. Safari, iOS and
-physical clients were not tested.
+The N100 SSH rerun was first blocked on 2026-12-18 ("No route to host").
+The cause was macOS Local Network permission for the agent's host app, not
+the N100. After that was granted, the 2026-12-19 run on the committed source
+passed format, Clippy, 14 unit, 52 normal API and the shutdown test, all 21
+ignored CPU media tests (including the fMP4 remux seek matrix with the new
+served-init assertion), and physical VAAPI SDR and HDR. See
+`validation-n100-fmp4-browser-remux.json`. That run's CPU media tests use
+generated local fixtures, not SMB or real media, so slow-storage init timing
+remains unmeasured. Safari, iOS and physical clients were not tested.
