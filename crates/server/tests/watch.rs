@@ -246,10 +246,11 @@ async fn a_directory_symlink_out_of_the_root_is_not_watched() {
     let root = TempDir::new().unwrap();
     let outside = root.path().join("outside");
     std::fs::create_dir_all(&outside).unwrap();
+    // The link exists when the watch is placed, which is when a
+    // symlink-following recursive watch would walk into the target.
+    std::fs::create_dir_all(root.path().join("media")).unwrap();
+    std::os::unix::fs::symlink(&outside, root.path().join("media/linked")).unwrap();
     let (app, media) = watched_library(&root).await;
-    std::os::unix::fs::symlink(&outside, media.join("linked")).unwrap();
-    // Creating the link is what a symlink-following recursive watch would
-    // follow into the target.
     sync_point(&app, &media, "Marker.S09E02.mkv").await;
     let before = app.watch_reconciles.load(Ordering::Acquire);
     std::fs::write(outside.join("Outside.S01E01.mkv"), b"outside").unwrap();
