@@ -2772,6 +2772,24 @@ lookup each, so its cost grows with the hidden share and the offset. At this
 size and offset it stays within a few milliseconds. Deep offsets in a mostly
 hidden library cost more, and that was not measured on the N100.
 
+Platform runs:
+- N100, over SSH, on `07f7ae4`: environment, format, clippy, integration,
+  software-media and physical SDR/HDR (VAAPI driver override) all exited 0.
+  The record is in `docs/validation-n100-parental.json`, redacted. Earlier
+  N100 runs on `caa8268` and `b67c373` also passed and are superseded.
+- Local, on `710d04c` (Apple M4): fmt, clippy and the workspace tests pass.
+  The 21 ignored CPU media tests pass with `OVL_ACCELERATOR=cpu`, and the
+  Python script tests pass. `710d04c` changed only the column migration, the
+  watcher's extension case and the missing-NFO check after the N100 run, and
+  was not rerun there.
+
+Reviews: an independent read-only review of `caa8268` found one blocking
+issue (a NUL label stopping scans) and several fail-open paths. Two
+follow-up reviews then found truncated NFOs and new items with unusable
+labels failing open, and four minor issues. All were fixed in `b67c373`,
+`07f7ae4` and `710d04c`; the last review reported nothing blocking or
+important.
+
 Not covered:
 - per-user star ratings, favorites and preferences;
 - time-based schedules;
