@@ -785,7 +785,8 @@ async fn telemetry(
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct UserData {
-    /// Absent leaves it unchanged.
+    /// Absent leaves it unchanged; null is refused.
+    #[serde(default, deserialize_with = "not_null")]
     favorite: Option<bool>,
     /// Absent leaves it unchanged; null clears it.
     #[serde(default, deserialize_with = "present")]
@@ -797,6 +798,11 @@ fn present<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<Option<Option<i64>>, D::Error> {
     Option::<i64>::deserialize(d).map(Some)
+}
+
+/// A present field that must not be null.
+fn not_null<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<bool>, D::Error> {
+    bool::deserialize(d).map(Some)
 }
 
 fn read_user_data(c: &rusqlite::Connection, user: i64, item: i64) -> rusqlite::Result<Value> {

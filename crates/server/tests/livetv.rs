@@ -524,10 +524,49 @@ async fn tuners_channels_guide_and_access_follow_the_rules() {
             .contains("kept 1 programmes before it"),
         "{second}"
     );
+    let second_id = v["id"].as_i64().unwrap();
+    let refresh_second = async || {
+        request(
+            &router,
+            "POST",
+            &format!("/api/v1/livetv/tuners/{second_id}/refresh"),
+            Some(&admin),
+            None,
+        )
+        .await
+        .1
+    };
+    // With current programmes, the same broken guide keeps the last copy.
+    let v = refresh_second().await;
+    assert!(
+        v["error"].as_str().unwrap().contains("kept the last copy"),
+        "{v}"
+    );
+    assert_eq!(v["programmes"], 1);
+    // Once that copy has expired, the partial guide is taken again rather
+    // than the guide emptying for good.
+    app.db
+        .call(move |c| {
+            Ok(c.execute(
+                "UPDATE ovl_programmes SET start=1000,stop=2000 WHERE tuner_id=?",
+                [second_id],
+            )?)
+        })
+        .await
+        .unwrap();
+    let v = refresh_second().await;
+    assert!(
+        v["error"]
+            .as_str()
+            .unwrap()
+            .contains("kept 1 programmes before it"),
+        "{v}"
+    );
+    assert_eq!(v["programmes"], 1);
     let (status, _) = request(
         &router,
         "DELETE",
-        &format!("/api/v1/livetv/tuners/{}", v["id"]),
+        &format!("/api/v1/livetv/tuners/{second_id}"),
         Some(&admin),
         None,
     )

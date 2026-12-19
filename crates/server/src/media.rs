@@ -314,6 +314,7 @@ async fn bounded_read(
 }
 async fn tail_read(mut reader: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<u8>> {
     let mut tail = Vec::new();
+    let mut trimmed = false;
     let mut buf = [0u8; 4096];
     loop {
         let n = reader.read(&mut buf).await?;
@@ -323,7 +324,17 @@ async fn tail_read(mut reader: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<
         tail.extend_from_slice(&buf[..n]);
         if tail.len() > 8192 {
             tail.drain(..tail.len() - 8192);
+            trimmed = true;
         }
+    }
+    // A cut inside a line could leave part of an address without its
+    // scheme, which redaction would miss, so the partial line goes.
+    if trimmed {
+        let start = tail
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(tail.len(), |n| n + 1);
+        tail.drain(..start);
     }
     Ok(tail)
 }

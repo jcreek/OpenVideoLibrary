@@ -9020,6 +9020,9 @@ async fn favourites_and_stars_are_per_account_and_follow_current_access() {
     for bad in [
         json!({"Favorite":true,"Stars":0}),
         json!({"Favorite":true,"Stars":6}),
+        json!({"Stars":"3"}),
+        json!({"Stars":2.5}),
+        json!({"Favorite":null}),
         json!({"Favorite":"yes"}),
         json!({"Favorite":true,"Stars":3,"Extra":1}),
     ] {
@@ -9204,6 +9207,25 @@ async fn preferences_are_a_bounded_object_per_account() {
             "{bad}"
         );
     }
+    // Under 8 KiB as sent, over it once stored: 1E2 is kept as 100.0.
+    let numbers = vec!["1E2"; 2000].join(",");
+    let body = format!("{{\"n\":[{numbers}]}}");
+    assert!(body.len() < 8192);
+    let response = router
+        .clone()
+        .oneshot(
+            axum::http::Request::builder()
+                .method("PUT")
+                .uri("/api/v1/me/preferences")
+                .header("authorization", format!("Bearer {admin}"))
+                .header("content-type", "application/json")
+                .header("x-ovl-request", "1")
+                .body(axum::body::Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 413);
     let large = json!({"x":"y".repeat(9000)});
     assert_eq!(
         request(

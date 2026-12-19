@@ -2819,10 +2819,13 @@ worker, 502) removes a tuner while it is being added.
 A source that fails to load keeps the last good channels or programmes and
 reports the error on the tuner. So does a source that answers 200 with no
 channels or programmes for a tuner that had some, such as a sign-in or
-expiry page, and a guide that is malformed or truncated. A guide with no
-earlier copy keeps the programmes parsed before the error, such as a stray
-`&`, and records the error. A kept copy still loses programmes that ended
-more than six hours ago.
+expiry page, and a guide that is malformed or truncated, as long as the
+kept copy still has current programmes. A guide with no current copy keeps
+the programmes parsed before the error, such as a stray `&`, and records the
+error. A kept copy still loses programmes that ended more than six hours
+ago, so a feed that is always malformed falls back to its partial result
+instead of emptying for good (tested). FFmpeg failure output keeps its last
+8 KiB from a line start, so no address is cut from its scheme.
 
 Parsing:
 - Only `http(s)` channel addresses are kept. A `file://` entry, or any other
@@ -2950,8 +2953,15 @@ favourites. Grants and parental limits apply as on every list.
 
 `/me/preferences` stores one JSON object per account, at most 8 KiB, which
 the server does not interpret. A non-object is refused (400) and a larger one
-gets 413. The web player keeps its playback mode and adaptive choice there,
-and resets to the defaults on sign-out.
+gets 413, including a body that only grows past 8 KiB when stored (`1E2`
+kept as `100.0`). The web player reads it once per sign-in, keeps other keys
+when it saves its playback mode and adaptive choice, and saves nothing if
+the read failed. It resets to the defaults on sign-out.
+
+In the player, the favourite and rating controls stay disabled until the
+item's values have loaded and while a change is being saved. After a failed
+change they show the server's values again. "Favourites only" is offered in
+the library view, the only one it filters. `"Favorite": null` is refused.
 
 Both tables (`ovl_user_items`, `ovl_preferences`) are additive and cascade
 on account and item deletion. `user_version` stays 2.
@@ -2974,6 +2984,10 @@ Tests:
   Firefox and Playwright WebKit against a server and UI built from this
   change.
 
-Not measured: the cost of the favourites filter in large libraries. It is an
-indexed per-row `EXISTS` on the general path. Shared and smart collections
+Not measured on the N100: the cost of the favourites filter in large
+libraries. It is a per-row primary-key `EXISTS` on the general path, so with
+fewer favourites than a page it walks the whole title index. The reviewer
+measured 6.7–7.0 ms on 100,000 synthetic items with 21 favourites (Python's
+SQLite 3.54 on an M-series Mac, three runs). A page that starts from
+`ovl_user_items` is not implemented. Shared and smart collections
 are not implemented.

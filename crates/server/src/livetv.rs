@@ -537,8 +537,8 @@ async fn refresh_locked(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
         .db
         .call(move |c| {
             c.query_row(
-                "SELECT playlist,guide,(SELECT count(*) FROM ovl_channels WHERE tuner_id=t.id),(SELECT count(*) FROM ovl_programmes WHERE tuner_id=t.id),(SELECT count(*) FROM ovl_channels WHERE tuner_id<>t.id) FROM ovl_tuners t WHERE id=?",
-                [id],
+                "SELECT playlist,guide,(SELECT count(*) FROM ovl_channels WHERE tuner_id=t.id),(SELECT count(*) FROM ovl_programmes WHERE tuner_id=t.id AND stop>?2),(SELECT count(*) FROM ovl_channels WHERE tuner_id<>t.id) FROM ovl_tuners t WHERE id=?1",
+                params![id, auth::now() - GUIDE_HISTORY],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?
@@ -583,12 +583,16 @@ async fn refresh_locked(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
                 })
                 .await?;
                 match error {
-                    // A guide that worked before keeps its last copy.
+                    // A guide with current programmes keeps its last copy.
                     Some(error) if had_programmes > 0 => {
                         problems.push(format!("guide: {error}; kept the last copy"));
                         None
                     }
-                    // A new guide keeps what parsed before the error.
+                    Some(error) if parsed.is_empty() => {
+                        problems.push(format!("guide: {error}; no programmes found"));
+                        Some(parsed)
+                    }
+                    // A new or expired guide keeps what parsed before the error.
                     Some(error) => {
                         problems.push(format!(
                             "guide: {error}; kept {} programmes before it",
