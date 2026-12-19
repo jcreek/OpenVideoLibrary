@@ -1454,3 +1454,61 @@ test('remux of a still-growing playlist starts at the beginning',async({page,bro
   for(const id of sessions)await page.request.delete('/api/v1/playback/'+id,{headers}).catch(()=>{});
  }
 });
+
+// Autoplay waits for HAVE_ENOUGH_DATA. After an fMP4 remux seek, hls.js holds
+// one fragment of an unfinished playlist until its reload a target duration
+// later; Firefox stayed at HAVE_FUTURE_DATA, where play() may already start.
+test('HLS playback starts once it can play, without waiting for more data',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ // A 12 s title can reach HAVE_ENOUGH_DATA from one fragment; use the 40 s one.
+ const live=join(root,'live');
+ let libraries=await (await page.request.get('/api/v1/libraries')).json();
+ if(!libraries.some((l:{name:string})=>l.name==='Live edge')){
+  mkdirSync(live,{recursive:true});
+  execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-t','40','-c:v','libx264','-preset','ultrafast','-g','48','-sc_threshold','0','-c:a','aac',join(live,'Growing.S01E01.mp4')]);
+  expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Live edge',Path:live,Kind:'tv'}})).status()).toBe(201);
+  libraries=await (await page.request.get('/api/v1/libraries')).json();
+ }
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const libraryID=libraries.find((l:{name:string})=>l.name==='Live edge').id;
+ const item=(await (await page.request.get('/api/v1/items?library='+libraryID)).json())[0];
+ expect((await page.request.put('/api/v1/items/'+item.id+'/progress',{headers,data:{Position:0,Watched:false}})).status()).toBe(200);
+ const endpoint='/api/v1/items/'+item.id+'/playback';
+ // Native WebKit HLS has its own start rule; this case covers the MSE player.
+ await page.addInitScript(()=>Object.defineProperty(Navigator.prototype,'vendor',{get:()=>'Google Inc.'}));
+ await page.route('**'+endpoint,route=>{
+  const r=route.request();if(r.method()!=='POST'||r.postDataJSON().Mode!=='remux')return route.fallback();
+  const body=r.postDataJSON();body.Capabilities.hls_transports=['fmp4'];return route.continue({postData:JSON.stringify(body)});
+ });
+ const sessions:string[]=[];
+ page.on('response',async r=>{if(r.request().method()==='POST'&&new URL(r.url()).pathname===endpoint&&r.status()===201)sessions.push((await r.json()).id);});
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+  const video=page.locator('video');
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(1);
+  await video.evaluate((v:HTMLVideoElement)=>{v.pause();v.currentTime=0;});
+  await page.getByLabel('Playback',{exact:true}).selectOption('remux');
+  const created=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+  expect((await (await created).json()).mode).toBe('remux');
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentSrc.startsWith('blob:'))).toBe(true);
+  // Seeking to 31 s copies video from the 30 s keyframe.
+  const seeked=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST'&&r.request().postDataJSON().Start===31);
+  await page.getByLabel(/Jump to/).fill('31');
+  const session=await (await seeked).json();
+  expect(session.start).toBeCloseTo(30,0);
+  const lead=31-session.start;
+  // No test-side play(): the player must start on its own, before hls.js
+  // reloads the playlist one 4 s target duration later.
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement,lead:number)=>({playing:!v.paused,advanced:v.currentTime>lead+0.5}),lead),{timeout:3500}).toEqual({playing:true,advanced:true});
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+ }finally{
+  await page.unrouteAll({behavior:'ignoreErrors'});
+  for(const id of sessions)await page.request.delete('/api/v1/playback/'+id,{headers}).catch(()=>{});
+ }
+});

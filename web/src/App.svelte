@@ -230,6 +230,11 @@ async function start(position:number,generation=++playerGeneration){
   await pendingPlayback;if(generation!==playerGeneration)return;
   session=p.id||'';actualMode=p.mode;playbackReason=p.reason||'';startOffset=p.mode==='direct'?0:(typeof p.start==='number'&&Number.isFinite(p.start)?p.start:position);seekTo=position;
   await tick();if(generation!==playerGeneration)return;
+  // Autoplay waits for HAVE_ENOUGH_DATA, which one fragment of an unfinished
+  // playlist may never reach before the next reload. play() may start at
+  // HAVE_FUTURE_DATA. A rejection is the browser's autoplay policy, as before.
+  const element=video;
+  element.addEventListener('canplay',()=>{if(generation===playerGeneration&&element===video&&element.paused)void element.play().catch(()=>{});},{once:true});
   if(p.mode!=='direct'){
    const {default:Hls}=await import('hls.js');if(generation!==playerGeneration)return;
    // Native HLS can resume copied tracks across a remux lead-in on WebKit.

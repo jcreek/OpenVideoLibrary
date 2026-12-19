@@ -365,7 +365,13 @@ encoder should start no later than without the hold; this is unmeasured
 for slow encoders and real Apple clients. Three short segments (forced
 cuts or a variable GOP) can still total less than three target durations.
 The master playlist, finished or stopped sessions and requests without
-that header (hls.js) are never held. A held request still rechecks
+that header (hls.js) are never held.
+
+The web player also calls `play()` once at `canplay` for each playback
+start. The `autoplay` attribute waits for `HAVE_ENOUGH_DATA`; after an fMP4
+remux seek, Firefox held one buffered fragment at `HAVE_FUTURE_DATA` until
+hls.js reloaded the playlist a target duration later. A rejected `play()`
+is the browser's autoplay policy and leaves playback paused, as before. A held request still rechecks
 library access and ends when the session stops.
 
 Clients may request `generated_h264_profile: "constrained_baseline"` for
