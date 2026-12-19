@@ -38,6 +38,10 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   sessions. Administrators are never limited. Unrecognised labels are hidden
   from every limited viewer. An unusable NFO keeps the last rating. Rolling
   back to an older binary drops enforcement (see VALIDATION).
+- Per-account favourites and 1–5 star ratings (`/items/{id}/user-data`,
+  `/items?favorites=true`), checked against current visibility, and one
+  bounded per-account preferences object (`/me/preferences`) that keeps the
+  web player's mode and adaptive choice.
 - Personal collections, ordered playlists, persistent queue cursors, revision
   conflicts, atomic cursor-only updates, account ownership and current-access filtering; Svelte create/add/
   remove/reorder/resume controls and automatic next-item queue playback.

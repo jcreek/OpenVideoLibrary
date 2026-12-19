@@ -2927,3 +2927,45 @@ Viewers' requests never choose an address. Administrators configure them, so
 the server will fetch any `http(s)` address an administrator enters,
 including LAN hosts. This is intended for local IPTV gateways, and is
 documented here as an administrator-trust boundary.
+
+## Favourites, star ratings and preferences — 2026-12-19
+
+Each account can mark items as favourites and give them 1–5 stars
+(`PUT /items/{id}/user-data`). It is a partial update: an absent field is
+unchanged, and a null `Stars` clears the rating. When both are cleared the
+row is removed. Reads and writes go through `locate_item`, so an item hidden
+by a revoked grant or a parental limit answers 404. `GET /items?favorites=true`
+adds one `EXISTS` filter to the general item query. The filter's parameter
+comes after the search argument, so the cached-search parameter swap is
+unaffected. The library fast path and the title-index plan are not used for
+favourites. Grants and parental limits apply as on every list.
+
+`/me/preferences` stores one JSON object per account, at most 8 KiB, which
+the server does not interpret. A non-object is refused (400) and a larger one
+gets 413. The web player keeps its playback mode and adaptive choice there,
+and resets to the defaults on sign-out.
+
+Both tables (`ovl_user_items`, `ovl_preferences`) are additive and cascade
+on account and item deletion. `user_version` stays 2.
+
+Tests:
+- `favourites_and_stars_are_per_account_and_follow_current_access`:
+  - defaults and partial updates;
+  - validation of stars outside 1–5, wrong types and unknown fields;
+  - the favourites list, combined with search and the library filter;
+  - per-account isolation;
+  - a parental limit hiding a favourite and its data;
+  - a revoked grant hiding everything;
+  - row removal when both values are cleared.
+- `preferences_are_a_bounded_object_per_account`: the default, round trips,
+  refusal of non-objects, the 8 KiB bound with the earlier value kept,
+  per-account isolation, and authentication.
+- Browser test "favourites, my rating and playback preferences follow the
+  account": favourite, rating and mode set through the UI; the Favourites
+  only filter; values restored after a reload. It passes in Chromium,
+  Firefox and Playwright WebKit against a server and UI built from this
+  change.
+
+Not measured: the cost of the favourites filter in large libraries. It is an
+indexed per-row `EXISTS` on the general path. Shared and smart collections
+are not implemented.

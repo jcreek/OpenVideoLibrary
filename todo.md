@@ -184,8 +184,9 @@ Audit the complete inventory against the pinned release before claiming parity.
 - [x] Add official ratings and per-viewer parental limits enforced across
   browse, search, series, music, lists, media and existing playback sessions
   (19 December). API, browser and query-profile evidence in VALIDATION.
-- [ ] Add shared/smart collections, per-user star ratings, favorites and
-  preferences, with the same consistent enforcement.
+- [x] Per-user star ratings, favourites and preferences, with the same
+  enforcement (API, browser and visibility tests; see VALIDATION).
+- [ ] Add shared and smart collections with the same consistent enforcement.
 - [ ] Expand scheduled tasks, administration, notifications and reporting.
 - [x] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback
   (M3U tuners, XMLTV guide, per-viewer access, live HLS sessions; local
