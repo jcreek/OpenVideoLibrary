@@ -3022,8 +3022,9 @@ grants, parental limit and current media availability, exactly as for the
 owner's own lists, so sharing never widens access. For anyone but the owner,
 `entry_count` counts only the entries shown, so a reader cannot tell how many
 titles are hidden from them. Every list shows its owner's account name, so
-readers can see who shared it; sharing therefore reveals that name to every
-account. `GET /lists` returns up to 100 of the reader's own lists and the
+readers can see who shared it; sharing therefore reveals that name, which is
+also the sign-in name, to every account. The UI says so next to the Share
+button, and OWNER-ACTIONS asks whether a separate display name is wanted. `GET /lists` returns up to 100 of the reader's own lists and the
 100 most recently changed lists shared by others, so one account sharing
 many lists can push older shares out of that window.
 
@@ -3071,6 +3072,9 @@ Tests:
   - a library-wide rule hides titles above the reader's parental limit;
   - turning a smart collection into an ordinary one drops its rule;
   - revoking the reader's grant empties what they see.
+- `a_smart_collection_can_follow_one_season_including_specials`: a series
+  rule with season 0, 1 or 2 shows only that season's episodes, the rule
+  round-trips with season 0, and a negative season is refused.
 - Browser test "a smart collection saved from library filters is shared with
   another account": it saves a library filter as a smart collection, shares
   it, and checks that a second account in its own browser context sees it as

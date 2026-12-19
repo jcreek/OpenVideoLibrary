@@ -24,29 +24,34 @@ accounts, keys, paths) out of this public file.
    need a separate writable destination. M3U/XMLTV Live TV is built and
    tested against generated local fixtures; real-source acceptance, long
    sessions and DVR remain blocked on this.
+5. **Names shown on shared lists.** A shared collection or playlist shows its
+   owner's account name, which is also their sign-in name, to every account.
+   The web UI warns before sharing. Decide whether that is acceptable for your
+   household, or whether accounts should get a separate display name (not
+   built). Nothing is blocked meanwhile.
 
 ## Hardware, hosts and storage
 
-5. **A read-only fixture mount on the N100**, holding representative real
+6. **A read-only fixture mount on the N100**, holding representative real
    media, including HDR10, HLG and Dolby Vision samples. This unblocks NAS,
    watching-on-SMB, real-media, visual HDR and LAN playback acceptance.
    Household media mounts must not be used instead.
-6. **An isolated container runtime on the N100**, set up by an administrator
+7. **An isolated container runtime on the N100**, set up by an administrator
    (the test account has none, and rootless namespaces are blocked). This
    unblocks container and GPU-in-container acceptance.
-7. **Docker storage or an authorized image builder.** The last cached check
+8. **Docker storage or an authorized image builder.** The last cached check
    found no free space. This unblocks fresh image builds. Do not ask agents
    to delete unrelated images or volumes.
-8. **A dedicated host where page caches may be dropped**, for OS-cold
+9. **A dedicated host where page caches may be dropped**, for OS-cold
    measurements. The shared N100 must not be used.
-9. **A separate LAN client and physical devices**: iOS/Android phones, a TV
+10. **A separate LAN client and physical devices**: iOS/Android phones, a TV
    device, and AMD or NVIDIA GPUs. These unblock real-device playback, audio
    output, physical-GPU and LAN first-frame acceptance.
-10. **Node and Playwright on a Linux test host.** The N100 has neither. This
+11. **Node and Playwright on a Linux test host.** The N100 has neither. This
     unblocks Linux browser runs.
-11. **A production-like host for cutover rehearsal**, with Nginx/TLS, to
+12. **A production-like host for cutover rehearsal**, with Nginx/TLS, to
     rehearse backup, restore and rollback.
-12. **Paired Jellyfin comparisons** need no new Jellyfin setup: v12.4 is
+13. **Paired Jellyfin comparisons** need no new Jellyfin setup: v12.4 is
     pinned and has a native N100 preflight (see BENCHMARKS.md). They wait on
     items 5 and 8, the fixture mount and the cold-cache host.
 

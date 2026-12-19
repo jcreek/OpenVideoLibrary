@@ -9612,3 +9612,75 @@ async fn shared_and_smart_collections_follow_each_readers_access() {
     assert!(titles(&list).is_empty());
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_smart_collection_can_follow_one_season_including_specials() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("tv");
+    std::fs::create_dir_all(&media).unwrap();
+    for name in [
+        "Show.S00E01.mkv",
+        "Show.S01E01.mkv",
+        "Show.S01E02.mkv",
+        "Show.S02E01.mkv",
+    ] {
+        std::fs::write(media.join(name), b"episode").unwrap();
+    }
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"TV","Path":media,"Kind":"tv"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    scan_and_wait(&app).await;
+    let (_, items) = request(
+        &router,
+        "GET",
+        "/api/v1/items?series=Show",
+        Some(&admin),
+        None,
+    )
+    .await;
+    let series = items[0]["series"].as_str().unwrap().to_owned();
+    for (season, expected) in [(0, 1), (1, 2), (2, 1)] {
+        let rule = json!({"Series":series,"Season":season});
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/lists",
+            Some(&admin),
+            Some(json!({"Kind":"collection","Name":format!("Season {season}"),"ItemIDs":[],"Rule":rule})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        let (_, list) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/lists/{}", v["id"]),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(
+            list["rule"], rule,
+            "the rule round-trips, season 0 included"
+        );
+        let entries = list["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), expected, "season {season}: {list}");
+        assert!(entries.iter().all(|e| e["item"]["season"] == season));
+    }
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&admin),
+        Some(json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Series":series,"Season":-1}})),
+    )
+    .await;
+    assert_eq!(status, 400);
+    app.shutdown().await;
+}

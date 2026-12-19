@@ -65,7 +65,9 @@ const SMART_LIMIT: i64 = 200;
 
 impl Rule {
     fn valid(&self) -> bool {
-        self.query.chars().count() <= 200
+        self.season
+            .is_none_or(|season| (0..=10_000).contains(&season))
+            && self.query.chars().count() <= 200
             && self.series.chars().count() <= 200
             && !self.query.chars().any(char::is_control)
             && !self.series.chars().any(char::is_control)

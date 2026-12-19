@@ -3771,7 +3771,9 @@
                 "type": "boolean"
               },
               "Season": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
               }
             },
             "additionalProperties": false
@@ -3870,7 +3872,9 @@
                 "type": "boolean"
               },
               "Season": {
-                "type": "integer"
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 10000
               }
             },
             "additionalProperties": false
