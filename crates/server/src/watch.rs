@@ -6,23 +6,32 @@
 //! anything. A removed file leaves its record, as a full scan does.
 //!
 //! Work is bounded:
-//! - events queue in a bounded channel, and an overflow schedules full scans;
+//! - only creations, removals, renames and finished writes are requested
+//!   ([`EVENTS`]); opens and reads, including the scanner's own, are not, so
+//!   a scan cannot generate the events that would schedule another;
+//! - events queue in a bounded channel that is drained while a reconcile
+//!   runs. An overflow, here or in the kernel, schedules full scans;
 //! - each library keeps at most [`MAX_PATHS`] pending paths, past which it
 //!   gets one full scan instead;
 //! - reconciliation waits for quiet ([`Config::watch`](crate::Config)), but at
 //!   most [`MAX_WAIT_FACTOR`] times that after the first change;
-//! - it holds the single scan permit, so it never runs beside another scan;
-//! - watch setup is blocking (a recursive watch walks the tree), so it runs on
-//!   the tracked blocking pool with a time bound, one call at a time.
+//! - one reconcile shares one scan budget across all its paths, and holds the
+//!   single scan permit, so it never runs beside another scan;
+//! - watch setup and root checks are blocking (a recursive watch walks the
+//!   tree), so they run on the tracked blocking pool with a time bound, one
+//!   call at a time; a stalled call makes later ones skip, not queue;
+//! - symlinks are never followed, so a watch cannot leave the root.
 //!
 //! Watching is best effort. A root that cannot be watched (unavailable, or out
-//! of kernel watches) is logged and retried at the next resync, and interval
-//! scans still run. Network filesystems may not report remote changes.
+//! of kernel watches) is logged and retried with exponential backoff, and
+//! interval scans still run. Network filesystems may not report remote
+//! changes, and mounts nested inside a root are not re-watched when they
+//! change.
 
 use crate::{App, scan};
 use notify::{
-    Event, EventKind, RecursiveMode, Watcher,
-    event::{ModifyKind, RenameMode},
+    Event, EventKind, EventKindMask, RecursiveMode, Watcher,
+    event::{AccessKind, AccessMode, ModifyKind, RenameMode},
 };
 use std::{
     collections::HashMap,
@@ -46,12 +55,33 @@ const WATCH_TIMEOUT: Duration = Duration::from_secs(60);
 /// How often registered roots are re-checked for new libraries or a mount
 /// that was replaced or came back.
 const RESYNC: Duration = Duration::from_secs(60);
+/// The longest wait before retrying a root that could not be watched.
+const MAX_BACKOFF: Duration = Duration::from_secs(3600);
+/// At most one watch-error warning per this period.
+const ERROR_LOG: Duration = Duration::from_secs(60);
 
-/// A watched root and the identity of the directory the watch was placed on.
+/// Notifications requested. Linux reports a finished write as a close after
+/// writing rather than one event per write, so a large copy is not a flood.
+/// macOS FSEvents coalesces writes itself and has no close event.
+#[cfg(target_os = "macos")]
+pub const EVENTS: EventKindMask = EventKindMask::CREATE
+    .union(EventKindMask::REMOVE)
+    .union(EventKindMask::MODIFY_NAME)
+    .union(EventKindMask::MODIFY_DATA);
+#[cfg(not(target_os = "macos"))]
+pub const EVENTS: EventKindMask = EventKindMask::CREATE
+    .union(EventKindMask::REMOVE)
+    .union(EventKindMask::MODIFY_NAME)
+    .union(EventKindMask::ACCESS_CLOSE);
+
+/// A registered root, the identity of the directory a watch was placed on
+/// (`None`: not watched), and when an unwatched root is next tried.
 struct Watched {
     root: PathBuf,
     music: bool,
     identity: Option<(u64, u64)>,
+    failures: u32,
+    retry_at: Instant,
 }
 
 /// Changes waiting for a quiet period before reconciliation.
@@ -125,6 +155,8 @@ fn classify(event: &Event) -> Change {
         return Change::Rescan;
     }
     match event.kind {
+        // A finished write.
+        EventKind::Access(AccessKind::Close(AccessMode::Write)) => Change::Path,
         // Removal never deletes records, and the old name of a rename is a
         // removal. Reads change nothing.
         EventKind::Remove(_)
@@ -134,6 +166,13 @@ fn classify(event: &Event) -> Change {
             Change::Path
         }
     }
+}
+
+/// The wait before retrying a root after `failures` consecutive failures.
+fn backoff(failures: u32) -> Duration {
+    RESYNC
+        .saturating_mul(1 << failures.saturating_sub(1).min(6))
+        .min(MAX_BACKOFF)
 }
 
 /// The registered library whose root holds `path`; the deepest, if legacy
@@ -195,11 +234,16 @@ pub fn start(app: Arc<App>) {
     let (tx, mut rx) = mpsc::channel::<notify::Result<Event>>(QUEUE);
     let overflow = Arc::new(AtomicBool::new(false));
     let lost = overflow.clone();
-    let watcher = match notify::recommended_watcher(move |event| {
-        if tx.try_send(event).is_err() {
-            lost.store(true, Ordering::Release);
-        }
-    }) {
+    let watcher = match notify::RecommendedWatcher::new(
+        move |event| {
+            if tx.try_send(event).is_err() {
+                lost.store(true, Ordering::Release);
+            }
+        },
+        notify::Config::default()
+            .with_event_kinds(EVENTS)
+            .with_follow_symlinks(false),
+    ) {
         Ok(watcher) => Arc::new(Mutex::new(watcher)),
         Err(error) => {
             tracing::warn!(%error, "filesystem watching unavailable; interval scans continue");
@@ -212,18 +256,20 @@ pub fn start(app: Arc<App>) {
         let busy = Arc::new(AtomicBool::new(false));
         let mut watched: HashMap<i64, Watched> = HashMap::new();
         let mut pending: HashMap<i64, Pending> = HashMap::new();
+        let mut reconciling: Option<tokio::task::JoinHandle<()>> = None;
+        let mut logged: Option<Instant> = None;
         let mut resync = tokio::time::interval(RESYNC);
         let mut flush = tokio::time::interval(quiet.min(Duration::from_secs(1)));
         flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         resync.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
+            let mut sync = false;
             tokio::select! {
                 _ = app.cancel.cancelled() => break,
-                _ = resync.tick() => {
-                    sync_roots(&app, &watcher, &busy, &mut watched, &mut pending).await;
-                }
-                _ = app.watch_refresh.notified() => {
-                    sync_roots(&app, &watcher, &busy, &mut watched, &mut pending).await;
+                _ = resync.tick() => sync = true,
+                _ = app.watch_refresh.notified() => sync = true,
+                _ = async { reconciling.as_mut().expect("guarded").await }, if reconciling.is_some() => {
+                    reconciling = None;
                 }
                 event = rx.recv() => {
                     let Some(event) = event else { break };
@@ -233,9 +279,12 @@ pub fn start(app: Arc<App>) {
                             Change::Ignore => {
                                 // A removed or replaced root needs a new watch.
                                 if event.paths.iter().any(|p| watched.values().any(|w| &w.root == p)) {
-                                    sync_roots(&app, &watcher, &busy, &mut watched, &mut pending).await;
+                                    sync = true;
                                 }
                             }
+                            // A kernel queue overflow names no path: every
+                            // library may have missed changes.
+                            Change::Rescan if event.paths.is_empty() => overflow.store(true, Ordering::Release),
                             Change::Rescan => for path in &event.paths {
                                 if let Some((id, _)) = owner(&watched, path) {
                                     pending.entry(id).or_default().everything(now);
@@ -248,73 +297,105 @@ pub fn start(app: Arc<App>) {
                                 }
                             },
                         },
+                        // Errors (for example an unreadable directory met while
+                        // placing a watch) do not mean changes were lost, so
+                        // they are logged, at most once a minute, not scanned.
                         Err(error) => {
-                            tracing::warn!(%error, "filesystem watch error; scheduling full scans");
-                            overflow.store(true, Ordering::Release);
+                            if logged.is_none_or(|at| at.elapsed() >= ERROR_LOG) {
+                                logged = Some(now);
+                                tracing::warn!(%error, "filesystem watch error");
+                            }
                         }
                     }
                 }
                 _ = flush.tick() => {
                     let now = Instant::now();
                     if overflow.swap(false, Ordering::AcqRel) {
-                        tracing::warn!("filesystem change queue overflowed; scheduling full scans");
+                        tracing::warn!("filesystem changes were lost; scheduling full scans");
                         for id in watched.keys() {
                             pending.entry(*id).or_default().everything(now);
                         }
                     }
-                    let due: Vec<i64> = pending
+                    if reconciling.is_some() {
+                        continue;
+                    }
+                    let due: Vec<(i64, PathBuf, bool, Pending)> = pending
                         .iter()
                         .filter(|(_, p)| p.due(now, quiet))
                         .map(|(id, _)| *id)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .filter_map(|id| {
+                            let change = pending.remove(&id)?;
+                            let w = watched.get(&id)?;
+                            Some((id, w.root.clone(), w.music, change))
+                        })
                         .collect();
-                    if due.is_empty() {
-                        continue;
+                    if !due.is_empty() {
+                        // Its own task, so events keep draining meanwhile.
+                        reconciling = Some(app.tasks.spawn(reconcile(app.clone(), due)));
                     }
-                    // Wait for any running scan rather than run beside it.
-                    let permit = tokio::select! {
-                        _ = app.cancel.cancelled() => break,
-                        permit = app.scans.clone().acquire_owned() => match permit {
-                            Ok(permit) => permit,
-                            Err(_) => break,
-                        },
-                    };
-                    for id in due {
-                        let (Some(change), Some(w)) = (pending.remove(&id), watched.get(&id)) else { continue };
-                        reconcile(&app, id, w, change).await;
-                        if app.cancel.is_cancelled() {
-                            break;
-                        }
-                    }
-                    drop(permit);
+                }
+            }
+            if sync {
+                tokio::select! {
+                    _ = app.cancel.cancelled() => break,
+                    _ = sync_roots(&app, &watcher, &busy, &mut watched, &mut pending) => {}
                 }
             }
         }
     });
 }
 
-async fn reconcile(app: &Arc<App>, id: i64, w: &Watched, change: Pending) {
-    let started = Instant::now();
-    if change.full {
-        scan::full_library(app, id, w.root.clone(), w.music).await;
-    } else {
-        for path in &change.paths {
-            if let Err(error) =
-                scan::library(app, id, w.root.clone(), Some(path.clone()), w.music).await
-            {
-                tracing::warn!(library = id, %error, "watched change not reconciled; records preserved");
-            }
-            if app.cancel.is_cancelled() {
-                return;
+/// Reconciles due changes while holding the scan permit, after waiting for
+/// any running scan.
+async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
+    let _permit = tokio::select! {
+        _ = app.cancel.cancelled() => return,
+        permit = app.scans.clone().acquire_owned() => match permit {
+            Ok(permit) => permit,
+            Err(_) => return,
+        },
+    };
+    for (id, root, music, change) in due {
+        let started = Instant::now();
+        if change.full {
+            scan::full_library(&app, id, root, music).await;
+        } else {
+            let mut budget = scan::Budget::new();
+            for path in &change.paths {
+                if let Err(error) = scan::library(
+                    &app,
+                    id,
+                    root.clone(),
+                    Some(path.clone()),
+                    music,
+                    &mut budget,
+                )
+                .await
+                {
+                    tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; interval scans will retry");
+                }
+                if app.cancel.is_cancelled() {
+                    return;
+                }
             }
         }
+        app.watch_reconciles.fetch_add(1, Ordering::AcqRel);
+        if change.full {
+            app.watch_full_scans.fetch_add(1, Ordering::AcqRel);
+        }
+        tracing::info!(
+            library = id,
+            full = change.full,
+            paths = change.paths.len(),
+            elapsed_ms = started.elapsed().as_millis() as u64,
+            "watched changes reconciled"
+        );
+        if app.cancel.is_cancelled() {
+            return;
+        }
     }
-    tracing::info!(
-        library = id,
-        full = change.full,
-        paths = change.paths.len(),
-        elapsed_ms = started.elapsed().as_millis() as u64,
-        "watched changes reconciled"
-    );
 }
 
 /// Watches new libraries and re-watches roots that were replaced, remounted or
@@ -331,26 +412,55 @@ async fn sync_roots(
     let Ok(libraries) = scan::libraries(app).await else {
         return;
     };
-    for (id, root, music) in libraries {
-        let probe = root.clone();
-        let current = tokio::time::timeout(
-            WATCH_TIMEOUT,
-            app.tasks.spawn_blocking(move || identity(&probe)),
-        )
-        .await
-        .ok()
-        .and_then(Result::ok)
-        .flatten();
-        let previous = watched.get(&id).map(|w| w.identity);
-        if previous == Some(current) && current.is_some() {
+    // One bounded blocking call checks every root, so hung mounts strand at
+    // most one thread, and a later check skips while it is stuck.
+    let roots: Vec<PathBuf> = libraries.iter().map(|(_, root, _)| root.clone()).collect();
+    let identities = match crate::media::bounded_blocking(
+        &app.tasks,
+        WATCH_TIMEOUT,
+        ("library root check timed out", "library root check failed"),
+        {
+            let busy = busy.clone();
+            move || {
+                if busy.swap(true, Ordering::AcqRel) {
+                    return Err(std::io::Error::other("earlier watch work still running"));
+                }
+                let ids = roots.iter().map(|root| identity(root)).collect::<Vec<_>>();
+                busy.store(false, Ordering::Release);
+                Ok(ids)
+            }
+        },
+    )
+    .await
+    {
+        Ok(Ok(identities)) => identities,
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "library roots not rechecked");
+            return;
+        }
+        Err(error) => {
+            tracing::warn!(reason = %error.1, "library roots not rechecked");
+            return;
+        }
+    };
+    let now = Instant::now();
+    for ((id, root, music), current) in libraries.into_iter().zip(identities) {
+        let previous = watched.get(&id);
+        let previous_identity = previous.map(|w| w.identity);
+        if previous_identity == Some(current) && current.is_some() {
             continue;
         }
-        if previous.flatten().is_some() {
+        if previous.is_some_and(|w| w.identity.is_none() && w.failures > 0 && now < w.retry_at) {
+            continue;
+        }
+        let failures = previous.map_or(0, |w| w.failures);
+        if previous_identity.flatten().is_some() || failures > 0 {
             let old = root.clone();
-            // A watch on a vanished directory may already be gone.
+            // A watch on a vanished directory may already be gone, and a
+            // failed watch may have left some directories watched.
             let _ = blocking_watch(app, watcher, busy, move |w| w.unwatch(&old)).await;
         }
-        let mut identity = None;
+        let (mut identity, mut failures) = (None, 0);
         if current.is_some() {
             let target = root.clone();
             match blocking_watch(app, watcher, busy, move |w| {
@@ -360,14 +470,15 @@ async fn sync_roots(
             {
                 Ok(()) => identity = current,
                 Err(error) => {
-                    tracing::warn!(library = id, %error, "library root not watched; interval scans continue");
+                    failures = previous.map_or(0, |w| w.failures).saturating_add(1);
+                    tracing::warn!(library = id, %error, retry_in_s = backoff(failures).as_secs(), "library root not watched; interval scans continue");
                 }
             }
         }
         // Changes before a root is first watched are left to interval and
         // manual scans, as before watching existed. A root that changed or
         // came back since it was last seen needs a full scan.
-        if previous.is_some() && identity.is_some() {
+        if previous_identity.is_some() && identity.is_some() {
             pending.entry(id).or_default().everything(Instant::now());
         }
         watched.insert(
@@ -376,6 +487,8 @@ async fn sync_roots(
                 root,
                 music,
                 identity,
+                failures,
+                retry_at: Instant::now() + backoff(failures),
             },
         );
     }
@@ -425,6 +538,43 @@ mod tests {
     }
 
     #[test]
+    fn failed_watches_back_off_to_an_hour() {
+        assert_eq!(backoff(1), RESYNC);
+        assert_eq!(backoff(2), RESYNC * 2);
+        assert_eq!(backoff(4), RESYNC * 8);
+        assert_eq!(backoff(40), MAX_BACKOFF);
+    }
+
+    #[test]
+    fn only_finished_writes_among_access_events_reconcile() {
+        use notify::event::{AccessKind, AccessMode, CreateKind, RemoveKind};
+        let kind = |kind| Event::new(kind).add_path("/lib/a.mkv".into());
+        assert!(matches!(
+            classify(&kind(EventKind::Access(AccessKind::Close(
+                AccessMode::Write
+            )))),
+            Change::Path
+        ));
+        assert!(matches!(
+            classify(&kind(EventKind::Access(AccessKind::Open(AccessMode::Any)))),
+            Change::Ignore
+        ));
+        assert!(matches!(
+            classify(&kind(EventKind::Remove(RemoveKind::File))),
+            Change::Ignore
+        ));
+        assert!(matches!(
+            classify(&kind(EventKind::Create(CreateKind::File))),
+            Change::Path
+        ));
+        let overflow = Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan);
+        assert!(matches!(classify(&overflow), Change::Rescan));
+        assert!(
+            !EVENTS.intersects(EventKindMask::ACCESS_OPEN | EventKindMask::ACCESS_CLOSE_NOWRITE)
+        );
+    }
+
+    #[test]
     fn the_deepest_overlapping_root_owns_a_path() {
         let mut watched = HashMap::new();
         for (id, root) in [(1, "/media"), (2, "/media/tv")] {
@@ -434,6 +584,8 @@ mod tests {
                     root: root.into(),
                     music: false,
                     identity: None,
+                    failures: 0,
+                    retry_at: Instant::now(),
                 },
             );
         }

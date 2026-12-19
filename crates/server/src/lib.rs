@@ -111,6 +111,11 @@ pub struct App {
     pub watch_refresh: tokio::sync::Notify,
     /// Library roots with a live filesystem watch.
     pub watched_roots: std::sync::atomic::AtomicUsize,
+    /// Watched reconciles run, per library, and how many were full scans.
+    #[doc(hidden)]
+    pub watch_reconciles: std::sync::atomic::AtomicUsize,
+    #[doc(hidden)]
+    pub watch_full_scans: std::sync::atomic::AtomicUsize,
     _lock: File,
 }
 impl App {
@@ -187,6 +192,8 @@ impl App {
             sweeping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             watch_refresh: tokio::sync::Notify::new(),
             watched_roots: std::sync::atomic::AtomicUsize::new(0),
+            watch_reconciles: std::sync::atomic::AtomicUsize::new(0),
+            watch_full_scans: std::sync::atomic::AtomicUsize::new(0),
             _lock: lock,
         }))
     }
@@ -200,9 +207,13 @@ impl App {
             let mut maintenance=tokio::time::interval(Duration::from_secs(60));
             let mut scan=tokio::time::interval(app.config.scan_interval);
             maintenance.tick().await; scan.tick().await;
+            // An interval scan that found another scan running (such as a
+            // watched reconcile) is retried each minute, not skipped.
+            let mut scan_wanted=false;
             loop { tokio::select! {
                 _=app.cancel.cancelled()=>break,
                 _=maintenance.tick()=>{
+                    if scan_wanted { scan_wanted=scan::start(app.clone()).await.is_err(); }
                     let _=app.db.call(|c| {c.execute("DELETE FROM sessions WHERE expires<=?",[auth::now()])?;c.execute("DELETE FROM ovl_progress_order WHERE updated<=?",[auth::now()-86400])?;Ok(())}).await;
                     // Its own task, so a slow sweep holds neither scans nor shutdown.
                     let sweeper=app.clone();
@@ -211,7 +222,7 @@ impl App {
                         result=sweeper.sweep_orphans(ABANDONED_DOWNLOAD_AGE)=>if let Err(error)=result { tracing::warn!(reason=%error.1,"leftover cleanup failed"); },
                     }});
                 },
-                _=scan.tick()=>{ let _=scan::start(app.clone()).await; }
+                _=scan.tick()=>{ scan_wanted=scan::start(app.clone()).await.is_err(); }
             }}
         });
     }

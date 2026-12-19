@@ -197,3 +197,67 @@ async fn a_missing_root_keeps_records_and_watching_can_be_disabled() {
     assert_eq!(app.watched_roots.load(Ordering::Acquire), 0);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_full_reconcile_does_not_schedule_another() {
+    let root = TempDir::new().unwrap();
+    let (app, media) = watched_library(&root).await;
+    // More new directories than pending paths, so one full scan runs. Its
+    // walk opens every directory and NFO: more opens than the event queue
+    // holds, had opens been requested.
+    let staging = root.path().join("staging");
+    for i in 0..(ovl_server::watch::MAX_PATHS + 50) {
+        let dir = staging.join(format!("Show {i}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("Show.{i}.S01E01.mkv")), b"x").unwrap();
+        std::fs::write(
+            dir.join(format!("Show.{i}.S01E01.nfo")),
+            "<episodedetails><title>t</title></episodedetails>",
+        )
+        .unwrap();
+    }
+    for i in 0..(ovl_server::watch::MAX_PATHS + 50) {
+        std::fs::rename(
+            staging.join(format!("Show {i}")),
+            media.join(format!("Show {i}")),
+        )
+        .unwrap();
+    }
+    wait_for("the full reconcile", async || {
+        app.watch_full_scans.load(Ordering::Acquire) >= 1 && app.scans.available_permits() == 1
+    })
+    .await;
+    let after = app.watch_reconciles.load(Ordering::Acquire);
+    // Several quiet periods: a self-scheduled scan would have started.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        app.watch_full_scans.load(Ordering::Acquire),
+        1,
+        "a full scan scheduled another"
+    );
+    assert_eq!(app.watch_reconciles.load(Ordering::Acquire), after);
+    assert!(files(&app).await.len() > ovl_server::watch::MAX_PATHS);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_directory_symlink_out_of_the_root_is_not_watched() {
+    let root = TempDir::new().unwrap();
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let (app, media) = watched_library(&root).await;
+    std::os::unix::fs::symlink(&outside, media.join("linked")).unwrap();
+    // Re-place the watch so a recursive watch would meet the link.
+    app.watch_refresh.notify_one();
+    sync_point(&app, &media, "Marker.S09E02.mkv").await;
+    let before = app.watch_reconciles.load(Ordering::Acquire);
+    std::fs::write(outside.join("Outside.S01E01.mkv"), b"outside").unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(
+        app.watch_reconciles.load(Ordering::Acquire),
+        before,
+        "a change outside the root was seen"
+    );
+    assert!(!indexed(&app, &media.join("linked/Outside.S01E01.mkv")).await);
+    app.shutdown().await;
+}

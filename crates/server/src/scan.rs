@@ -46,13 +46,39 @@ fn read_nfo(path: &Path) -> std::io::Result<String> {
 /// Walks `start` (the whole root when `None`) for media under the canonical
 /// library `root`. A start path that is gone, outside the root or reached
 /// through a symlink yields nothing: a partial scan only adds and updates.
+/// Work limits for one scan. A full scan gets its own; every path of one
+/// watched reconcile shares one, so many changed paths cannot add up to more
+/// work than a full scan may do.
+pub(crate) struct Budget {
+    /// Directory entries the walks may still visit.
+    visits: usize,
+    /// When walking must stop.
+    deadline: Instant,
+    /// Music tag probes still allowed.
+    probes: usize,
+    /// When music tag probing must stop.
+    metadata_deadline: Instant,
+}
+impl Budget {
+    pub(crate) fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            visits: 1_000_000,
+            deadline: now + Duration::from_secs(1800),
+            probes: 256,
+            metadata_deadline: now + Duration::from_secs(60),
+        }
+    }
+}
 fn discover(
     root: &Path,
     start: Option<&Path>,
     music: bool,
     cancel: &tokio_util::sync::CancellationToken,
     tx: mpsc::Sender<Found>,
-) -> Result<usize> {
+    visits: usize,
+    deadline: Instant,
+) -> Result<(usize, usize)> {
     if std::fs::canonicalize(root)? != root {
         return Err(Error::new(
             503,
@@ -63,13 +89,12 @@ fn discover(
         None => root,
         Some(start) => match std::fs::canonicalize(start) {
             Ok(real) if real == start && real.starts_with(root) => start,
-            Ok(_) => return Ok(0),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Ok(_) => return Ok((0, 0)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((0, 0)),
             Err(_) => return Err(Error::new(503, "library directory unavailable")),
         },
     };
     let episode = regex::Regex::new(r"(?i)^(.*?)s(\d{1,3})e(\d{1,4})").expect("episode expression");
-    let started = Instant::now();
     let mut visited = 0;
     let mut seen = 0;
     for entry in WalkDir::new(start)
@@ -81,7 +106,7 @@ fn discover(
             return Err(Error::new(499, "scan cancelled"));
         }
         visited += 1;
-        if visited > 1_000_000 || started.elapsed() > Duration::from_secs(1800) {
+        if visited > visits || Instant::now() > deadline {
             return Err(Error::new(503, "scan work budget exceeded"));
         }
         let entry = match entry {
@@ -115,7 +140,14 @@ fn discover(
         if !extensions.contains(&ext.as_str()) {
             continue;
         }
-        let real = std::fs::canonicalize(p)?;
+        let real = match std::fs::canonicalize(p) {
+            Ok(real) => real,
+            // Gone since it was listed: nothing to add in a partial scan.
+            Err(error) if start != root && error.kind() == std::io::ErrorKind::NotFound => {
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
         if !real.starts_with(root) {
             continue;
         }
@@ -168,7 +200,7 @@ fn discover(
         }
         seen += 1;
     }
-    Ok(seen)
+    Ok((seen, visited))
 }
 /// Reconciles library `id`: all of `root`, or only `start` beneath it. Records
 /// are added and updated, never removed. Only a full scan treats finding no
@@ -179,21 +211,30 @@ pub(crate) async fn library(
     root: PathBuf,
     start: Option<PathBuf>,
     music: bool,
+    budget: &mut Budget,
 ) -> Result<()> {
     let full = start.is_none();
+    let (visits, deadline) = (budget.visits, budget.deadline);
     let (tx, mut rx) = mpsc::channel(16);
     let cancel = app.cancel.child_token();
     let producer_cancel = cancel.clone();
     let _guard = cancel.clone().drop_guard();
     let producer = tokio::task::spawn_blocking(move || {
-        discover(&root, start.as_deref(), music, &producer_cancel, tx)
+        discover(
+            &root,
+            start.as_deref(),
+            music,
+            &producer_cancel,
+            tx,
+            visits,
+            deadline,
+        )
     });
     let result:Result<()>=async{
-        let mut probes = 0;
-        let metadata_deadline = Instant::now() + Duration::from_secs(60);
+        let metadata_deadline = budget.metadata_deadline;
         loop{let found=tokio::select!{_=cancel.cancelled()=>return Err(Error::new(499,"scan cancelled")),next=rx.recv()=>next};
             let Some(f)=found else{break;};
-            let probe = if music && probes < 256 && Instant::now() < metadata_deadline {
+            let probe = if music && budget.probes > 0 && Instant::now() < metadata_deadline {
                 let (path, mtime, size) = (f.path.clone(), f.mtime, f.size);
                 let now = auth::now();
                 // Skip current tags and recent failures of this file version.
@@ -205,7 +246,7 @@ pub(crate) async fn library(
                     rusqlite::params![path, mtime, size, now], |r| r.get::<_, bool>(0))?)).await?;
                 if indexed { None } else {
                     let probe = crate::music::inspect(app, Path::new(&f.path)).await;
-                    if !matches!(probe, crate::music::Probe::Busy) { probes += 1; }
+                    if !matches!(probe, crate::music::Probe::Busy) { budget.probes -= 1; }
                     // A cancelled scan's probe failure says nothing about the track.
                     if cancel.is_cancelled() { return Err(Error::new(499, "scan cancelled")); }
                     Some(probe)
@@ -230,9 +271,10 @@ pub(crate) async fn library(
         cancel.cancel();
     }
     drop(rx);
-    let seen = producer
+    let (seen, visited) = producer
         .await
         .map_err(|_| Error::new(500, "scan worker failed"))??;
+    budget.visits = budget.visits.saturating_sub(visited);
     result?;
     if full && seen == 0 {
         let count = app
@@ -256,7 +298,7 @@ pub(crate) async fn library(
 }
 /// Scans all of one library and records whether it was reachable.
 pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) {
-    let result = library(app, id, root, None, music).await;
+    let result = library(app, id, root, None, music, &mut Budget::new()).await;
     let offline = result.is_err();
     if let Err(e) = result {
         tracing::warn!(library=id,error=%e,"scan incomplete; records preserved");
