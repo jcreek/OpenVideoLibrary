@@ -45,6 +45,10 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
 - Personal collections, ordered playlists, persistent queue cursors, revision
   conflicts, atomic cursor-only updates, account ownership and current-access filtering; Svelte create/add/
   remove/reorder/resume controls and automatic next-item queue playback.
+- Collections and playlists their owner shares read-only with every account,
+  and smart collections saved from the library's filters (search, library,
+  series, favourites, continue playing) and run for each reader. Both show
+  each reader only what its own grants and parental limit allow.
 - Additive list tables preserve the v2 schema and existing backup format. Live WAL
   backup/verified fresh-directory restore preserve list data and revoke sessions.
 - Structured HTTP response timing, database admission wait logs, scan duration and

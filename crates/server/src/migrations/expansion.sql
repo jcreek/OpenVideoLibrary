@@ -12,6 +12,16 @@ CREATE TABLE IF NOT EXISTS ovl_list_entries (
  item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
  PRIMARY KEY(list_id,position)
 );
+-- A list in this table is readable by every account, each under its own
+-- grants and parental limits; only its owner changes it.
+CREATE TABLE IF NOT EXISTS ovl_list_shares (
+ list_id INTEGER PRIMARY KEY REFERENCES ovl_lists(id) ON DELETE CASCADE
+);
+-- A smart collection stores filters instead of entries, run for each reader.
+CREATE TABLE IF NOT EXISTS ovl_smart_lists (
+ list_id INTEGER PRIMARY KEY REFERENCES ovl_lists(id) ON DELETE CASCADE,
+ rule TEXT NOT NULL CHECK(json_valid(rule) AND length(rule)<=4096)
+);
 -- Keep the legacy movie/TV CHECK constraint and library IDs intact.
 CREATE TABLE IF NOT EXISTS ovl_music_libraries (
  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE

@@ -3010,3 +3010,54 @@ measured 6.7–7.0 ms on 100,000 synthetic items with 21 favourites (Python's
 SQLite 3.54 on an M-series Mac, three runs). A page that starts from
 `ovl_user_items` is not implemented. Shared and smart collections
 are not implemented.
+
+## Shared and smart collections — 2026-12-19
+
+An owner can share a collection or playlist with every account (`Shared` on
+the list write; queues cannot be shared). Other accounts see it in
+`GET /lists` with `mine: false`, and can read it. Only the owner can change
+it, delete it or move its cursor; anyone else gets 404, as for a list that
+does not exist. Reading a shared list filters its entries by the reader's
+grants, parental limit and current media availability, exactly as for the
+owner's own lists, so sharing never widens access. `GET /lists` returns up to
+100 of the reader's own lists and up to 100 shared by others.
+
+A smart collection is a collection with a `Rule` and no saved titles. The
+rule holds the library list's filters: search text, library, series,
+favourites and continue playing. It is stored as JSON (at most 4 KiB) and
+run through the same query as `GET /items`, for whoever opens the list. So a
+shared smart collection shows each reader their own favourites and progress,
+under their own grants and parental limit, up to 200 titles. Each title then
+passes the same per-item check (grants, parental limit, symlinks, mounted
+media) as stored lists. A rule naming a library its owner cannot read is
+refused when saved (404). The web UI saves the current library filters as a
+smart collection, and lets the owner share or stop sharing a list. Shared
+and smart lists cannot be edited by hand in the UI, and are not offered as
+"Add to list" targets.
+
+Both tables (`ovl_list_shares`, `ovl_smart_lists`) are additive and cascade
+with their list. `user_version` stays 2.
+
+Tests:
+- `shared_and_smart_collections_follow_each_readers_access`:
+  - a shared static collection shows a limited reader only the title within
+    their grant and parental limit, and the owner all three;
+  - another account's write, delete and cursor change get 404;
+  - unsharing hides the list from the list and from reads;
+  - invalid rules, rules with titles, rules on playlists, unknown fields,
+    over-long queries and shared queues are refused;
+  - a rule naming a library the owner cannot read is refused;
+  - a shared favourites rule shows each reader their own favourites;
+  - a library-wide rule hides titles above the reader's parental limit;
+  - turning a smart collection into an ordinary one drops its rule;
+  - revoking the reader's grant empties what they see.
+- Browser test "a smart collection saved from library filters is shared with
+  another account": it saves a library filter as a smart collection, shares
+  it, and checks that a second account in its own browser context sees it as
+  shared, read-only, with its titles. It passes in Chromium, Firefox and
+  Playwright WebKit.
+
+Not implemented: sharing with chosen accounts or groups, sorting or rating
+rules, and more than 200 titles in a smart collection. Not measured: the
+cost of opening a smart collection beyond that of the equivalent
+`GET /items` page plus up to 200 per-item checks.

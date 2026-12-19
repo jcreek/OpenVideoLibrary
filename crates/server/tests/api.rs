@@ -9269,3 +9269,313 @@ async fn preferences_are_a_bounded_object_per_account() {
     );
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn shared_and_smart_collections_follow_each_readers_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let mut libraries = Vec::new();
+    for (name, titles) in [
+        ("Films", &["Alpha", "Beta", "Gamma"][..]),
+        ("Private", &["Delta"][..]),
+    ] {
+        let media = root.path().join(name);
+        std::fs::create_dir_all(&media).unwrap();
+        for title in titles {
+            std::fs::write(media.join(format!("{title}.mkv")), b"film").unwrap();
+        }
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":media,"Kind":"movie"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        libraries.push(v["id"].as_i64().unwrap());
+    }
+    let (films, private) = (libraries[0], libraries[1]);
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let id = |title: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (alpha, beta, gamma, delta) = (id("Alpha"), id("Beta"), id("Gamma"), id("Delta"));
+    let (status, v) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{beta}"),
+        Some(&admin),
+        Some(json!({"Title":"Beta","Overview":"","OfficialRating":"Rated R"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"fan","Password":"test-password-123","Libraries":[films]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let fan = account(&router, "fan").await;
+    let fan_id = request(&router, "GET", "/api/v1/me", Some(&fan), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{fan_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let titles = |list: &Value| -> Vec<String> {
+        list["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["item"]["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // A shared collection shows each reader only what they may see.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&admin),
+        Some(
+            json!({"Kind":"collection","Name":"Picks","ItemIDs":[alpha,beta,delta],"Shared":true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let picks = v["id"].as_i64().unwrap();
+    let (_, lists) = request(&router, "GET", "/api/v1/lists", Some(&fan), None).await;
+    let summary = lists
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == picks)
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (&summary["mine"], &summary["shared"], &summary["smart"]),
+        (&json!(false), &json!(true), &json!(false))
+    );
+    let (status, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{picks}"),
+        Some(&fan),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(titles(&list), ["Alpha"]);
+    assert_eq!(list["rule"], Value::Null);
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{picks}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(titles(&list), ["Alpha", "Beta", "Delta"]);
+    assert_eq!(list["mine"], true);
+    // Only the owner changes it.
+    let write = json!({"Kind":"collection","Name":"Mine now","ItemIDs":[alpha],"Revision":1});
+    for (method, path, body) in [
+        ("PUT", format!("/api/v1/lists/{picks}"), Some(write.clone())),
+        ("DELETE", format!("/api/v1/lists/{picks}"), None),
+        (
+            "PUT",
+            format!("/api/v1/lists/{picks}/cursor"),
+            Some(json!({"Revision":1,"Cursor":0})),
+        ),
+    ] {
+        let (status, _) = request(&router, method, &path, Some(&fan), body).await;
+        assert_eq!(status, 404, "{method} {path}");
+    }
+    // Unsharing hides it again.
+    let (status, v) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/lists/{picks}"),
+        Some(&admin),
+        Some(json!({"Kind":"collection","Name":"Picks","ItemIDs":[alpha,beta,delta],"Revision":1})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/lists/{picks}"),
+            Some(&fan),
+            None
+        )
+        .await
+        .0,
+        404
+    );
+    let (_, lists) = request(&router, "GET", "/api/v1/lists", Some(&fan), None).await;
+    assert!(lists.as_array().unwrap().iter().all(|l| l["id"] != picks));
+
+    // Invalid options.
+    for body in [
+        json!({"Kind":"collection","Name":"x","ItemIDs":[alpha],"Rule":{"Favorites":true}}),
+        json!({"Kind":"playlist","Name":"x","ItemIDs":[],"Rule":{"Favorites":true}}),
+        json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Sort":"title"}}),
+        json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Query":"x".repeat(201)}}),
+        json!({"Kind":"queue","Name":"x","ItemIDs":[],"Shared":true}),
+    ] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/lists",
+            Some(&fan),
+            Some(body.clone()),
+        )
+        .await;
+        assert_eq!(status, 400, "{body} {v}");
+    }
+    // A smart collection's library must be readable by its owner.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&fan),
+        Some(json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Library":private}})),
+    )
+    .await;
+    assert_eq!(status, 404);
+
+    // A smart collection runs its filters for whoever reads it.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/items/{gamma}/user-data"),
+        Some(&fan),
+        Some(json!({"Favorite":true})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&fan),
+        Some(json!({"Kind":"collection","Name":"Loved","ItemIDs":[],"Shared":true,"Rule":{"Library":films,"Favorites":true}})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let loved = v["id"].as_i64().unwrap();
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{loved}"),
+        Some(&fan),
+        None,
+    )
+    .await;
+    assert_eq!(titles(&list), ["Gamma"]);
+    assert_eq!(list["rule"], json!({"Library":films,"Favorites":true}));
+    assert_eq!(list["smart"], true);
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{loved}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert!(titles(&list).is_empty(), "the reader's own favourites");
+    // A library-wide smart collection hides what the reader may not see.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&admin),
+        Some(json!({"Kind":"collection","Name":"Everything","ItemIDs":[],"Shared":true,"Rule":{}})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let everything = v["id"].as_i64().unwrap();
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{everything}"),
+        Some(&fan),
+        None,
+    )
+    .await;
+    let mut seen = titles(&list);
+    seen.sort();
+    assert_eq!(seen, ["Alpha", "Gamma"]);
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{everything}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(titles(&list).len(), 4);
+    // Turning it into an ordinary collection drops the filters.
+    let (status, v) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/lists/{everything}"),
+        Some(&admin),
+        Some(json!({"Kind":"collection","Name":"Everything","ItemIDs":[gamma],"Revision":1})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{everything}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (titles(&list), list["rule"].clone(), list["smart"].clone()),
+        (vec!["Gamma".to_owned()], Value::Null, json!(false))
+    );
+    // Revoking the grant hides shared lists' titles.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{fan_id}/access"),
+        Some(&admin),
+        Some(json!({"Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, list) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{loved}"),
+        Some(&fan),
+        None,
+    )
+    .await;
+    assert!(titles(&list).is_empty());
+    app.shutdown().await;
+}

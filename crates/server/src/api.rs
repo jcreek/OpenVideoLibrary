@@ -436,12 +436,7 @@ async fn items(
                     r.get::<_, i64>(0)
                 })
                 .optional()?;
-                let (sql, args) = item_query(&tx, u, &q)?;
-                let mut s = tx.prepare(&sql)?;
-                let rows = s
-                    .query_map(params_from_iter(args), item_row)?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                drop(s);
+                let rows = run_item_query(&tx, u, &q)?;
                 if !tx.is_autocommit() {
                     tx.commit()?;
                 }
@@ -449,6 +444,38 @@ async fn items(
             })
             .await?,
     ))
+}
+
+fn run_item_query(
+    c: &rusqlite::Connection,
+    u: User,
+    q: &HashMap<String, String>,
+) -> Result<Vec<Value>> {
+    let (sql, args) = item_query(c, u, q)?;
+    let mut s = c.prepare(&sql)?;
+    let rows = s
+        .query_map(params_from_iter(args), item_row)?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(rows)
+}
+
+/// The library list's query in its own read transaction, for smart
+/// collections.
+pub(crate) fn query_items(
+    c: &mut rusqlite::Connection,
+    u: User,
+    q: &HashMap<String, String>,
+) -> Result<Vec<Value>> {
+    let tx = c.transaction()?;
+    tx.query_row("SELECT 1 FROM main.items LIMIT 1", [], |r| {
+        r.get::<_, i64>(0)
+    })
+    .optional()?;
+    let rows = run_item_query(&tx, u, q)?;
+    if !tx.is_autocommit() {
+        tx.commit()?;
+    }
+    Ok(rows)
 }
 /// Shared production query builder, also used by the reproducible SQL profiler.
 pub fn item_query(

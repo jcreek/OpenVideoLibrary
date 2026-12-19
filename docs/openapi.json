@@ -3668,6 +3668,18 @@
           },
           "cursor": {
             "type": "integer"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The reader owns this list and may change it."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Readable by every account, each under its own access."
+          },
+          "smart": {
+            "type": "boolean",
+            "description": "A smart collection, with filters instead of saved titles."
           }
         },
         "required": [
@@ -3675,7 +3687,10 @@
           "kind",
           "name",
           "revision",
-          "cursor"
+          "cursor",
+          "mine",
+          "shared",
+          "smart"
         ],
         "additionalProperties": false
       },
@@ -3712,7 +3727,46 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 1000,
-            "description": "Total saved entries, including entries hidden by current access or media availability."
+            "description": "Total saved entries, including entries hidden by current access or media availability. For a smart collection, the titles its filters matched for this reader."
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "The reader owns this list and may change it."
+          },
+          "shared": {
+            "type": "boolean",
+            "description": "Readable by every account, each under its own access."
+          },
+          "smart": {
+            "type": "boolean",
+            "description": "A smart collection, with filters instead of saved titles."
+          },
+          "rule": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A smart collection's filters, or null.",
+            "properties": {
+              "Query": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "Library": {
+                "type": "integer"
+              },
+              "Series": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "Favorites": {
+                "type": "boolean"
+              },
+              "Continue": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [
@@ -3722,7 +3776,11 @@
           "revision",
           "cursor",
           "entries",
-          "entry_count"
+          "entry_count",
+          "mine",
+          "shared",
+          "smart",
+          "rule"
         ],
         "additionalProperties": false
       },
@@ -3772,6 +3830,34 @@
           "Cursor": {
             "type": "integer",
             "minimum": 0
+          },
+          "Shared": {
+            "type": "boolean",
+            "description": "Readable by every account, each under its own access. Not for queues."
+          },
+          "Rule": {
+            "type": "object",
+            "description": "A smart collection's filters, the same as the library list's. They are run for each reader, under the reader's grants, parental limits and favourites, and show at most 200 titles. Only for a collection with no ItemIDs and Cursor 0.",
+            "properties": {
+              "Query": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "Library": {
+                "type": "integer"
+              },
+              "Series": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "Favorites": {
+                "type": "boolean"
+              },
+              "Continue": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
           }
         },
         "required": [

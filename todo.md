@@ -186,7 +186,10 @@ Audit the complete inventory against the pinned release before claiming parity.
   (19 December). API, browser and query-profile evidence in VALIDATION.
 - [x] Per-user star ratings, favourites and preferences, with the same
   enforcement (API, browser and visibility tests; see VALIDATION).
-- [ ] Add shared and smart collections with the same consistent enforcement.
+- [x] Shared and smart collections with the same enforcement: lists shared
+  read-only with every account and smart collections from library filters,
+  each run under the reader's access (API and browser tests; see
+  VALIDATION). Sharing with chosen accounts is not implemented.
 - [ ] Expand scheduled tasks, administration, notifications and reporting.
 - [x] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback
   (M3U tuners, XMLTV guide, per-viewer access, live HLS sessions; local

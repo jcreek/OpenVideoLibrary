@@ -1,4 +1,4 @@
-import {test,expect,type Route,type Page,type Cookie} from '@playwright/test';
+import {test,expect,type Route,type Page,type Cookie,type BrowserContext} from '@playwright/test';
 import {spawn,execFileSync,type ChildProcess} from 'node:child_process';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -1584,6 +1584,26 @@ test('a pause before playback can start is kept',async({page})=>{
 });
 // Reused across engines, like the administrator's, to stay under the sign-in limit.
 let parentalViewerCookie:Cookie|undefined;
+// Signs a second account into its own browser context, reusing its session
+// across tests because sign-ins are rate limited.
+async function signInViewer(context:BrowserContext,name:string,secret:string){
+ const headers={'X-OVL-Request':'1'};
+ const viewer=await context.newPage();
+ if(parentalViewerCookie)await context.addCookies([parentalViewerCookie]);
+ if(!parentalViewerCookie||!(await viewer.request.get('/api/v1/me',{headers})).ok()){
+  await context.clearCookies();
+  // Earlier cases in this engine's run may have used the minute's sign-ins.
+  let status=0;
+  for(const until=Date.now()+65000;Date.now()<until;await new Promise(r=>setTimeout(r,2000))){
+   status=(await viewer.request.post('/api/v1/login',{headers,data:{Name:name,Password:secret}})).status();
+   if(status!==429)break;
+  }
+  expect(status).toBe(200);
+  parentalViewerCookie=(await context.cookies()).find(c=>c.name==='ovl_session');
+ }
+ return viewer;
+}
+
 test('a parental limit set in the UI hides a title rated above it',async({page,browser})=>{
  test.setTimeout(150000);
  const headers={'X-OVL-Request':'1'};
@@ -1621,19 +1641,7 @@ test('a parental limit set in the UI hides a title rated above it',async({page,b
   // The viewer, in its own browser context, sees the other title only.
   const context=await browser.newContext({baseURL:'http://127.0.0.1:18096'});
   try{
-   const viewer=await context.newPage();
-   if(parentalViewerCookie)await context.addCookies([parentalViewerCookie]);
-   if(!parentalViewerCookie||!(await viewer.request.get('/api/v1/me',{headers})).ok()){
-    await context.clearCookies();
-    // Earlier cases in this engine's run may have used the minute's sign-ins.
-    let status=0;
-    for(const until=Date.now()+65000;Date.now()<until;await new Promise(r=>setTimeout(r,2000))){
-     status=(await viewer.request.post('/api/v1/login',{headers,data:{Name:viewerName,Password:viewerPassword}})).status();
-     if(status!==429)break;
-    }
-    expect(status).toBe(200);
-    parentalViewerCookie=(await context.cookies()).find(c=>c.name==='ovl_session');
-   }
+   const viewer=await signInViewer(context,viewerName,viewerPassword);
    await viewer.goto('/');await expect(viewer.getByRole('heading',{name:'Your library'})).toBeVisible();
    await viewer.getByRole('button',{name:'All media',exact:true}).click();
    await expect(viewer.locator('.card').filter({has:viewer.getByRole('heading',{name:other.title,exact:true})}).first()).toBeVisible();
@@ -1731,5 +1739,53 @@ test('favourites, my rating and playback preferences follow the account',async({
  }finally{
   await page.request.put('/api/v1/items/'+item.id+'/user-data',{headers,data:{Favorite:false,Stars:null}});
   await page.request.put('/api/v1/me/preferences',{headers,data:{}});
+ }
+});
+
+test('a smart collection saved from library filters is shared with another account',async({page,browser})=>{
+ test.setTimeout(150000);
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const episodes=async()=>(await (await page.request.get('/api/v1/items')).json()).filter((i:{series:string})=>i.series==='Example');
+ if(!(await episodes()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Smart TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const [episode]=await episodes();expect(episode).toBeDefined();
+ const viewerName='parental-viewer',viewerPassword='parental-test-password-123';
+ const existing=(await (await page.request.get('/api/v1/users')).json()).find((u:{name:string})=>u.name===viewerName);
+ if(!existing)expect((await page.request.post('/api/v1/users',{headers,data:{Name:viewerName,Password:viewerPassword,Libraries:[episode.library_id]}})).status()).toBe(201);
+ else expect((await page.request.put('/api/v1/users/'+existing.id+'/access',{headers,data:{Libraries:[...new Set([...existing.libraries,episode.library_id])]}})).status()).toBe(200);
+ let created=0;
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.getByLabel('Library',{exact:true}).selectOption(String(episode.library_id));
+  await expect(page.locator('.card').filter({has:page.getByRole('heading',{name:episode.title,exact:true})}).first()).toBeVisible();
+  await page.getByRole('button',{name:'Save as smart collection',exact:true}).click();
+  const heading=page.locator('h3').filter({hasText:/^Smart: /});
+  await expect(heading).toBeVisible();
+  const name=(await heading.textContent())??'';
+  created=(await (await page.request.get('/api/v1/lists')).json()).find((l:{name:string,smart:boolean,mine:boolean})=>l.smart&&l.mine&&l.name===name)?.id;
+  expect(created).toBeTruthy();
+  await expect(page.locator('li').filter({hasText:episode.title}).first()).toBeVisible();
+  // Smart collections cannot be reordered or edited by hand.
+  await expect(page.getByRole('button',{name:'Move '+episode.title+' up'})).toHaveCount(0);
+  await page.getByRole('button',{name:'Share with everyone',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Stop sharing',exact:true})).toHaveAttribute('aria-pressed','true');
+  // The other account sees it, read-only, with the titles it may watch.
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:18096'});
+  try{
+   const viewer=await signInViewer(context,viewerName,viewerPassword);
+   await viewer.goto('/');await expect(viewer.getByRole('heading',{name:'Your library'})).toBeVisible();
+   await viewer.getByRole('button',{name:'Collections & playlists',exact:true}).click();
+   await viewer.getByRole('button',{name:`${name} · smart collection · shared with you`,exact:true}).click();
+   await expect(viewer.getByText('Shared with you; only its owner can change it.')).toBeVisible();
+   await expect(viewer.locator('li').filter({hasText:episode.title}).first()).toBeVisible();
+   await expect(viewer.getByRole('button',{name:'Delete list',exact:true})).toHaveCount(0);
+   await expect(viewer.getByRole('button',{name:'Share with everyone',exact:true})).toHaveCount(0);
+  }finally{await context.close();}
+ }finally{
+  if(created)await page.request.delete('/api/v1/lists/'+created,{headers});
  }
 });

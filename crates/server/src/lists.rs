@@ -1,5 +1,8 @@
-//! Personal collections, ordered playlists and persistent queues. Every read
-//! filters entries against current grants; writes validate every media path.
+//! Personal collections, ordered playlists and persistent queues, which their
+//! owner may share read-only with every account, and smart collections that
+//! store filters instead of entries. Every read filters entries against the
+//! reader's current grants and parental limits; writes validate every media
+//! path.
 use crate::{
     App,
     auth::{self, User, parse},
@@ -13,7 +16,7 @@ use axum::{
     http::StatusCode,
 };
 use rusqlite::{OptionalExtension, params};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::sync::Arc;
 #[derive(Deserialize)]
@@ -27,7 +30,58 @@ struct Write {
     revision: i64,
     #[serde(default)]
     cursor: usize,
+    /// Readable by every account under its own access.
+    #[serde(default)]
+    shared: bool,
+    /// Filters for a smart collection, which has no stored entries.
+    #[serde(default)]
+    rule: Option<Rule>,
 }
+
+/// A smart collection's filters, the same as the library list's.
+#[derive(Deserialize, Serialize, Clone, Default)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct Rule {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    series: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    favorites: bool,
+    #[serde(
+        default,
+        rename = "Continue",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    continuing: bool,
+}
+
+/// Most titles a smart collection shows.
+const SMART_LIMIT: i64 = 200;
+
+impl Rule {
+    fn valid(&self) -> bool {
+        self.query.chars().count() <= 200
+            && self.series.chars().count() <= 200
+            && !self.query.chars().any(char::is_control)
+            && !self.series.chars().any(char::is_control)
+    }
+    fn params(&self) -> std::collections::HashMap<String, String> {
+        let mut q = std::collections::HashMap::new();
+        q.insert("q".into(), self.query.clone());
+        q.insert("series".into(), self.series.clone());
+        if let Some(library) = self.library {
+            q.insert("library".into(), library.to_string());
+        }
+        q.insert("favorites".into(), self.favorites.to_string());
+        q.insert("continue".into(), self.continuing.to_string());
+        q.insert("limit".into(), SMART_LIMIT.to_string());
+        q
+    }
+}
+
 async fn validate(app: &Arc<App>, u: User, b: &Write) -> Result<Vec<i64>> {
     if !["collection", "playlist", "queue"].contains(&b.kind.as_str())
         || b.name.trim().is_empty()
@@ -36,6 +90,17 @@ async fn validate(app: &Arc<App>, u: User, b: &Write) -> Result<Vec<i64>> {
         || b.cursor > b.item_ids.len()
     {
         return Err(Error::new(400, "invalid list"));
+    }
+    if let Some(rule) = &b.rule
+        && (b.kind != "collection" || !b.item_ids.is_empty() || b.cursor != 0 || !rule.valid())
+    {
+        return Err(Error::new(
+            400,
+            "a smart collection has valid filters and no titles",
+        ));
+    }
+    if b.shared && b.kind == "queue" {
+        return Err(Error::new(400, "a playback queue cannot be shared"));
     }
     if b.kind == "collection"
         && b.item_ids
@@ -46,7 +111,11 @@ async fn validate(app: &Arc<App>, u: User, b: &Write) -> Result<Vec<i64>> {
     {
         return Err(Error::new(400, "duplicate collection item"));
     }
-    let mut libraries = Vec::with_capacity(b.item_ids.len());
+    let mut libraries = Vec::with_capacity(b.item_ids.len() + 1);
+    // A smart collection's library must be one its owner may read now.
+    if let Some(library) = b.rule.as_ref().and_then(|r| r.library) {
+        libraries.push(library);
+    }
     for id in &b.item_ids {
         libraries.push(media::item(app, u, *id).await?.1);
     }
@@ -56,18 +125,41 @@ pub async fn all(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
 ) -> Result<Json<Value>> {
-    Ok(Json(app.db.call(move|c|{let mut s=c.prepare("SELECT id,kind,name,revision,cursor FROM ovl_lists WHERE owner_id=? ORDER BY updated DESC,id DESC LIMIT 100")?;
-        let out=s.query_map([u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;Ok(Value::Array(out))}).await?))
+    // Your own lists first, then up to 100 lists others have shared.
+    Ok(Json(app.db.call(move|c|{let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.owner_id=?1 ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
+        let mut out=s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?;
+        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_list_shares h JOIN ovl_lists l ON l.id=h.list_id WHERE l.owner_id<>?1 ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
+        out.extend(s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?);Ok(Value::Array(out))}).await?))
 }
+/// Summary columns; `?1` is the reader.
+const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id),EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id)";
+
+fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    Ok(
+        json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?,"mine":r.get::<_,bool>(5)?,"shared":r.get::<_,bool>(6)?,"smart":r.get::<_,bool>(7)?}),
+    )
+}
+
 pub async fn one(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
     let (mut out,entries)=app.db.call(move|c|{
-        let out=c.query_row("SELECT id,kind,name,revision,cursor,(SELECT count(*) FROM ovl_list_entries WHERE list_id=ovl_lists.id) FROM ovl_lists WHERE id=? AND owner_id=?",params![id,u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?,"entry_count":r.get::<_,i64>(5)?}))).optional()?.ok_or_else(||Error::new(404,"list not found"))?;
+        // Readable by its owner, or by anyone once shared.
+        let (mut out,rule)=c.query_row(&format!("SELECT {SUMMARY},(SELECT count(*) FROM ovl_list_entries WHERE list_id=l.id),(SELECT rule FROM ovl_smart_lists m WHERE m.list_id=l.id) FROM ovl_lists l WHERE l.id=?2 AND (l.owner_id=?1 OR EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id))"),params![u.id,id],|r|{let mut out=summary(r)?;out["entry_count"]=r.get::<_,i64>(8)?.into();Ok((out,r.get::<_,Option<String>>(9)?))}).optional()?.ok_or_else(||Error::new(404,"list not found"))?;
+        if let Some(rule)=rule{
+            // Run the filters for this reader, as the library list does.
+            let rule:Rule=serde_json::from_str(&rule).map_err(|_|Error::new(500,"smart collection unreadable"))?;
+            out["rule"]=serde_json::to_value(&rule).map_err(|_|Error::new(500,"smart collection unreadable"))?;
+            let rows=crate::api::query_items(c,u,&rule.params())?;
+            out["entry_count"]=rows.len().into();
+            let entries=rows.into_iter().enumerate().map(|(position,item)|json!({"position":position,"item":item})).collect::<Vec<_>>();
+            return Ok((out,entries));
+        }
+        out["rule"]=Value::Null;
         let mut s=c.prepare(&format!("SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),e.position,{} FROM ovl_list_entries e JOIN items i ON i.id=e.item_id JOIN media_files f ON f.id=(SELECT min(f2.id) FROM media_files f2 WHERE f2.item_id=i.id AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f2.library_id AND a.user_id=?))) LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE e.list_id=? ORDER BY e.position LIMIT 1000",crate::api::RATING_COLUMN))?;
-        let entries=s.query_map(params![u.admin,u.id,u.id,id],|r|Ok(json!({"position":r.get::<_,i64>(9)?,"item":crate::api::item_row(r)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;Ok((out,entries))
+        let entries=s.query_map(params![u.admin,u.id,u.id,id],|r|Ok(json!({"position":r.get::<_,i64>(9)?,"item":crate::api::item_row(r)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;drop(s);Ok((out,entries))
     }).await?;
     // Re-resolve symlinks, and omit unavailable mounts without changing saved order.
     let mut visible = Vec::new();
@@ -106,12 +198,13 @@ pub async fn create(
                 params![u.id, b.kind, b.name, b.cursor as i64, auth::now()],
             )?;
             let id = tx.last_insert_rowid();
-            for (pos, item) in b.item_ids.into_iter().enumerate() {
+            for (pos, item) in b.item_ids.iter().enumerate() {
                 tx.execute(
                     "INSERT INTO ovl_list_entries VALUES(?,?,?)",
                     params![id, pos as i64, item],
                 )?;
             }
+            set_options(&tx, id, &b)?;
             tx.commit()?;
             Ok(id)
         })
@@ -132,7 +225,7 @@ pub async fn update(
         if b.revision!=rev{return Err(Error::new(409,"list changed; reload before saving"));}
         tx.execute("UPDATE ovl_lists SET kind=?,name=?,cursor=?,revision=revision+1,updated=? WHERE id=?",params![b.kind,b.name,b.cursor as i64,auth::now(),id])?;
         tx.execute("DELETE FROM ovl_list_entries WHERE list_id=?",[id])?;
-        for (pos,item) in b.item_ids.into_iter().enumerate(){tx.execute("INSERT INTO ovl_list_entries VALUES(?,?,?)",params![id,pos as i64,item])?;}tx.commit()?;Ok(rev+1)
+        for (pos,item) in b.item_ids.iter().enumerate(){tx.execute("INSERT INTO ovl_list_entries VALUES(?,?,?)",params![id,pos as i64,item])?;}set_options(&tx,id,&b)?;tx.commit()?;Ok(rev+1)
     }).await?;
     Ok(Json(json!({"id":id,"revision":revision})))
 }
@@ -154,6 +247,31 @@ pub async fn delete(
         })
         .await?;
     Ok(Json(json!({"ok":true})))
+}
+
+/// Stores whether a list is shared and its smart filters.
+fn set_options(c: &rusqlite::Connection, id: i64, b: &Write) -> Result<()> {
+    if b.shared {
+        c.execute(
+            "INSERT OR IGNORE INTO ovl_list_shares(list_id) VALUES(?)",
+            [id],
+        )?;
+    } else {
+        c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
+    }
+    match &b.rule {
+        Some(rule) => {
+            let rule = serde_json::to_string(rule).map_err(|_| Error::new(400, "invalid list"))?;
+            c.execute(
+                "INSERT INTO ovl_smart_lists(list_id,rule) VALUES(?,?) ON CONFLICT(list_id) DO UPDATE SET rule=excluded.rule",
+                params![id, rule],
+            )?;
+        }
+        None => {
+            c.execute("DELETE FROM ovl_smart_lists WHERE list_id=?", [id])?;
+        }
+    }
+    Ok(())
 }
 
 // Recheck grants in the same serialized transaction as a replacement. A grant
