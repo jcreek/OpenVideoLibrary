@@ -54,9 +54,9 @@ and those documents together as work is accepted.
 - [ ] Complete broader external security/provider review and accessibility
   acceptance. Preserve endpoint-wide permission checks, including artwork,
   subtitles, lists and existing playback sessions.
-- [ ] Resolve or explicitly accept the documented cleanup-reporting residuals:
-  duplicate unreadable-transcodes logs and removal-only `Swept.failed` counts
-  while inspection failures are logged separately.
+- [x] Resolve the cleanup-reporting residuals (19 December). Sweeps count
+  uninspected locations in `Swept.uninspected`, and an unusable `transcodes/`
+  is logged and counted once per sweep. Local regression and mutation check pass.
 - [ ] Add filesystem watching and validate safe incremental reconciliation.
   Missing, empty or replaced media mounts must preserve existing records.
 - [x] Reconcile stale image, benchmark-baseline and historical browser status

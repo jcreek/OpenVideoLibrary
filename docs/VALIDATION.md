@@ -1796,10 +1796,20 @@ directory.
   - **Save failures are logged in the save:** the failure is logged inside the
     tracked save, so it is not lost when the caller has gone.
 
-  A review of these fixes found nothing blocking. Two cosmetic points are left:
-  - an unreadable `transcodes/` can log twice per minute;
-  - `Swept.failed` counts failed removals, not failed inspections, which are
-    only logged.
+  A review of these fixes found nothing blocking. It left two cosmetic
+  points, resolved on 2026-12-19:
+  - an unreadable `transcodes/` could log twice per minute. Removal now
+    re-checks the directory only when the listing named workspaces, so each
+    location is logged once per sweep;
+  - `Swept.failed` counted failed removals only. A new `Swept.uninspected`
+    counts locations and entries that could not be inspected, and startup and
+    maintenance log it. `Swept.failed` still counts failed removals.
+
+  `uninspectable_cleanup_locations_are_counted_once_per_sweep` makes
+  `transcodes/` and `artwork/` unreadable and expects two uninspected and no
+  removals. It then puts a file where `transcodes/` belongs and expects one
+  uninspected, with the stale download still removed. Re-checking without
+  the guard makes the second case count two, and the test fails.
 
 ## Initial native media-load session expiry — 2026-11-22
 

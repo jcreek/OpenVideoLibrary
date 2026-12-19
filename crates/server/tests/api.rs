@@ -7828,7 +7828,8 @@ async fn sweep_removes_only_unowned_workspaces_and_stale_downloads() {
         swept,
         ovl_server::Swept {
             removed: 2,
-            failed: 0
+            failed: 0,
+            uninspected: 0
         }
     );
     assert!(!orphan.exists());
@@ -7875,7 +7876,8 @@ async fn an_unremovable_workspace_is_retried_and_does_not_block_startup() {
         swept,
         ovl_server::Swept {
             removed: 0,
-            failed: 1
+            failed: 1,
+            uninspected: 0
         }
     );
     assert!(orphan.join("v0-0.ts").exists());
@@ -7908,6 +7910,68 @@ async fn an_unremovable_workspace_is_retried_and_does_not_block_startup() {
     let swept = app.sweep_orphans(Duration::from_secs(600)).await.unwrap();
     assert_eq!(swept.removed, 1);
     assert!(!orphan.exists());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn uninspectable_cleanup_locations_are_counted_once_per_sweep() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: permission bits do not stop root");
+        return;
+    }
+    /// Restores access even if an assertion fails first.
+    struct Readable(Vec<std::path::PathBuf>);
+    impl Drop for Readable {
+        fn drop(&mut self) {
+            for path in &self.0 {
+                let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+    let root = TempDir::new().unwrap();
+    let (app, _router, _token) = setup(&root).await;
+    let transcodes = app.config.data.join("transcodes");
+    let artwork = app.config.data.join("artwork");
+    let orphan = transcodes.join("7".repeat(64));
+    let download = artwork.join(format!("poster-{}", "6".repeat(64)));
+    std::fs::create_dir_all(&orphan).unwrap();
+    std::fs::create_dir_all(&artwork).unwrap();
+    std::fs::write(&download, b"jpeg").unwrap();
+    age(&download, Duration::from_secs(3600));
+    let _restore = Readable(vec![transcodes.clone(), artwork.clone()]);
+    for dir in [&transcodes, &artwork] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+    }
+    // Each unreadable directory is one uninspected location: the transcodes
+    // listing failure is not counted again when removal re-checks it.
+    let swept = app.sweep_orphans(Duration::from_secs(600)).await.unwrap();
+    assert_eq!(
+        swept,
+        ovl_server::Swept {
+            removed: 0,
+            failed: 0,
+            uninspected: 2
+        }
+    );
+    for dir in [&transcodes, &artwork] {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    assert!(orphan.exists() && download.exists());
+    // A file where a directory belongs is also uninspected, not an error.
+    std::fs::remove_dir_all(&transcodes).unwrap();
+    std::fs::write(&transcodes, b"not a directory").unwrap();
+    let swept = app.sweep_orphans(Duration::from_secs(600)).await.unwrap();
+    assert_eq!(
+        swept,
+        ovl_server::Swept {
+            removed: 1,
+            failed: 0,
+            uninspected: 1
+        }
+    );
+    assert!(!download.exists());
     app.shutdown().await;
 }
 
@@ -8007,7 +8071,7 @@ async fn a_sweep_is_skipped_while_earlier_sweep_work_is_still_running() {
 
 /// Holds the stalled listing in the test below until released.
 static LISTING_GATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-fn stalled_listing(data: &Path) -> Vec<String> {
+fn stalled_listing(data: &Path) -> ovl_server::Workspaces {
     drop(LISTING_GATE.lock());
     ovl_server::workspace_names(data)
 }
@@ -8062,8 +8126,11 @@ async fn sweep_work_stuck_past_its_bound_keeps_later_sweeps_out() {
 /// lies inside the test's temporary data directory, so if the name filter
 /// regresses this deletes only a test file. Never list "..", "/", absolute
 /// paths or anything else that could reach outside the temporary directory.
-fn hostile_listing(_: &Path) -> Vec<String> {
-    vec!["../decoy".into(), "a".repeat(63)]
+fn hostile_listing(_: &Path) -> ovl_server::Workspaces {
+    ovl_server::Workspaces {
+        names: vec!["../decoy".into(), "a".repeat(63)],
+        uninspected: 0,
+    }
 }
 
 #[tokio::test]
