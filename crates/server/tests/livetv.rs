@@ -471,6 +471,68 @@ async fn tuners_channels_guide_and_access_follow_the_rules() {
         "{v}"
     );
     assert_eq!(v["programmes"], 2);
+    // A new tuner whose guide has a stray `&` keeps the programmes before it.
+    let partial = root.path().join("partial.xml");
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let at = |offset: u64| {
+        humantime::format_rfc3339_seconds(std::time::UNIX_EPOCH + Duration::from_secs(now + offset))
+            .to_string()
+            .replace(['-', ':', 'T'], "")
+            .replace('Z', " +0000")
+    };
+    std::fs::write(
+        &partial,
+        format!(
+            "<tv><programme channel=\"news.example\" start=\"{}\" stop=\"{}\"><title>Kept</title></programme>\
+             <programme channel=\"news.example\" start=\"{}\"><title>Fish & Chips</title></programme></tv>",
+            at(0),
+            at(3600),
+            at(3600)
+        ),
+    )
+    .unwrap();
+    let second_playlist = root.path().join("second.m3u");
+    std::fs::write(
+        &second_playlist,
+        "#EXTM3U\n#EXTINF:-1 tvg-id=\"news.example\",Second News\nhttp://127.0.0.1:9/second.ts\n",
+    )
+    .unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Second","Playlist":second_playlist,"Guide":partial})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(v["programmes"], 1, "{v}");
+    let (_, tuners) = request(&router, "GET", "/api/v1/livetv/tuners", Some(&admin), None).await;
+    let second = tuners
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == v["id"])
+        .unwrap();
+    assert!(
+        second["error"]
+            .as_str()
+            .unwrap()
+            .contains("kept 1 programmes before it"),
+        "{second}"
+    );
+    let (status, _) = request(
+        &router,
+        "DELETE",
+        &format!("/api/v1/livetv/tuners/{}", v["id"]),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
     // A guide window that would overflow is refused.
     for query in [
         format!("start={}", i64::MAX),

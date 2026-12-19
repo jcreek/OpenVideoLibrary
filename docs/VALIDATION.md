@@ -2811,13 +2811,18 @@ parsing runs on a blocking thread.
 A tuner is reloaded when its last load is over 12 hours old. Tuners are
 checked 30 s after startup and then hourly, so restarts do not postpone a
 refresh. A reload can also be requested (`/refresh`). Only one refresh runs
-at a time; an administrator's refresh during another answers 429. A tuner
-whose first load fails outright is removed again.
+at a time; an administrator's refresh during another answers 429. An
+unreachable source does not remove a new tuner: it is kept with the error
+recorded. Only a load or parse that errors out (a timeout, 504, or a failed
+worker, 502) removes a tuner while it is being added.
 
 A source that fails to load keeps the last good channels or programmes and
 reports the error on the tuner. So does a source that answers 200 with no
 channels or programmes for a tuner that had some, such as a sign-in or
-expiry page, and a guide that is malformed or truncated.
+expiry page, and a guide that is malformed or truncated. A guide with no
+earlier copy keeps the programmes parsed before the error, such as a stray
+`&`, and records the error. A kept copy still loses programmes that ended
+more than six hours ago.
 
 Parsing:
 - Only `http(s)` channel addresses are kept. A `file://` entry, or any other
@@ -2834,7 +2839,10 @@ Parsing:
   else its name, with an occurrence number for repeats. Reordering a
   playlist, adding channels, or a provider rotating tokens in addresses
   therefore keeps channel IDs and open sessions. A refresh changes a
-  session's address only for its next start.
+  session's address only for its next start. A channel whose `tvg-id`
+  changes (or, without one, whose name changes) gets a new ID, and its open
+  sessions end. Channels sharing a `tvg-id` are told apart by order, so
+  reordering them swaps their IDs.
 
 Access:
 - Administrators always have Live TV. Viewers need a grant

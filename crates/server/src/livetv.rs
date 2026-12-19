@@ -193,7 +193,18 @@ const DEFAULT_PROGRAMME: i64 = 3600;
 /// External entities are never resolved. Malformed XML is an error, so a
 /// broken download never replaces a good guide.
 pub fn parse_xmltv(text: &str) -> std::result::Result<Vec<Programme>, String> {
+    match parse_xmltv_partial(text) {
+        (programmes, None) => Ok(programmes),
+        (_, Some(error)) => Err(error),
+    }
+}
+
+/// Parses as much of a guide as is well formed: the programmes complete
+/// before any error, and the error. Feeds with one stray `&` are common, and
+/// a new tuner is better off with the programmes before it.
+pub fn parse_xmltv_partial(text: &str) -> (Vec<Programme>, Option<String>) {
     use quick_xml::{Reader, events::Event};
+    let mut problem = None;
     // Text is trimmed per field at the end of each programme, not per
     // event, so spaces around entity references survive.
     let mut reader = Reader::from_str(text);
@@ -305,9 +316,15 @@ pub fn parse_xmltv(text: &str) -> std::result::Result<Vec<Programme>, String> {
                 b"title" | b"desc" => field = None,
                 _ => {}
             },
-            Ok(Event::Eof) if depth > 0 => return Err("guide is not valid XML: truncated".into()),
+            Ok(Event::Eof) if depth > 0 => {
+                problem = Some("guide is not valid XML: truncated".to_owned());
+                break;
+            }
             Ok(Event::Eof) => break,
-            Err(error) => return Err(format!("guide is not valid XML: {error}")),
+            Err(error) => {
+                problem = Some(format!("guide is not valid XML: {error}"));
+                break;
+            }
             _ => {}
         }
     }
@@ -321,7 +338,7 @@ pub fn parse_xmltv(text: &str) -> std::result::Result<Vec<Programme>, String> {
             out[i].stop = next.unwrap_or(out[i].start.saturating_add(DEFAULT_PROGRAMME));
         }
     }
-    Ok(out)
+    (out, problem)
 }
 
 use crate::{
@@ -478,7 +495,8 @@ async fn parse_off_executor<T: Send + 'static>(
 pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
     // One refresh at a time bounds the memory and blocking threads that
     // large sources take.
-    let _slot = REFRESHING
+    let _slot = app
+        .livetv_refresh
         .acquire()
         .await
         .map_err(|_| Error::new(503, "server stopping"))?;
@@ -487,13 +505,12 @@ pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
 
 /// Refreshes unless another refresh is running, for administrator requests.
 async fn refresh_now(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
-    let _slot = REFRESHING
+    let _slot = app
+        .livetv_refresh
         .try_acquire()
         .map_err(|_| Error::new(429, "a tuner refresh is already running"))?;
     refresh_locked(app, id).await
 }
-
-static REFRESHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 /// A channel's identity across refreshes: its guide ID, or else its name,
 /// with the occurrence number among channels sharing it. Reordering a
@@ -555,24 +572,37 @@ async fn refresh_locked(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
         Some(guide) => match load(app, guide).await {
             Ok(text) => {
                 let horizon = auth::now() - GUIDE_HISTORY;
-                match parse_off_executor(app, move || {
-                    parse_xmltv(&text).map(|all| {
-                        all.into_iter()
-                            .filter(|p| p.stop > horizon)
-                            .collect::<Vec<_>>()
-                    })
+                let (parsed, error, total) = parse_off_executor(app, move || {
+                    let (all, error) = parse_xmltv_partial(&text);
+                    let total = all.len();
+                    let current = all
+                        .into_iter()
+                        .filter(|p| p.stop > horizon)
+                        .collect::<Vec<_>>();
+                    (current, error, total)
                 })
-                .await?
-                {
-                    Ok(parsed) if parsed.is_empty() && had_programmes > 0 => {
-                        problems.push("guide: no programmes found; kept the last copy".into());
-                        None
-                    }
-                    Ok(parsed) => Some(parsed),
-                    Err(error) => {
+                .await?;
+                match error {
+                    // A guide that worked before keeps its last copy.
+                    Some(error) if had_programmes > 0 => {
                         problems.push(format!("guide: {error}; kept the last copy"));
                         None
                     }
+                    // A new guide keeps what parsed before the error.
+                    Some(error) => {
+                        problems.push(format!(
+                            "guide: {error}; kept {} programmes before it",
+                            parsed.len()
+                        ));
+                        Some(parsed)
+                    }
+                    // Junk with no programmes at all keeps the last copy; a
+                    // valid guide that is merely all in the past replaces it.
+                    None if total == 0 && had_programmes > 0 => {
+                        problems.push("guide: no programmes found; kept the last copy".into());
+                        None
+                    }
+                    None => Some(parsed),
                 }
             }
             Err(error) => {
@@ -621,8 +651,16 @@ async fn refresh_locked(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
                     tx.execute("DELETE FROM ovl_channels WHERE id=?", [channel])?;
                 }
             }
-            if let Some(programmes) = &programmes {
+            if programmes.is_some() {
                 tx.execute("DELETE FROM ovl_programmes WHERE tuner_id=?", [id])?;
+            } else {
+                // A kept copy still loses programmes that have ended.
+                tx.execute(
+                    "DELETE FROM ovl_programmes WHERE tuner_id=? AND stop<=?",
+                    params![id, auth::now() - GUIDE_HISTORY],
+                )?;
+            }
+            if let Some(programmes) = &programmes {
                 let mut insert = tx.prepare("INSERT INTO ovl_programmes(tuner_id,guide_id,start,stop,title,description) VALUES(?,?,?,?,?,?)")?;
                 for p in programmes {
                     insert.execute(params![id, p.guide_id, p.start, p.stop, p.title, p.description])?;
@@ -1044,5 +1082,15 @@ http://streams.example/orphan-without-extinf
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[test]
+    fn a_stray_ampersand_keeps_the_programmes_before_it() {
+        let text = "<tv><programme channel=\"a\" start=\"20261219180000 +0000\" stop=\"20261219190000 +0000\"><title>One</title></programme>\
+                    <programme channel=\"a\" start=\"20261219190000 +0000\"><title>Fish & Chips</title></programme></tv>";
+        let (programmes, error) = super::parse_xmltv_partial(text);
+        assert_eq!(programmes.len(), 1);
+        assert_eq!(programmes[0].title, "One");
+        assert!(error.unwrap().contains("not valid XML"));
+        assert!(super::parse_xmltv(text).is_err());
     }
 }

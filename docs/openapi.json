@@ -2294,7 +2294,7 @@
             }
           },
           "502": {
-            "description": "The first load failed outright; the tuner is not kept",
+            "description": "Loading or parsing failed with an error; the tuner is not kept. An unreachable source is kept with its error recorded",
             "content": {
               "application/json": {
                 "schema": {

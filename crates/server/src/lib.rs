@@ -118,6 +118,8 @@ pub struct App {
     pub watch_reconciles: std::sync::atomic::AtomicUsize,
     #[doc(hidden)]
     pub watch_full_scans: std::sync::atomic::AtomicUsize,
+    /// One Live TV tuner refresh at a time.
+    pub livetv_refresh: Semaphore,
     _lock: File,
 }
 impl App {
@@ -196,6 +198,7 @@ impl App {
             watched_roots: std::sync::atomic::AtomicUsize::new(0),
             watch_reconciles: std::sync::atomic::AtomicUsize::new(0),
             watch_full_scans: std::sync::atomic::AtomicUsize::new(0),
+            livetv_refresh: Semaphore::new(1),
             _lock: lock,
         }))
     }

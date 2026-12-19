@@ -11,9 +11,14 @@ const username='browser-admin',password='browser-test-password-123';
 let sessionCookie:Cookie|undefined;
 async function signIn(page:Page){
  const headers={'X-OVL-Request':'1'};
- if(sessionCookie){await page.context().addCookies([sessionCookie]);if((await page.request.get('/api/v1/me',{headers})).ok())return;await page.context().clearCookies();}
+ if(sessionCookie){await page.context().addCookies([sessionCookie]);if((await page.request.get('/api/v1/me',{headers})).ok()){await resetPreferences(page);return;}await page.context().clearCookies();}
  expect((await page.request.post('/api/v1/login',{headers,data:{Name:username,Password:password}})).status()).toBe(200);
  sessionCookie=(await page.context().cookies()).find(c=>c.name==='ovl_session');
+ await resetPreferences(page);
+}
+// The player saves its mode to the shared account; each test starts from the defaults.
+async function resetPreferences(page:Page){
+ expect((await page.request.put('/api/v1/me/preferences',{headers:{'X-OVL-Request':'1'},data:{}})).status()).toBe(200);
 }
 test.beforeAll(async()=>{
  root=mkdtempSync(join(process.env.OVL_TEST_TMP||tmpdir(),'ovl-browser-'));media=join(root,'media');mkdirSync(media);

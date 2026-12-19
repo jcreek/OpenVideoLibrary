@@ -25,7 +25,7 @@ async function watch(channel:Channel){
  api('livetv/guide?channel='+channel.id).then((programmes:Programme[])=>{if(mine===generation)guide=programmes;},()=>{});
  let p;
  try{p=await api('livetv/channels/'+channel.id+'/playback','POST',{Mode:mode});}
- catch(error){if(mine===generation)status='';throw error;}
+ catch(error){if(mine===generation){status='';current=null;guide=[];}throw error;}
  if(mine!==generation){await fetch('/api/v1/playback/'+p.id,{method:'DELETE',headers:{'X-OVL-Request':'1'}}).catch(()=>{});return;}
  session=p.id;
  const {default:Hls}=await import('hls.js');

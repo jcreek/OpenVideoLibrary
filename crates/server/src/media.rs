@@ -83,11 +83,15 @@ pub(crate) const MEDIA_DEMUXERS: &str =
 pub(crate) fn redact_urls(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = ["http://", "https://", "tcp://", "tls://"]
-        .iter()
-        .filter_map(|scheme| rest.find(scheme))
-        .min()
-    {
+    // Schemes are matched without regard to case; ASCII lowering keeps
+    // byte offsets.
+    while let Some(at) = {
+        let lower = rest.to_ascii_lowercase();
+        ["http://", "https://", "tcp://", "tls://"]
+            .iter()
+            .filter_map(|scheme| lower.find(scheme))
+            .min()
+    } {
         out.push_str(&rest[..at]);
         out.push_str("<url>");
         let tail = &rest[at..];
@@ -1309,5 +1313,6 @@ mod redact_tests {
             "Opening '<url>' failed\n<url> x"
         );
         assert_eq!(super::redact_urls("no addresses"), "no addresses");
+        assert_eq!(super::redact_urls("é HTTP://Host/x é"), "é <url> é");
     }
 }
