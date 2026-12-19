@@ -1,0 +1,199 @@
+//! Filesystem watching: changes are reconciled without a scan request, and
+//! nothing a watch sees can remove records.
+use ovl_server::{App, Config};
+use std::{
+    path::{Path, PathBuf},
+    sync::{Arc, atomic::Ordering},
+    time::Duration,
+};
+use tempfile::TempDir;
+
+fn config(root: &Path) -> Config {
+    Config {
+        data: root.join("data"),
+        listen: "127.0.0.1:0".into(),
+        web: root.join("web"),
+        secure_cookies: false,
+        max_streams: 2,
+        transcode_bytes: 16 << 20,
+        min_free_bytes: 1 << 20,
+        scan_interval: Duration::from_secs(3600),
+        stream_idle: Duration::from_secs(5),
+        watch: Some(Duration::from_millis(200)),
+    }
+}
+
+async fn wait_for(what: &str, mut ready: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while !ready().await {
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
+}
+
+async fn files(app: &Arc<App>) -> Vec<(String, i64)> {
+    app.db
+        .call(|c| {
+            let mut s = c.prepare("SELECT path,size FROM media_files ORDER BY path")?;
+            Ok(s.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+        .await
+        .unwrap()
+}
+
+async fn indexed(app: &Arc<App>, path: &Path) -> bool {
+    let path = path.to_string_lossy().into_owned();
+    files(app).await.iter().any(|(p, _)| *p == path)
+}
+
+async fn offline(app: &Arc<App>) -> bool {
+    app.db
+        .call(|c| Ok(c.query_row("SELECT offline FROM libraries", [], |r| r.get(0))?))
+        .await
+        .unwrap()
+}
+
+/// Creates a file and waits for the watcher to index it, so every change made
+/// before it has been seen and reconciled.
+async fn sync_point(app: &Arc<App>, dir: &Path, name: &str) {
+    let marker = dir.join(name);
+    std::fs::write(&marker, b"marker").unwrap();
+    wait_for(name, async || indexed(app, &marker).await).await;
+}
+
+async fn watched_library(root: &TempDir) -> (Arc<App>, PathBuf) {
+    let media = root.path().join("media");
+    std::fs::create_dir_all(&media).unwrap();
+    let media = std::fs::canonicalize(media).unwrap();
+    std::fs::write(media.join("Existing.S01E01.mkv"), b"existing").unwrap();
+    let app = App::open(config(root.path())).unwrap();
+    let path = media.to_string_lossy().into_owned();
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO libraries(name,path,kind) VALUES('TV',?,'tv')",
+                [path],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    ovl_server::scan::start(app.clone()).await.unwrap();
+    wait_for("the first scan", async || {
+        app.scans.available_permits() == 1
+    })
+    .await;
+    app.background();
+    app.watch_refresh.notify_one();
+    wait_for("the watch", async || {
+        app.watched_roots.load(Ordering::Acquire) == 1
+    })
+    .await;
+    (app, media)
+}
+
+#[tokio::test]
+async fn watched_changes_are_indexed_and_never_remove_records() {
+    let root = TempDir::new().unwrap();
+    let (app, media) = watched_library(&root).await;
+    let existing = media.join("Existing.S01E01.mkv");
+    assert!(indexed(&app, &existing).await);
+
+    // A new file is indexed without a scan request.
+    let created = media.join("New.Show.S01E01.mkv");
+    std::fs::write(&created, b"new").unwrap();
+    wait_for("a created file", async || indexed(&app, &created).await).await;
+
+    // A directory moved in is reconciled as a whole.
+    let staging = root.path().join("staging");
+    std::fs::create_dir_all(staging.join("Season 2")).unwrap();
+    std::fs::write(staging.join("Season 2/New.Show.S02E01.mkv"), b"two").unwrap();
+    std::fs::rename(staging.join("Season 2"), media.join("Season 2")).unwrap();
+    let moved = media.join("Season 2/New.Show.S02E01.mkv");
+    wait_for("a moved-in directory", async || indexed(&app, &moved).await).await;
+
+    // A grown file's size is updated.
+    std::fs::write(&created, b"new and longer").unwrap();
+    let path = created.to_string_lossy().into_owned();
+    wait_for("an updated size", async || {
+        files(&app).await.contains(&(path.clone(), 14))
+    })
+    .await;
+
+    // Removing a file keeps its record, and a symlink out of the root is not
+    // followed.
+    std::fs::remove_file(&existing).unwrap();
+    let outside = root.path().join("Outside.S01E01.mkv");
+    std::fs::write(&outside, b"outside").unwrap();
+    let link = media.join("Linked.S01E01.mkv");
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    sync_point(&app, &media, "Marker.S09E01.mkv").await;
+    assert!(indexed(&app, &existing).await, "a removal deleted a record");
+    assert!(!indexed(&app, &link).await, "a symlink was indexed");
+    assert!(!offline(&app).await);
+
+    tokio::time::timeout(Duration::from_secs(10), app.shutdown())
+        .await
+        .expect("shutdown waited on the watcher");
+}
+
+#[tokio::test]
+async fn a_replaced_empty_root_keeps_records_and_is_watched_again() {
+    let root = TempDir::new().unwrap();
+    let (app, media) = watched_library(&root).await;
+    let before = files(&app).await;
+    assert_eq!(before.len(), 1);
+
+    // An unmounted or replaced mount: the root is now a different, empty
+    // directory. Its full scan finds no media, so it marks the library
+    // offline and removes nothing.
+    std::fs::rename(&media, root.path().join("old-media")).unwrap();
+    std::fs::create_dir(&media).unwrap();
+    app.watch_refresh.notify_one();
+    wait_for("the offline mark", async || offline(&app).await).await;
+    assert_eq!(files(&app).await, before, "records changed");
+
+    // The new directory is watched: media added to it is indexed.
+    sync_point(&app, &media, "Returned.S01E02.mkv").await;
+    assert_eq!(files(&app).await.len(), 2);
+    assert_eq!(app.watched_roots.load(Ordering::Acquire), 1);
+
+    tokio::time::timeout(Duration::from_secs(10), app.shutdown())
+        .await
+        .expect("shutdown waited on the watcher");
+}
+
+#[tokio::test]
+async fn a_missing_root_keeps_records_and_watching_can_be_disabled() {
+    let root = TempDir::new().unwrap();
+    let (app, media) = watched_library(&root).await;
+    let before = files(&app).await;
+    std::fs::rename(&media, root.path().join("gone")).unwrap();
+    app.watch_refresh.notify_one();
+    wait_for("the root to be unwatched", async || {
+        app.watched_roots.load(Ordering::Acquire) == 0
+    })
+    .await;
+    assert_eq!(files(&app).await, before, "records changed");
+    app.shutdown().await;
+    drop(app);
+
+    // With watching off, a change waits for a scan.
+    std::fs::rename(root.path().join("gone"), &media).unwrap();
+    let app = App::open(Config {
+        watch: None,
+        ..config(root.path())
+    })
+    .unwrap();
+    app.background();
+    app.watch_refresh.notify_one();
+    let created = media.join("Unwatched.S01E01.mkv");
+    std::fs::write(&created, b"new").unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!indexed(&app, &created).await);
+    assert_eq!(app.watched_roots.load(Ordering::Acquire), 0);
+    app.shutdown().await;
+}

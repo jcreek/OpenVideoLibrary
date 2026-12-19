@@ -159,6 +159,7 @@ impl Harness {
             min_free_bytes: 1 << 20,
             scan_interval: Duration::from_secs(3600),
             stream_idle: Duration::from_secs(600),
+            watch: None,
         })
         .unwrap();
         let router = app.router();

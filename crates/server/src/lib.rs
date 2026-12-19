@@ -12,6 +12,7 @@ pub mod playback;
 pub mod scan;
 pub mod search;
 pub mod transport;
+pub mod watch;
 use crate::{
     db::Db,
     error::{Error, Result},
@@ -39,6 +40,9 @@ pub struct Config {
     pub min_free_bytes: u64,
     pub scan_interval: Duration,
     pub stream_idle: Duration,
+    /// Quiet period before watched library changes are reconciled, or `None`
+    /// to disable filesystem watching (`OVL_WATCH=false`).
+    pub watch: Option<Duration>,
 }
 impl Config {
     pub fn from_env() -> Self {
@@ -71,6 +75,18 @@ impl Config {
                 .filter(|d| *d >= Duration::from_secs(60))
                 .unwrap_or(Duration::from_secs(6 * 3600)),
             stream_idle: Duration::from_secs(300),
+            watch: match std::env::var("OVL_WATCH").as_deref() {
+                Ok("false" | "0" | "off") => None,
+                _ => Some(
+                    std::env::var("OVL_WATCH_DELAY")
+                        .ok()
+                        .and_then(|s| humantime::parse_duration(&s).ok())
+                        .filter(|d| {
+                            *d >= Duration::from_millis(100) && *d <= Duration::from_secs(3600)
+                        })
+                        .unwrap_or(Duration::from_secs(5)),
+                ),
+            },
         }
     }
 }
@@ -91,6 +107,10 @@ pub struct App {
     /// rather than strand another thread on a stalled data directory.
     #[doc(hidden)]
     pub sweeping: Arc<std::sync::atomic::AtomicBool>,
+    /// Asks the filesystem watcher to pick up newly registered libraries.
+    pub watch_refresh: tokio::sync::Notify,
+    /// Library roots with a live filesystem watch.
+    pub watched_roots: std::sync::atomic::AtomicUsize,
     _lock: File,
 }
 impl App {
@@ -165,6 +185,8 @@ impl App {
             setup: Mutex::new(()),
             rates: Mutex::new(HashMap::new()),
             sweeping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            watch_refresh: tokio::sync::Notify::new(),
+            watched_roots: std::sync::atomic::AtomicUsize::new(0),
             _lock: lock,
         }))
     }
@@ -172,6 +194,7 @@ impl App {
         api::routes(self.clone()).layer(middleware::from_fn(api::security_headers))
     }
     pub fn background(self: &Arc<Self>) {
+        watch::start(self.clone());
         let app = self.clone();
         self.tasks.spawn(async move {
             let mut maintenance=tokio::time::interval(Duration::from_secs(60));

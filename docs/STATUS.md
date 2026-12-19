@@ -17,6 +17,8 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   continue watching. Explicit bounded TMDB matching and optional artwork cache.
 - Serialized incremental scans with NFO import and read-only media. No deletion
   during reconciliation; missing/empty mounts preserve records and mark offline.
+  Filesystem watching (on by default) reconciles changed paths through the same
+  scanner; interval scans remain the fallback, including for network mounts.
 - Permission checks and symlink containment on media access, artwork, subtitles,
   metadata operations, progress, list entries and playback session requests.
 - Direct/range playback, remux, single/adaptive HLS, audio selection, text subtitles,

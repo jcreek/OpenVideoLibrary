@@ -193,7 +193,7 @@ def main():
                     sock.bind(('127.0.0.1', 0))
                     port = sock.getsockname()[1]
                 env = {**os.environ, 'OVL_DATA': str(root/'data'), 'OVL_LISTEN': f'127.0.0.1:{port}',
-                       'OVL_SCAN_INTERVAL': '24h', 'OVL_SECURE_COOKIES': 'false', 'RUST_LOG': 'error'}
+                       'OVL_SCAN_INTERVAL': '24h', 'OVL_WATCH': 'false', 'OVL_SECURE_COOKIES': 'false', 'RUST_LOG': 'error'}
                 with (root/'server.log').open('w+') as log:
                     process = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=log)
                     stop = threading.Event()

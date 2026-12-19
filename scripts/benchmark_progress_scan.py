@@ -92,7 +92,7 @@ def trial(binary, work, fixture, count):
     marker = secrets.token_hex(16)
     (web / 'ready.txt').write_text(marker)
     env = {**os.environ, 'OVL_WEB': str(web), 'OVL_DATA': str(work / 'data'), 'OVL_LISTEN': f'127.0.0.1:{port}',
-           'OVL_ACCELERATOR': 'cpu', 'OVL_SCAN_INTERVAL': '24h', 'RUST_LOG': 'warn'}
+           'OVL_ACCELERATOR': 'cpu', 'OVL_SCAN_INTERVAL': '24h', 'OVL_WATCH': 'false', 'RUST_LOG': 'warn'}
     with tempfile.TemporaryFile() as log:
         server = subprocess.Popen([str(binary)], env=env, stdout=log, stderr=log)
         try:

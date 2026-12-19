@@ -31,6 +31,7 @@ mime_guess = "2"
 futures-util = "0.3"
 http-body-util = "0.1"
 humantime = "2"
+notify = { version = "9", default-features = false, features = ["macos_fsevent"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -57,8 +57,11 @@ and those documents together as work is accepted.
 - [x] Resolve the cleanup-reporting residuals (19 December). Sweeps count
   uninspected locations in `Swept.uninspected`, and an unusable `transcodes/`
   is logged and counted once per sweep. Local regression and mutation check pass.
-- [ ] Add filesystem watching and validate safe incremental reconciliation.
-  Missing, empty or replaced media mounts must preserve existing records.
+- [x] Add filesystem watching with safe incremental reconciliation
+  (19 December). Watched changes reach the same add/update-only scanner.
+  Missing, empty and replaced roots preserve records; see VALIDATION.
+- [ ] Validate watching on SMB/NFS mounts, which may not report remote
+  changes, and at large directory counts against kernel watch limits.
 - [x] Reconcile stale image, benchmark-baseline and historical browser status
   text in LOCAL-VERIFICATION, STATUS, ROLLOUT and PARITY against recorded
   evidence (22 November). Source identities, emulation limits, the arm64

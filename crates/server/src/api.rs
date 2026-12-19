@@ -201,6 +201,7 @@ async fn add_library(
             Ok(json!({"id":id}))
         })
         .await?;
+    app.watch_refresh.notify_one();
     Ok((axum::http::StatusCode::CREATED, Json(out)))
 }
 async fn add_user(

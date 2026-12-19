@@ -43,6 +43,8 @@ audio/subtitles, playback settings, personal collections/playlists and queues.
 | `OVL_TRANSCODE_BYTES` | `4294967296` | Per-session workspace reservation/budget |
 | `OVL_MIN_FREE_BYTES` | `1073741824` | Free-space reserve |
 | `OVL_SCAN_INTERVAL` | `6h` | Reconciliation interval, minimum one minute |
+| `OVL_WATCH` | `true` | Set `false` to stop watching library roots for changes |
+| `OVL_WATCH_DELAY` | `5s` | Quiet period before watched changes are reconciled (100 ms to 1 h) |
 | `OVL_TMDB_KEY` | unset | Optional explicit TMDB metadata matching |
 | `RUST_LOG` | application/info | Structured application/HTTP logging; use `ovl_server=debug,tower_http=info` for DB queue timing |
 

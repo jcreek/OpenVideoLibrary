@@ -211,7 +211,7 @@ def main():
             (web / 'bench-hls.js').write_bytes(bundle)
             hls_hash = hashlib.sha256(bundle).hexdigest()
         env = {**os.environ, 'OVL_DATA': str(root / 'data'), 'OVL_WEB': str(web),
-               'OVL_SCAN_INTERVAL': '24h', 'OVL_SECURE_COOKIES': 'false',
+               'OVL_SCAN_INTERVAL': '24h', 'OVL_WATCH': 'false', 'OVL_SECURE_COOKIES': 'false',
                'OVL_ACCELERATOR': 'cpu', 'OVL_MAX_STREAMS': '2',
                'OVL_TRANSCODE_BYTES': str(128 << 20), 'RUST_LOG': 'error'}
         port = port_for('127.0.0.1')

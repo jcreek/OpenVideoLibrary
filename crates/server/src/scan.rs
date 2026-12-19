@@ -43,8 +43,12 @@ fn read_nfo(path: &Path) -> std::io::Result<String> {
     }
     Ok(out)
 }
+/// Walks `start` (the whole root when `None`) for media under the canonical
+/// library `root`. A start path that is gone, outside the root or reached
+/// through a symlink yields nothing: a partial scan only adds and updates.
 fn discover(
     root: &Path,
+    start: Option<&Path>,
     music: bool,
     cancel: &tokio_util::sync::CancellationToken,
     tx: mpsc::Sender<Found>,
@@ -55,11 +59,20 @@ fn discover(
             "registered library root is no longer canonical",
         ));
     }
+    let start = match start {
+        None => root,
+        Some(start) => match std::fs::canonicalize(start) {
+            Ok(real) if real == start && real.starts_with(root) => start,
+            Ok(_) => return Ok(0),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(_) => return Err(Error::new(503, "library directory unavailable")),
+        },
+    };
     let episode = regex::Regex::new(r"(?i)^(.*?)s(\d{1,3})e(\d{1,4})").expect("episode expression");
     let started = Instant::now();
     let mut visited = 0;
     let mut seen = 0;
-    for entry in WalkDir::new(root)
+    for entry in WalkDir::new(start)
         .follow_links(false)
         .follow_root_links(false)
         .max_open(16)
@@ -71,7 +84,20 @@ fn discover(
         if visited > 1_000_000 || started.elapsed() > Duration::from_secs(1800) {
             return Err(Error::new(503, "scan work budget exceeded"));
         }
-        let entry = entry.map_err(|_| Error::new(503, "library directory unavailable"))?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            // A file removed between listing and inspection in a partial
+            // scan is simply gone; a full scan treats any error as offline.
+            Err(error)
+                if start != root
+                    && error
+                        .io_error()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                continue;
+            }
+            Err(_) => return Err(Error::new(503, "library directory unavailable")),
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -144,13 +170,24 @@ fn discover(
     }
     Ok(seen)
 }
-async fn library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) -> Result<()> {
+/// Reconciles library `id`: all of `root`, or only `start` beneath it. Records
+/// are added and updated, never removed. Only a full scan treats finding no
+/// media as an unavailable root.
+pub(crate) async fn library(
+    app: &Arc<App>,
+    id: i64,
+    root: PathBuf,
+    start: Option<PathBuf>,
+    music: bool,
+) -> Result<()> {
+    let full = start.is_none();
     let (tx, mut rx) = mpsc::channel(16);
     let cancel = app.cancel.child_token();
     let producer_cancel = cancel.clone();
     let _guard = cancel.clone().drop_guard();
-    let producer =
-        tokio::task::spawn_blocking(move || discover(&root, music, &producer_cancel, tx));
+    let producer = tokio::task::spawn_blocking(move || {
+        discover(&root, start.as_deref(), music, &producer_cancel, tx)
+    });
     let result:Result<()>=async{
         let mut probes = 0;
         let metadata_deadline = Instant::now() + Duration::from_secs(60);
@@ -197,7 +234,7 @@ async fn library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) -> Result<
         .await
         .map_err(|_| Error::new(500, "scan worker failed"))??;
     result?;
-    if seen == 0 {
+    if full && seen == 0 {
         let count = app
             .db
             .call(move |c| {
@@ -217,6 +254,42 @@ async fn library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) -> Result<
     }
     Ok(())
 }
+/// Scans all of one library and records whether it was reachable.
+pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) {
+    let result = library(app, id, root, None, music).await;
+    let offline = result.is_err();
+    if let Err(e) = result {
+        tracing::warn!(library=id,error=%e,"scan incomplete; records preserved");
+    }
+    let _ = app
+        .db
+        .call(move |c| {
+            c.execute(
+                "UPDATE libraries SET offline=? WHERE id=?",
+                params![offline, id],
+            )?;
+            Ok(())
+        })
+        .await;
+}
+
+/// Registered libraries: id, canonical root and whether it is a music library.
+pub(crate) async fn libraries(app: &App) -> Result<Vec<(i64, PathBuf, bool)>> {
+    app.db
+        .call(|c| {
+            let mut s = c.prepare("SELECT id,path,EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) FROM libraries l ORDER BY id")?;
+            Ok(s.query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    PathBuf::from(r.get::<_, String>(1)?),
+                    r.get::<_, bool>(2)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?)
+        })
+        .await
+}
+
 pub async fn start(app: Arc<App>) -> Result<()> {
     let permit = app
         .scans
@@ -228,40 +301,13 @@ pub async fn start(app: Arc<App>) -> Result<()> {
         let app = task_app;
         let _permit = permit;
         let started = Instant::now();
-        let libs = app
-            .db
-            .call(|c| {
-                let mut s = c.prepare("SELECT id,path,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' ELSE kind END FROM libraries l ORDER BY id")?;
-                Ok(s.query_map([], |r| {
-                    Ok((
-                        r.get::<_, i64>(0)?,
-                        PathBuf::from(r.get::<_, String>(1)?),
-                        r.get::<_, String>(2)?,
-                    ))
-                })?
-                .collect::<std::result::Result<Vec<_>, _>>()?)
-            })
-            .await;
+        let libs = libraries(&app).await;
         if let Ok(libs) = libs {
-            for (id, root, kind) in libs {
+            for (id, root, music) in libs {
                 if app.cancel.is_cancelled() {
                     break;
                 }
-                let result = library(&app, id, root, kind == "music").await;
-                let offline = result.is_err();
-                if let Err(e) = result {
-                    tracing::warn!(library=id,error=%e,"scan incomplete; records preserved");
-                }
-                let _ = app
-                    .db
-                    .call(move |c| {
-                        c.execute(
-                            "UPDATE libraries SET offline=? WHERE id=?",
-                            params![offline, id],
-                        )?;
-                        Ok(())
-                    })
-                    .await;
+                full_library(&app, id, root, music).await;
             }
         }
         tracing::info!(
