@@ -20,15 +20,74 @@ struct Found {
     overview: String,
     mtime: i64,
     size: i64,
-    /// The NFO's rating label, if it has a usable one.
-    rating: Option<String>,
+    rating: NfoRating,
+}
+/// What a sidecar NFO says about the official rating.
+#[derive(Debug, PartialEq, Eq)]
+enum NfoRating {
+    /// No NFO, or one with no or an empty `<mpaa>`: an NFO rating is removed.
+    Absent,
+    Label(String),
+    /// The NFO could not be read or parsed, or its label cannot be stored:
+    /// the existing rating is kept rather than failing open.
+    Unknown,
+}
+/// The first `<mpaa>` element's text. Read separately from the title and
+/// plot so that a repeated `<mpaa>` cannot break their import.
+fn nfo_rating(data: &str) -> NfoRating {
+    use quick_xml::{Reader, events::Event};
+    let mut reader = Reader::from_str(data);
+    let mut inside = false;
+    let mut label = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) if e.name().as_ref() == b"mpaa" => inside = true,
+            Ok(Event::Text(t)) if inside => match t.decode() {
+                Ok(text) => label.push_str(&text),
+                Err(_) => return NfoRating::Unknown,
+            },
+            Ok(Event::CData(t)) if inside => match t.decode() {
+                Ok(text) => label.push_str(&text),
+                Err(_) => return NfoRating::Unknown,
+            },
+            Ok(Event::GeneralRef(r)) if inside => {
+                let resolved = match r.resolve_char_ref() {
+                    Ok(Some(c)) => Some(c),
+                    _ => match r.decode().as_deref() {
+                        Ok("amp") => Some('&'),
+                        Ok("lt") => Some('<'),
+                        Ok("gt") => Some('>'),
+                        Ok("quot") => Some('"'),
+                        Ok("apos") => Some('\''),
+                        _ => None,
+                    },
+                };
+                match resolved {
+                    Some(c) => label.push(c),
+                    None => return NfoRating::Unknown,
+                }
+            }
+            Ok(Event::End(e)) if inside && e.name().as_ref() == b"mpaa" => {
+                let label = label.trim();
+                return if label.is_empty() {
+                    NfoRating::Absent
+                } else if crate::ratings::valid_label(label) {
+                    NfoRating::Label(label.to_owned())
+                } else {
+                    NfoRating::Unknown
+                };
+            }
+            Ok(Event::Eof) => return NfoRating::Absent,
+            Err(_) => return NfoRating::Unknown,
+            _ => {}
+        }
+    }
 }
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct Nfo {
     title: String,
     plot: String,
-    mpaa: String,
 }
 /// Reads a sidecar NFO through an anchored open that refuses every symlink, so
 /// the handle stays inside the canonical library root even if the tree changes
@@ -176,19 +235,20 @@ fn discover(
         }
         let nfo = p.with_extension("nfo");
         let mut overview = String::new();
-        let mut rating = None;
-        if let Ok(data) = read_nfo(&nfo)
-            && let Ok(n) = quick_xml::de::from_str::<Nfo>(&data)
-        {
-            if !n.title.is_empty() {
-                title = n.title;
+        let rating = match read_nfo(&nfo) {
+            Ok(data) => {
+                if let Ok(n) = quick_xml::de::from_str::<Nfo>(&data) {
+                    if !n.title.is_empty() {
+                        title = n.title;
+                    }
+                    overview = n.plot;
+                }
+                nfo_rating(&data)
             }
-            overview = n.plot;
-            let label = n.mpaa.trim();
-            if !label.is_empty() && label.chars().count() <= crate::ratings::MAX_LABEL {
-                rating = Some(label.to_owned());
-            }
-        }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => NfoRating::Absent,
+            // Unreadable, a symlink, oversized or not a regular file.
+            Err(_) => NfoRating::Unknown,
+        };
         let mtime = m
             .modified()?
             .duration_since(UNIX_EPOCH)
@@ -269,14 +329,17 @@ pub(crate) async fn library(
             app.db.call(move|c|{
                 let tx=c.transaction()?;
                 let known=tx.query_row("SELECT item_id,mtime,size FROM media_files WHERE path=?",[&f.path],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).optional()?;
-                if let Some((_,mtime,size))=known{if mtime!=f.mtime||size!=f.size{tx.execute("UPDATE media_files SET mtime=?,size=? WHERE path=?",params![f.mtime,f.size,f.path])?;}}
-                else {tx.execute("INSERT INTO items(title,series,season,episode,overview) VALUES(?,?,?,?,?)",params![f.title,f.series,f.season,f.episode,f.overview])?;let item=tx.last_insert_rowid();tx.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,?,?)",params![item,id,f.path,f.mtime,f.size])?;}
+                let item=if let Some((item,mtime,size))=known{if mtime!=f.mtime||size!=f.size{tx.execute("UPDATE media_files SET mtime=?,size=? WHERE path=?",params![f.mtime,f.size,f.path])?;}item}
+                else {tx.execute("INSERT INTO items(title,series,season,episode,overview) VALUES(?,?,?,?,?)",params![f.title,f.series,f.season,f.episode,f.overview])?;let item=tx.last_insert_rowid();tx.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,?,?)",params![item,id,f.path,f.mtime,f.size])?;item};
                 // The NFO's rating follows the NFO; a manual rating is kept.
-                let item:i64=tx.query_row("SELECT item_id FROM media_files WHERE path=?",[&f.path],|r|r.get(0))?;
-                match &f.rating {
-                    Some(label) => {tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,?,?,'nfo') ON CONFLICT(item_id) DO UPDATE SET label=excluded.label,age=excluded.age WHERE source='nfo' AND (label<>excluded.label OR age IS NOT excluded.age)",params![item,label,crate::ratings::age(label)])?;}
-                    None => {tx.execute("DELETE FROM ovl_item_ratings WHERE item_id=? AND source='nfo'",[item])?;}
-                }
+                // A rating that cannot be written is logged, never a reason
+                // to stop the scan: SQLite undoes just that statement.
+                let written=match &f.rating {
+                    NfoRating::Label(label) => tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source,nfo_label,nfo_age) VALUES(?1,?2,?3,'nfo',?2,?3) ON CONFLICT(item_id) DO UPDATE SET nfo_label=excluded.nfo_label,nfo_age=excluded.nfo_age,label=CASE WHEN source='nfo' THEN excluded.label ELSE label END,age=CASE WHEN source='nfo' THEN excluded.age ELSE age END WHERE nfo_label IS NOT excluded.nfo_label OR nfo_age IS NOT excluded.nfo_age OR (source='nfo' AND (label<>excluded.label OR age IS NOT excluded.age))",params![item,label,crate::ratings::age(label)]).map(|_|()),
+                    NfoRating::Absent => tx.execute("DELETE FROM ovl_item_ratings WHERE item_id=? AND source='nfo'",[item]).and_then(|_|tx.execute("UPDATE ovl_item_ratings SET nfo_label=NULL,nfo_age=NULL WHERE item_id=? AND nfo_label IS NOT NULL",[item])).map(|_|()),
+                    NfoRating::Unknown => Ok(()),
+                };
+                if let Err(error)=written { tracing::warn!(%error,path=%f.path,"NFO rating not stored; existing rating kept"); }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,
                     Some(crate::music::Probe::Failed(delay)) => crate::music::save_failure(&tx, &f.path, f.mtime, f.size, now.saturating_add(delay.as_secs() as i64))?,
@@ -385,4 +448,53 @@ pub async fn start(app: Arc<App>) -> Result<()> {
         );
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NfoRating, nfo_rating};
+
+    #[test]
+    fn nfo_ratings_fail_closed_on_bad_input() {
+        let label = |l: &str| NfoRating::Label(l.into());
+        assert_eq!(
+            nfo_rating("<movie><mpaa>Rated R</mpaa></movie>"),
+            label("Rated R")
+        );
+        assert_eq!(
+            nfo_rating("<movie><mpaa>R &amp; up</mpaa></movie>"),
+            label("R & up")
+        );
+        assert_eq!(
+            nfo_rating("<movie><mpaa><![CDATA[PG-13]]></mpaa></movie>"),
+            label("PG-13")
+        );
+        // The first of several wins.
+        assert_eq!(
+            nfo_rating("<movie><mpaa>G</mpaa><mpaa>R</mpaa></movie>"),
+            label("G")
+        );
+        assert_eq!(
+            nfo_rating("<movie><title>x</title></movie>"),
+            NfoRating::Absent
+        );
+        assert_eq!(
+            nfo_rating("<movie><mpaa> </mpaa></movie>"),
+            NfoRating::Absent
+        );
+        // Labels that cannot be stored, and broken XML, keep what is there.
+        assert_eq!(
+            nfo_rating("<movie><mpaa>\0R</mpaa></movie>"),
+            NfoRating::Unknown
+        );
+        assert_eq!(
+            nfo_rating(&format!("<movie><mpaa>{}</mpaa></movie>", "x".repeat(33))),
+            NfoRating::Unknown
+        );
+        assert_eq!(
+            nfo_rating("<movie><mpaa>&unknown;</mpaa></movie>"),
+            NfoRating::Unknown
+        );
+        assert_eq!(nfo_rating("<movie><mpaa>R</movie>"), NfoRating::Unknown);
+    }
 }

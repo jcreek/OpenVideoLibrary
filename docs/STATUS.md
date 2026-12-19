@@ -35,7 +35,9 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
 - Official content ratings from NFO `<mpaa>` tags or administrators, and
   per-viewer parental age limits (optionally hiding unrated titles) enforced
   on browse, search, series, music, lists, media files and existing playback
-  sessions. Administrators are never limited.
+  sessions. Administrators are never limited. Unrecognised labels are hidden
+  from every limited viewer. An unusable NFO keeps the last rating. Rolling
+  back to an older binary drops enforcement (see VALIDATION).
 - Personal collections, ordered playlists, persistent queue cursors, revision
   conflicts, atomic cursor-only updates, account ownership and current-access filtering; Svelte create/add/
   remove/reorder/resume controls and automatic next-item queue playback.

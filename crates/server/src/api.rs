@@ -381,11 +381,14 @@ async fn password(
 }
 /// SQL for an item row's optional rating column, read by [`item_row`].
 pub const RATING_COLUMN: &str =
-    "(SELECT r.label FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating";
+    "(SELECT r.label FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating,
+    (SELECT r.source FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating_source";
 pub fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut row = json!({"id":r.get::<_,i64>(0)?,"library_id":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"series":r.get::<_,String>(3)?,"season":r.get::<_,i64>(4)?,"episode":r.get::<_,i64>(5)?,"overview":r.get::<_,String>(6)?,"position":r.get::<_,f64>(7)?,"watched":r.get::<_,bool>(8)?});
-    if let Ok(index) = r.as_ref().column_index("official_rating") {
-        row["official_rating"] = json!(r.get::<_, Option<String>>(index)?);
+    for column in ["official_rating", "official_rating_source"] {
+        if let Ok(index) = r.as_ref().column_index(column) {
+            row[column] = json!(r.get::<_, Option<String>>(index)?);
+        }
     }
     Ok(row)
 }
@@ -455,7 +458,7 @@ pub fn item_query(
         FROM page CROSS JOIN items i ON i.id=page.id
         LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?
         ORDER BY page.title,page.id,page.file_id", crate::ratings::clause("b.item_id"), RATING_COLUMN);
-        let [rating_limit, unrated, _] = u.rating_args();
+        let [rating_limit, unknown, unrated, _] = u.rating_args();
         return Ok((
             sql,
             vec![
@@ -464,6 +467,7 @@ pub fn item_query(
                 library.into(),
                 u.id.into(),
                 rating_limit.into(),
+                unknown.into(),
                 unrated.into(),
                 rating_limit.into(),
                 limit.into(),
@@ -546,8 +550,8 @@ pub fn item_query(
     Ok((sql, args))
 }
 async fn series(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Result<Json<Value>> {
-    Ok(Json(app.db.call(move|c|{let [limit,unrated,_]=u.rating_args();let mut s=c.prepare(&format!("SELECT f.library_id,i.series,count(*),count(DISTINCT i.season),sum(coalesce(p.watched,0)) FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE i.series<>'' AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?)) AND {} GROUP BY f.library_id,i.series ORDER BY i.series,f.library_id LIMIT 1000",crate::ratings::clause("i.id")))?;
-        let out=s.query_map(params![u.id,u.admin,u.id,limit,unrated,limit],|r|Ok(json!({"library_id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"episodes":r.get::<_,i64>(2)?,"seasons":r.get::<_,i64>(3)?,"watched":r.get::<_,i64>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;Ok(Value::Array(out))}).await?))
+    Ok(Json(app.db.call(move|c|{let [limit,unknown,unrated,_]=u.rating_args();let mut s=c.prepare(&format!("SELECT f.library_id,i.series,count(*),count(DISTINCT i.season),sum(coalesce(p.watched,0)) FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE i.series<>'' AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?)) AND {} GROUP BY f.library_id,i.series ORDER BY i.series,f.library_id LIMIT 1000",crate::ratings::clause("i.id")))?;
+        let out=s.query_map(params![u.id,u.admin,u.id,limit,unknown,unrated,limit],|r|Ok(json!({"library_id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"episodes":r.get::<_,i64>(2)?,"seasons":r.get::<_,i64>(3)?,"watched":r.get::<_,i64>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;Ok(Value::Array(out))}).await?))
 }
 async fn scan_status(
     State(app): State<Arc<App>>,
@@ -591,9 +595,12 @@ async fn edit_item(
     let rating = b.official_rating.map(|label| label.trim().to_owned());
     if rating
         .as_ref()
-        .is_some_and(|label| label.chars().count() > crate::ratings::MAX_LABEL)
+        .is_some_and(|label| !label.is_empty() && !crate::ratings::valid_label(label))
     {
-        return Err(Error::new(400, "rating label too long"));
+        return Err(Error::new(
+            400,
+            "rating label must be at most 32 characters without control characters",
+        ));
     }
     app.db
         .call(move |c| {
@@ -604,9 +611,14 @@ async fn edit_item(
             )?;
             match rating.as_deref() {
                 None => {}
+                // The NFO's rating, if it has one, applies again at once.
                 Some("") => {
                     tx.execute(
-                        "DELETE FROM ovl_item_ratings WHERE item_id=? AND source='manual'",
+                        "DELETE FROM ovl_item_ratings WHERE item_id=? AND source='manual' AND nfo_label IS NULL",
+                        [id],
+                    )?;
+                    tx.execute(
+                        "UPDATE ovl_item_ratings SET label=nfo_label,age=nfo_age,source='nfo' WHERE item_id=? AND source='manual'",
                         [id],
                     )?;
                 }
@@ -618,11 +630,21 @@ async fn edit_item(
                     )?;
                 }
             }
+            let rating: Option<(String, String)> = tx
+                .query_row(
+                    "SELECT label,source FROM ovl_item_ratings WHERE item_id=?",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?;
             tx.commit()?;
-            Ok(())
+            Ok(rating)
         })
-        .await?;
-    Ok(Json(json!({"ok":true})))
+        .await
+        .map(|rating| {
+            let (label, source) = rating.unzip();
+            Json(json!({"ok":true,"official_rating":label,"official_rating_source":source}))
+        })
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]

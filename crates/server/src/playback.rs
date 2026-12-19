@@ -1593,6 +1593,15 @@ async fn owner(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
     Ok(st)
 }
 async fn claim(app: &Arc<App>, u: User, st: &Stream) -> Result<()> {
+    // An owner who can no longer see the item (grant revoked, parental limit)
+    // ends the session so FFmpeg stops and the slot is freed. A media file
+    // that is merely unreachable leaves it for the idle limit instead.
+    if let Err(error) = media::locate_item(app, u, st.item, false).await {
+        if error.0 == StatusCode::NOT_FOUND {
+            st.cancel.cancel();
+        }
+        return Err(error);
+    }
     let (_, library) = media::item(app, u, st.item).await?;
     if library != st.library {
         return Err(Error::new(404, "stream not found"));

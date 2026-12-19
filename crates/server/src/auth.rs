@@ -31,27 +31,32 @@ pub struct User {
     /// The age an unrated item counts as for this viewer.
     #[serde(skip)]
     pub unrated: i64,
+    /// The age an item with an unrecognised label counts as.
+    #[serde(skip)]
+    pub unknown: i64,
 }
 impl User {
     /// A viewer with the given parental settings. Administrators are never
     /// limited.
     pub fn new(id: i64, admin: bool, max_age: Option<i64>, block_unrated: bool) -> Self {
         use crate::ratings::UNRESTRICTED;
-        let (limit, unrated) = match (admin, max_age, block_unrated) {
-            (true, _, _) | (false, None, false) => (UNRESTRICTED, -1),
-            (false, Some(age), block) => (age, if block { UNRESTRICTED } else { -1 }),
-            (false, None, true) => (UNRESTRICTED - 1, UNRESTRICTED),
+        // An unrecognised label is never assumed safe for a limited viewer.
+        let (limit, unrated, unknown) = match (admin, max_age, block_unrated) {
+            (true, _, _) | (false, None, false) => (UNRESTRICTED, -1, -1),
+            (false, Some(age), block) => (age, if block { UNRESTRICTED } else { -1 }, UNRESTRICTED),
+            (false, None, true) => (UNRESTRICTED - 1, UNRESTRICTED, UNRESTRICTED),
         };
         Self {
             id,
             admin,
             limit,
             unrated,
+            unknown,
         }
     }
     /// Parameters for [`crate::ratings::clause`].
-    pub fn rating_args(&self) -> [i64; 3] {
-        [self.limit, self.unrated, self.limit]
+    pub fn rating_args(&self) -> [i64; 4] {
+        [self.limit, self.unknown, self.unrated, self.limit]
     }
 }
 pub fn now() -> i64 {

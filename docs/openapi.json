@@ -594,7 +594,7 @@
         "summary": "Manually correct metadata",
         "responses": {
           "200": {
-            "description": "Success",
+            "description": "Success, with the item's rating after the change",
             "content": {
               "application/json": {
                 "schema": {
@@ -602,10 +602,19 @@
                   "properties": {
                     "ok": {
                       "type": "boolean"
+                    },
+                    "official_rating": {
+                      "type": ["string", "null"]
+                    },
+                    "official_rating_source": {
+                      "type": ["string", "null"],
+                      "enum": ["nfo", "manual", null]
                     }
                   },
                   "required": [
-                    "ok"
+                    "ok",
+                    "official_rating",
+                    "official_rating_source"
                   ],
                   "additionalProperties": false
                 }
@@ -2235,6 +2244,11 @@
           "official_rating": {
             "type": ["string", "null"],
             "description": "Official rating label, from an NFO <mpaa> tag or an administrator."
+          },
+          "official_rating_source": {
+            "type": ["string", "null"],
+            "enum": ["nfo", "manual", null],
+            "description": "Where official_rating came from."
           }
         },
         "required": [
@@ -2478,7 +2492,7 @@
           "OfficialRating": {
             "type": "string",
             "maxLength": 32,
-            "description": "Rating label to set manually, such as PG-13 or TV-MA. An empty string clears the manual rating so the NFO's applies at the next scan. Omit to leave it unchanged."
+            "description": "Rating label to set manually, such as PG-13 or TV-MA. An empty string clears the manual rating so the NFO's, if any, applies at once. Omit to leave it unchanged. Labels with control characters are rejected."
           }
         },
         "required": [

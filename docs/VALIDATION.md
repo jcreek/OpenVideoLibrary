@@ -2631,11 +2631,33 @@ review is resolved in `3000210`. The review found no issues in it.
 
 Items can carry an official rating label, from an NFO `<mpaa>` tag or set by
 an administrator in the metadata form (`OfficialRating`). Labels map to a
-minimum viewer age, covering US MPA and TV guidelines and the UK BBFC, with
-`Rated `, country prefixes and case accepted. An unknown label is stored but
-counts as unrated. A manual rating is never replaced by an NFO's. Clearing it
-lets the NFO's apply again at the next scan. An NFO that loses its rating
-loses the NFO-sourced rating.
+minimum viewer age. They cover US MPA and TV guidelines, the UK BBFC, German
+FSK, Australian M and MA15+, and bare ages from 0 to 21. `Rated `, `Rated:`,
+country prefixes (before or after `Rated`), hyphens, spaces, a trailing `+`
+and case are accepted, and of `US:R / GB:18` the first label is used.
+
+A label that is present but unrecognised is stored with no age. It is hidden
+from every viewer with a limit, whatever their unrated setting, because it is
+never assumed safe. A title with no label at all follows the viewer's "hide
+unrated" setting. Labels with control characters are refused (400) or, from
+an NFO, ignored.
+
+A manual rating is never replaced by an NFO's. The NFO's label is kept beside
+it, so clearing the manual rating applies the NFO's at once, and the
+response reports the resulting rating and its source. The metadata form
+shows only a manual rating as the field's value, with the NFO's as a
+placeholder, and sends the rating only when the field changed. A title-only
+edit therefore no longer turns an NFO rating into a manual one.
+
+An NFO with no `<mpaa>`, an empty one, or no NFO at all removes the NFO's
+rating. An NFO that cannot be used keeps the last rating instead of failing
+open. That covers an unreadable file, a symlink, an oversized file, broken
+XML, an unresolvable entity and a label that cannot be stored. A rating that
+still fails to store is logged and skipped, never a reason to stop the scan.
+The first of several `<mpaa>` elements is used, and a repeat no longer
+breaks the title and plot import. The filesystem watcher rescans the
+directory of a changed `.nfo`, so rating edits apply without waiting for the
+next interval scan.
 
 An administrator sets a viewer's limit with `PUT /users/{id}/parental`. It is
 a maximum age, optionally hiding unrated titles, or either one alone. A limit
@@ -2650,21 +2672,43 @@ applies it:
   playback start, and the segment re-check of an existing session.
 
 Both tables are additive `ovl_` tables, so the v2 schema and backups are
-unchanged.
+unchanged. `scripts/backup.py` copies them with the rest of the database.
+Rollback caveat: an older binary run against this data ignores
+`ovl_parental`, so limited viewers become unrestricted until this version is
+restored. Reapply limits before handing devices back to limited viewers after
+any rollback.
+
+A segment re-check that finds the item hidden (a parental limit or a revoked
+grant) cancels the session, so FFmpeg stops and the slot is freed rather than
+running until the idle limit. A direct-play `/file` response already in
+progress keeps streaming until the client stops. Later range requests are
+refused.
 
 Tests:
-- `parental_limits_apply_to_every_item_endpoint_and_existing_sessions`
-  checks every path above with an R-rated, a TV-G and an unrated title,
-  synthetic music tags and a pre-existing playback session. Under a limit of
-  13 the R-rated title disappears from every list, and every endpoint
-  answers 404, including the existing session's next segment. Blocking
-  unrated titles also hides the unlabelled title. Clearing the limit
-  restores everything, the session included. The administrator is
-  unaffected. Bad ages, a limit on an administrator, a viewer setting their
-  own limit, an unknown account and an overlong label are refused.
-- `nfo_ratings_follow_the_nfo_but_never_replace_a_manual_rating` covers
-  import, NFO changes, a manual override held across scans, clearing it,
-  removal and unknown labels.
+- `parental_limits_apply_to_every_item_endpoint_and_existing_sessions` uses
+  an R-rated, a TV-G and an unrated title, synthetic music tags and a
+  pre-existing playback session.
+  - Before the limit it takes baselines: file, probe, artwork, lyrics and the
+    segment do not answer "media unavailable"; telemetry and progress
+    succeed; continue watching lists the title; music lists are non-empty.
+  - Under a limit of 13 the R-rated title disappears from every list,
+    continue watching included. Each item endpoint answers 404 "media
+    unavailable", and telemetry, progress, playback start, subtitles and
+    list creation answer 404. The existing session's next segment is refused
+    and the session is cancelled.
+  - Blocking unrated titles also hides the unlabelled title. A label the
+    server does not recognise is hidden even when unrated titles are shown.
+    Clearing the limit restores the lists. The administrator is unaffected.
+  - Bad ages, a limit on an administrator, a viewer setting their own limit,
+    an unknown account, and overlong or control-character labels are
+    refused.
+- `nfo_ratings_follow_the_nfo_but_never_replace_a_manual_rating` covers:
+  import; NFO changes; a manual override held across scans; clearing it,
+  which applies the NFO's at once; a title-only edit keeping the NFO source;
+  broken XML, a NUL label and a symlinked NFO keeping the last rating; a
+  repeated `<mpaa>`; removal; and unknown labels.
+- Unit tests cover label parsing (`ratings::tests`), NFO rating extraction
+  (`scan::tests`) and the `.nfo`-to-directory watch mapping.
 - Browser test "a parental limit set in the UI hides a title rated above it":
   an administrator rates a title and limits a viewer through the UI, and the
   viewer, in a separate browser context, sees only the other title and gets
@@ -2691,13 +2735,29 @@ Results are identical, and the plans keep the same index paths with added
 primary-key lookups into `ovl_item_ratings`. The cost comes mostly from
 returning `official_rating`. For unrestricted viewers the predicate
 short-circuits on a bound parameter. This is an in-memory microprofile, not
-HTTP, N100 or restricted-viewer acceptance. The scanner now also does one
-indexed rating upsert or delete per scanned file; scan benchmarks were not
-rerun.
+HTTP or N100 acceptance. The scanner now also does one indexed rating upsert
+or delete per scanned file; scan benchmarks were not rerun.
+
+Restricted-viewer worst case: `profile_queries -- 100000 --restricted` rates
+nine items in ten R and runs as a viewer limited to 13. Production SQL,
+medians of 7 runs, Apple M4, release build, same session:
+
+| Query | Administrator (ms) | Restricted (ms) |
+|---|---|---|
+| browse, offset 900 | 0.19 | 1.51 |
+| search "Movie" | 0.33 | 2.88 |
+| exact title | 0.06 | 0.06 |
+| no matches | 0.06 | 0.07 |
+
+A page for a limited viewer scans past the hidden titles with a primary-key
+lookup each, so its cost grows with the hidden share and the offset. At this
+size and offset it stays within a few milliseconds. Deep offsets in a mostly
+hidden library cost more, and that was not measured on the N100.
 
 Not covered:
 - per-user star ratings, favorites and preferences;
 - time-based schedules;
-- rating systems beyond US and UK;
+- rating systems beyond those listed, and country-specific label clashes;
+  for example a bare `M` is read as Australian M (15);
 - series-level ratings, since each episode is rated separately;
 - TMDB certifications.

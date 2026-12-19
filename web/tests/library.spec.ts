@@ -1577,7 +1577,10 @@ test('a pause before playback can start is kept',async({page})=>{
   for(const id of sessions)await page.request.delete('/api/v1/playback/'+id,{headers}).catch(()=>{});
  }
 });
+// Reused across engines, like the administrator's, to stay under the sign-in limit.
+let parentalViewerCookie:Cookie|undefined;
 test('a parental limit set in the UI hides a title rated above it',async({page,browser})=>{
+ test.setTimeout(150000);
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
  await signIn(page);
@@ -1599,7 +1602,8 @@ test('a parental limit set in the UI hides a title rated above it',async({page,b
   await page.getByLabel('Official rating',{exact:true}).fill('TV-MA');
   await page.getByRole('button',{name:'Save metadata',exact:true}).click();
   await expect(page.getByText('Metadata saved.')).toBeVisible();
-  await expect(page.getByLabel('Rated TV-MA')).toBeVisible();
+  await expect(page.getByRole('heading',{name:`${mature.title} Rated TV-MA`,exact:true})).toBeVisible();
+  await expect(page.getByLabel('Official rating',{exact:true})).toHaveValue('TV-MA');
   await page.getByRole('button',{name:'Close player',exact:true}).click();
   // Limit the viewer through the account form.
   await page.getByText('Manage accounts',{exact:true}).click();
@@ -1613,7 +1617,18 @@ test('a parental limit set in the UI hides a title rated above it',async({page,b
   const context=await browser.newContext({baseURL:'http://127.0.0.1:18096'});
   try{
    const viewer=await context.newPage();
-   expect((await viewer.request.post('/api/v1/login',{headers,data:{Name:viewerName,Password:viewerPassword}})).status()).toBe(200);
+   if(parentalViewerCookie)await context.addCookies([parentalViewerCookie]);
+   if(!parentalViewerCookie||!(await viewer.request.get('/api/v1/me',{headers})).ok()){
+    await context.clearCookies();
+    // Earlier cases in this engine's run may have used the minute's sign-ins.
+    let status=0;
+    for(const until=Date.now()+65000;Date.now()<until;await new Promise(r=>setTimeout(r,2000))){
+     status=(await viewer.request.post('/api/v1/login',{headers,data:{Name:viewerName,Password:viewerPassword}})).status();
+     if(status!==429)break;
+    }
+    expect(status).toBe(200);
+    parentalViewerCookie=(await context.cookies()).find(c=>c.name==='ovl_session');
+   }
    await viewer.goto('/');await expect(viewer.getByRole('heading',{name:'Your library'})).toBeVisible();
    await viewer.getByRole('button',{name:'All media',exact:true}).click();
    await expect(viewer.locator('.card').filter({has:viewer.getByRole('heading',{name:other.title,exact:true})}).first()).toBeVisible();

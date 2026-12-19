@@ -1,5 +1,7 @@
 //! Profiles the actual production SQL with bundled SQLite and disposable data.
 //! Run: cargo run --locked --release --example profile_queries -- 100000
+//! With `--restricted`, nine items in ten are rated R and the queries run as
+//! a viewer limited to age 13, the parental limit's worst case.
 use ovl_server::{api, auth::User};
 use rusqlite::{Connection, params_from_iter};
 use serde_json::json;
@@ -33,6 +35,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     c.execute_batch(include_str!("../src/migrations/expansion.sql"))?;
     c.execute_batch(include_str!("../src/migrations/browse_order.sql"))?;
     ovl_server::search::init(&c)?;
+    let restricted = std::env::args().any(|v| v == "--restricted");
+    let viewer = if restricted {
+        c.execute(
+            "INSERT INTO users(id,name,password,admin) VALUES(2,'viewer','x',0)",
+            [],
+        )?;
+        c.execute("INSERT INTO access(user_id,library_id) VALUES(2,1)", [])?;
+        c.execute(
+            "INSERT INTO ovl_parental(user_id,max_age,block_unrated) VALUES(2,13,0)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO ovl_item_ratings(item_id,label,age,source) SELECT id,CASE WHEN id%10=0 THEN 'G' ELSE 'R' END,CASE WHEN id%10=0 THEN 0 ELSE 17 END,'manual' FROM items",
+            [],
+        )?;
+        User::new(2, false, Some(13), false)
+    } else {
+        User::new(1, true, None, false)
+    };
     let mut results = vec![];
     for query in ["", "Movie", "00099999", "NoMatches"] {
         let q = HashMap::from([
@@ -40,7 +61,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ("offset".into(), "900".into()),
         ]);
         let planning = Instant::now();
-        let (sql, args) = api::item_query(&c, User::new(1, true, None, false), &q)?;
+        let (sql, args) = api::item_query(&c, viewer, &q)?;
         let planning_ms = planning.elapsed().as_secs_f64() * 1000.0;
         let indexed = sql.replace(
             "FROM items i JOIN",
@@ -78,8 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let total = Instant::now();
                 let planning = Instant::now();
                 if label == "production" {
-                    (executed_sql, executed_args) =
-                        api::item_query(&c, User::new(1, true, None, false), &q)?;
+                    (executed_sql, executed_args) = api::item_query(&c, viewer, &q)?;
                 }
                 planning_times.push(planning.elapsed().as_secs_f64() * 1000.0);
                 let start = Instant::now();
@@ -105,7 +125,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
         serde_json::to_string_pretty(
-            &json!({"sqlite_version":rusqlite::version(),"items":count,"kind":"In-memory production SQL profile; not HTTP or N100 acceptance","results":results})
+            &json!({"sqlite_version":rusqlite::version(),"items":count,"kind":"In-memory production SQL profile; not HTTP or N100 acceptance","restricted":restricted,"results":results})
         )?
     );
     Ok(())

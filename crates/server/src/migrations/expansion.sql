@@ -45,7 +45,11 @@ CREATE TABLE IF NOT EXISTS ovl_item_ratings (
  item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
  label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 32),
  age INTEGER CHECK(age BETWEEN 0 AND 21),
- source TEXT NOT NULL CHECK(source IN ('nfo','manual'))
+ source TEXT NOT NULL CHECK(source IN ('nfo','manual')),
+ -- The NFO's label, kept under a manual rating so clearing that falls back
+ -- to it at once rather than leaving the title unrated until a scan.
+ nfo_label TEXT CHECK(nfo_label IS NULL OR length(nfo_label) BETWEEN 1 AND 32),
+ nfo_age INTEGER CHECK(nfo_age BETWEEN 0 AND 21)
 );
 CREATE TABLE IF NOT EXISTS ovl_parental (
  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

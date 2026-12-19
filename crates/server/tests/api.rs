@@ -8304,6 +8304,51 @@ async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
             .status()
     };
     assert_eq!(fetch(&segment, &child).await, 200);
+    // Baselines: each of these succeeds, or fails for another reason, before
+    // the limit; afterwards all report the item as unavailable.
+    let telemetry = json!({"Event":"first_frame","DurationMs":10.0,"Mode":"direct"});
+    let (status, v) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/items/{grown}/telemetry"),
+        Some(&child),
+        Some(telemetry.clone()),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, v) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/items/{grown}/progress"),
+        Some(&child),
+        Some(json!({"Position":5.0,"Watched":false})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        listed(&router, "/api/v1/items?continue=true", &child).await,
+        vec![grown]
+    );
+    let item_paths = [
+        format!("/api/v1/items/{grown}/file"),
+        format!("/api/v1/items/{grown}/probe"),
+        format!("/api/v1/items/{grown}/artwork"),
+        format!("/api/v1/items/{grown}/lyrics"),
+        segment.clone(),
+    ];
+    for path in &item_paths {
+        let (_, v) = request(&router, "GET", path, Some(&child), None).await;
+        assert_ne!(v["error"], "media unavailable", "{path} before the limit");
+    }
+    for path in [
+        "/api/v1/music/albums",
+        "/api/v1/music/artists",
+        "/api/v1/music/tracks?library=90&artist=Artist",
+    ] {
+        let (status, v) = request(&router, "GET", path, Some(&child), None).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        assert_eq!(v.as_array().map(Vec::len), Some(1), "{path}: {v}");
+    }
 
     // Limit the viewer to age 13.
     let limit = async |body: Value| {
@@ -8361,15 +8406,21 @@ async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
         let (status, v) = request(&router, "GET", path, Some(&child), None).await;
         assert_eq!((status, v.clone()), (StatusCode::OK, json!([])), "{path}");
     }
-    for path in [
-        format!("/api/v1/items/{grown}/file"),
-        format!("/api/v1/items/{grown}/probe"),
-        format!("/api/v1/items/{grown}/artwork"),
-        format!("/api/v1/items/{grown}/lyrics"),
-        segment.clone(),
-    ] {
-        assert_eq!(fetch(&path, &child).await, 404, "{path}");
+    for path in &item_paths {
+        let (status, v) = request(&router, "GET", path, Some(&child), None).await;
+        assert_eq!(
+            (status, v["error"].clone()),
+            (StatusCode::NOT_FOUND, json!("media unavailable")),
+            "{path}"
+        );
     }
+    // The segment request ended the session for the now-hidden title.
+    assert!(app.streams.lock().await[&session].cancel.is_cancelled());
+    assert!(
+        listed(&router, "/api/v1/items?continue=true", &child)
+            .await
+            .is_empty()
+    );
     for (method, path, body) in [
         (
             "PUT",
@@ -8386,6 +8437,11 @@ async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
             "POST",
             "/api/v1/lists".to_owned(),
             json!({"Kind":"playlist","Name":"New","ItemIDs":[grown]}),
+        ),
+        (
+            "POST",
+            format!("/api/v1/items/{grown}/telemetry"),
+            telemetry.clone(),
         ),
     ] {
         let (status, v) = request(&router, method, &path, Some(&child), Some(body)).await;
@@ -8430,13 +8486,12 @@ async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
     let mut expected = vec![kids, grown, 900];
     expected.sort();
     assert_eq!(ids, expected);
-    // Clearing the limit restores everything, the session included.
+    // Clearing the limit restores everything.
     assert_eq!(
         limit(json!({"MaxAge":null,"BlockUnrated":false})).await.0,
         200
     );
     assert_eq!(listed(&router, "/api/v1/items", &child).await.len(), 4);
-    assert_eq!(fetch(&segment, &child).await, 200);
     let (_, users) = request(&router, "GET", "/api/v1/users", Some(&admin), None).await;
     let entry = users
         .as_array()
@@ -8504,6 +8559,46 @@ async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
     )
     .await;
     assert_eq!(status, 400);
+    for label in ["\u{0}R", "R\u{7}X"] {
+        let (status, v) = request(
+            &router,
+            "PATCH",
+            &format!("/api/v1/items/{kids}"),
+            Some(&admin),
+            Some(json!({"Title":"Rated","Overview":"","OfficialRating":label})),
+        )
+        .await;
+        assert_eq!(status, 400, "{label:?}: {v}");
+    }
+    // A label the server does not recognise is never assumed safe.
+    let (status, v) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{plain}"),
+        Some(&admin),
+        Some(json!({"Title":"Plain","Overview":"","OfficialRating":"Restricted (XYZ)"})),
+    )
+    .await;
+    assert_eq!(
+        (status, v),
+        (
+            StatusCode::OK,
+            json!({"ok":true,"official_rating":"Restricted (XYZ)","official_rating_source":"manual"})
+        )
+    );
+    assert_eq!(
+        limit(json!({"MaxAge":17,"BlockUnrated":false})).await.0,
+        200
+    );
+    let mut ids = listed(&router, "/api/v1/items", &child).await;
+    ids.sort();
+    let mut expected = vec![kids, grown];
+    expected.sort();
+    assert_eq!(ids, expected, "an unrecognised label must be hidden");
+    assert_eq!(
+        fetch(&format!("/api/v1/items/{plain}/file"), &child).await,
+        404
+    );
     // An empty label clears the manual rating.
     let (status, _) = request(
         &router,
@@ -8591,15 +8686,66 @@ async fn nfo_ratings_follow_the_nfo_but_never_replace_a_manual_rating() {
     assert_eq!(rating().await.1, "G");
     nfo("NC-17");
     assert_eq!(rating().await.1, "G");
-    // Clearing it lets the NFO's apply again.
-    assert_eq!(edit("").await, 200);
+    // Clearing it applies the NFO's at once, before any scan.
+    let (status, v) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{id}"),
+        Some(&admin),
+        Some(json!({"Title":"Film","Overview":"","OfficialRating":""})),
+    )
+    .await;
+    assert_eq!(
+        (status, v),
+        (
+            StatusCode::OK,
+            json!({"ok":true,"official_rating":"NC-17","official_rating_source":"nfo"})
+        )
+    );
     assert_eq!(rating().await.1, "NC-17");
+    // Editing only the title leaves the NFO's rating the NFO's.
+    let (status, v) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{id}"),
+        Some(&admin),
+        Some(json!({"Title":"Film","Overview":"Fixed"})),
+    )
+    .await;
+    assert_eq!(v["official_rating_source"], "nfo", "{status} {v}");
+    nfo("PG");
+    assert_eq!(rating().await.1, "PG");
+    // An NFO that cannot be used keeps the last rating rather than exposing
+    // the title: broken XML, a label SQLite would refuse, a symlink.
+    for broken in [
+        "<movie><mpaa>R</movie>".to_owned(),
+        "<movie><title>Film</title><mpaa>\0R</mpaa></movie>".to_owned(),
+    ] {
+        std::fs::write(media.join("Film.nfo"), broken).unwrap();
+        assert_eq!(rating().await.1, "PG");
+    }
+    #[cfg(unix)]
+    {
+        let real = root.path().join("elsewhere.nfo");
+        std::fs::write(&real, "<movie><mpaa>G</mpaa></movie>").unwrap();
+        std::fs::remove_file(media.join("Film.nfo")).unwrap();
+        std::os::unix::fs::symlink(&real, media.join("Film.nfo")).unwrap();
+        assert_eq!(rating().await.1, "PG");
+        std::fs::remove_file(media.join("Film.nfo")).unwrap();
+    }
+    // A repeated <mpaa> keeps the first.
+    std::fs::write(
+        media.join("Film.nfo"),
+        "<movie><title>Film</title><mpaa>R</mpaa><mpaa>G</mpaa></movie>",
+    )
+    .unwrap();
+    assert_eq!(rating().await.1, "R");
     // An NFO without a rating removes the NFO's rating; an unknown label is
-    // stored but counts as unrated.
+    // stored with no age.
     std::fs::write(media.join("Film.nfo"), "<movie><title>Film</title></movie>").unwrap();
     assert_eq!(rating().await.1, Value::Null);
-    nfo("M/12");
-    assert_eq!(rating().await.1, "M/12");
+    nfo("Restricted (XYZ)");
+    assert_eq!(rating().await.1, "Restricted (XYZ)");
     let age: Option<i64> = app
         .db
         .call(move |c| {

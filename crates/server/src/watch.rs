@@ -172,6 +172,19 @@ fn classify(event: &Event) -> Change {
     }
 }
 
+/// The path to rescan for a changed file. A sidecar NFO changes its media
+/// file's title and rating, so its directory is rescanned.
+fn sidecar_owner(path: PathBuf) -> PathBuf {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("nfo"))
+        && let Some(parent) = path.parent()
+    {
+        return parent.to_owned();
+    }
+    path
+}
+
 /// The wait before retrying a root after `failures` consecutive failures.
 fn backoff(failures: u32) -> Duration {
     RESYNC
@@ -294,7 +307,7 @@ pub fn start(app: Arc<App>) {
                                     pending.entry(id).or_default().everything(now);
                                 }
                             },
-                            Change::Path => for path in event.paths {
+                            Change::Path => for path in event.paths.into_iter().map(sidecar_owner) {
                                 if let Some((id, w)) = owner(&watched, &path) {
                                     let entry = pending.entry(id).or_default();
                                     if path == w.root { entry.everything(now) } else { entry.add(path, now) }
@@ -548,6 +561,17 @@ async fn sync_roots(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_changed_nfo_rescans_its_directory() {
+        assert_eq!(
+            super::sidecar_owner("/lib/a/Film.NFO".into()),
+            PathBuf::from("/lib/a")
+        );
+        assert_eq!(
+            super::sidecar_owner("/lib/a/Film.mkv".into()),
+            PathBuf::from("/lib/a/Film.mkv")
+        );
+    }
     #[test]
     fn pending_paths_merge_and_fall_back_to_a_full_scan() {
         let now = Instant::now();

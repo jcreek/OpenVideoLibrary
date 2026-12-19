@@ -1,5 +1,5 @@
 // Generated from docs/openapi.json. Run python3 scripts/generate-types.py.
-export type Item = { "id": number; "library_id": number; "title": string; "series": string; "season": number; "episode": number; "overview": string; "position": number; "watched": boolean; "official_rating"?: (string | null) };
+export type Item = { "id": number; "library_id": number; "title": string; "series": string; "season": number; "episode": number; "overview": string; "position": number; "watched": boolean; "official_rating"?: (string | null); "official_rating_source"?: "nfo" | "manual" | null };
 export type Library = { "id": number; "name": string; "kind": "movie" | "tv" | "music"; "offline": boolean };
 export type User = { "ID": number; "Admin": boolean };
 export type Credentials = { "Name": string; "Password": string };
