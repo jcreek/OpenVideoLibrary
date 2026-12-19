@@ -642,7 +642,7 @@ async fn v1_migration_preserves_accounts_files_progress_and_sessions() {
     assert!(App::open(cfg).is_err());
     let router = app.router();
     let (_, me) = request(&router, "GET", "/api/v1/me", Some("legacy-token"), None).await;
-    assert_eq!(me, json!({"ID":7,"Admin":true}));
+    assert_eq!(me, json!({"ID":7,"Admin":true,"LiveTV":true}));
     let (_, items) = request(&router, "GET", "/api/v1/items", Some("legacy-token"), None).await;
     assert_eq!(items[0]["id"], 9);
     assert_eq!(items[0]["position"], 42.0);

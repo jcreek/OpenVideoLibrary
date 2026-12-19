@@ -2284,6 +2284,26 @@
                 }
               }
             }
+          },
+          "502": {
+            "description": "The first load failed outright; the tuner is not kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Loading or parsing timed out; the tuner is not kept",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -2394,6 +2414,26 @@
           },
           "404": {
             "description": "Tuner not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Another refresh is running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Loading or parsing timed out",
             "content": {
               "application/json": {
                 "schema": {
@@ -2793,11 +2833,16 @@
           },
           "Admin": {
             "type": "boolean"
+          },
+          "LiveTV": {
+            "type": "boolean",
+            "description": "Whether this account may watch Live TV"
           }
         },
         "required": [
           "ID",
-          "Admin"
+          "Admin",
+          "LiveTV"
         ],
         "additionalProperties": false
       },

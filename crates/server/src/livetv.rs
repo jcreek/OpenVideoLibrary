@@ -183,10 +183,16 @@ fn append(current: &mut Option<Programme>, field: Option<&'static str>, text: &s
     }
 }
 
-/// Parses an XMLTV guide. Programmes with bad times, no channel or no title
-/// are skipped; parsing stops at [`MAX_PROGRAMMES`]. External entities are
-/// never resolved.
-pub fn parse_xmltv(text: &str) -> Vec<Programme> {
+/// Assumed length of a channel's last programme when the guide gives no
+/// `stop` and no later programme to end it.
+const DEFAULT_PROGRAMME: i64 = 3600;
+
+/// Parses an XMLTV guide. Programmes with no or bad `start`, no channel or no
+/// title are skipped. A missing `stop` ends at the channel's next programme,
+/// or after [`DEFAULT_PROGRAMME`]. Parsing stops at [`MAX_PROGRAMMES`].
+/// External entities are never resolved. Malformed XML is an error, so a
+/// broken download never replaces a good guide.
+pub fn parse_xmltv(text: &str) -> std::result::Result<Vec<Programme>, String> {
     use quick_xml::{Reader, events::Event};
     // Text is trimmed per field at the end of each programme, not per
     // event, so spaces around entity references survive.
@@ -194,11 +200,19 @@ pub fn parse_xmltv(text: &str) -> Vec<Programme> {
     let mut out = Vec::new();
     let mut current: Option<Programme> = None;
     let mut field: Option<&'static str> = None;
+    // Unclosed elements at the end mean a truncated download.
+    let mut depth = 0usize;
     loop {
         if out.len() >= MAX_PROGRAMMES {
             break;
         }
-        match reader.read_event() {
+        let event = reader.read_event();
+        match &event {
+            Ok(Event::Start(_)) => depth += 1,
+            Ok(Event::End(_)) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        match event {
             Ok(Event::Start(e)) => match e.name().as_ref() {
                 b"programme" => {
                     let mut p = Programme {
@@ -209,6 +223,7 @@ pub fn parse_xmltv(text: &str) -> Vec<Programme> {
                         description: String::new(),
                     };
                     let mut valid = true;
+                    let mut started = false;
                     for attr in e.attributes().flatten() {
                         let value = attr
                             .unescape_value()
@@ -217,7 +232,10 @@ pub fn parse_xmltv(text: &str) -> Vec<Programme> {
                         match attr.key.as_ref() {
                             b"channel" => p.guide_id = bounded(&value),
                             b"start" => match xmltv_time(&value) {
-                                Some(t) => p.start = t,
+                                Some(t) => {
+                                    p.start = t;
+                                    started = true;
+                                }
                                 None => valid = false,
                             },
                             b"stop" => match xmltv_time(&value) {
@@ -227,7 +245,7 @@ pub fn parse_xmltv(text: &str) -> Vec<Programme> {
                             _ => {}
                         }
                     }
-                    current = valid.then_some(p);
+                    current = (valid && started).then_some(p);
                 }
                 // The first title or description wins; guides may repeat
                 // them per language.
@@ -237,9 +255,15 @@ pub fn parse_xmltv(text: &str) -> Vec<Programme> {
                 b"desc" if current.as_ref().is_some_and(|p| p.description.is_empty()) => {
                     field = Some("desc")
                 }
-                _ => field = None,
+                // Markup inside a title or description keeps its text.
+                _ => {}
             },
             Ok(Event::Text(t)) => {
+                if let Ok(text) = t.decode() {
+                    append(&mut current, field, &text);
+                }
+            }
+            Ok(Event::CData(t)) => {
                 if let Ok(text) = t.decode() {
                     append(&mut current, field, &text);
                 }
@@ -271,19 +295,33 @@ pub fn parse_xmltv(text: &str) -> Vec<Programme> {
                             p.description = p.description.trim().to_owned();
                             !p.title.is_empty()
                         }
-                        && p.stop > p.start
+                        // A stop of 0 means none was given; it is filled below.
+                        && (p.stop == 0 || p.stop > p.start)
                     {
                         out.push(p);
                     }
                     field = None;
                 }
-                _ => field = None,
+                b"title" | b"desc" => field = None,
+                _ => {}
             },
-            Ok(Event::Eof) | Err(_) => break,
+            Ok(Event::Eof) if depth > 0 => return Err("guide is not valid XML: truncated".into()),
+            Ok(Event::Eof) => break,
+            Err(error) => return Err(format!("guide is not valid XML: {error}")),
             _ => {}
         }
     }
-    out
+    out.sort_by(|a, b| (&a.guide_id, a.start).cmp(&(&b.guide_id, b.start)));
+    for i in 0..out.len() {
+        if out[i].stop == 0 {
+            let next = out
+                .get(i + 1)
+                .filter(|n| n.guide_id == out[i].guide_id && n.start > out[i].start)
+                .map(|n| n.start);
+            out[i].stop = next.unwrap_or(out[i].start.saturating_add(DEFAULT_PROGRAMME));
+        }
+    }
+    Ok(out)
 }
 
 use crate::{
@@ -387,7 +425,18 @@ async fn load(app: &App, source: &str) -> std::result::Result<String, String> {
                 if real.starts_with(&data) {
                     return Err(std::io::Error::other("source is inside the data directory"));
                 }
-                let file = std::fs::File::open(&real)?;
+                // Check before opening: opening a FIFO would block.
+                if !std::fs::metadata(&real)?.is_file() {
+                    return Err(std::io::Error::other("source is not a regular file"));
+                }
+                let mut options = std::fs::OpenOptions::new();
+                options.read(true);
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::OpenOptionsExt;
+                    options.custom_flags(libc::O_NONBLOCK);
+                }
+                let file = options.open(&real)?;
                 let metadata = file.metadata()?;
                 if !metadata.is_file() || metadata.len() > MAX_SOURCE_BYTES as u64 {
                     return Err(std::io::Error::other(
@@ -427,13 +476,53 @@ async fn parse_off_executor<T: Send + 'static>(
 /// playlist loads, and programmes only when the guide loads, so an unreachable
 /// source keeps the last good copy. Returns the channel and programme counts.
 pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
-    let (playlist, guide): (String, Option<String>) = app
+    // One refresh at a time bounds the memory and blocking threads that
+    // large sources take.
+    let _slot = REFRESHING
+        .acquire()
+        .await
+        .map_err(|_| Error::new(503, "server stopping"))?;
+    refresh_locked(app, id).await
+}
+
+/// Refreshes unless another refresh is running, for administrator requests.
+async fn refresh_now(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
+    let _slot = REFRESHING
+        .try_acquire()
+        .map_err(|_| Error::new(429, "a tuner refresh is already running"))?;
+    refresh_locked(app, id).await
+}
+
+static REFRESHING: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+
+/// A channel's identity across refreshes: its guide ID, or else its name,
+/// with the occurrence number among channels sharing it. Reordering a
+/// playlist, or a provider rotating tokens in addresses, keeps channel IDs and
+/// so keeps open sessions.
+fn channel_keys<'a>(channels: impl Iterator<Item = (&'a str, &'a str)>) -> Vec<(String, usize)> {
+    let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    channels
+        .map(|(guide_id, name)| {
+            let key = if guide_id.is_empty() {
+                format!("name:{name}")
+            } else {
+                format!("id:{guide_id}")
+            };
+            let n = seen.entry(key.clone()).or_default();
+            *n += 1;
+            (key, *n)
+        })
+        .collect()
+}
+
+async fn refresh_locked(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
+    let (playlist, guide, had_channels, had_programmes, others): (String, Option<String>, i64, i64, i64) = app
         .db
         .call(move |c| {
             c.query_row(
-                "SELECT playlist,guide FROM ovl_tuners WHERE id=?",
+                "SELECT playlist,guide,(SELECT count(*) FROM ovl_channels WHERE tuner_id=t.id),(SELECT count(*) FROM ovl_programmes WHERE tuner_id=t.id),(SELECT count(*) FROM ovl_channels WHERE tuner_id<>t.id) FROM ovl_tuners t WHERE id=?",
                 [id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?
             .ok_or_else(|| Error::new(404, "tuner not found"))
@@ -441,7 +530,22 @@ pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
         .await?;
     let mut problems = Vec::new();
     let channels = match load(app, &playlist).await {
-        Ok(text) => Some(parse_off_executor(app, move || parse_m3u(&text)).await?),
+        Ok(text) => {
+            let mut parsed = parse_off_executor(app, move || parse_m3u(&text)).await?;
+            let room = MAX_CHANNELS.saturating_sub(others.max(0) as usize);
+            if parsed.len() > room {
+                parsed.truncate(room);
+                problems.push(format!("playlist: channel limit of {MAX_CHANNELS} reached"));
+            }
+            // A source that answers with something else (a sign-in page, an
+            // expiry notice) must not wipe a working tuner.
+            if parsed.is_empty() && had_channels > 0 {
+                problems.push("playlist: no channels found; kept the last copy".into());
+                None
+            } else {
+                Some(parsed)
+            }
+        }
         Err(error) => {
             problems.push(format!("playlist: {error}"));
             None
@@ -451,15 +555,25 @@ pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
         Some(guide) => match load(app, guide).await {
             Ok(text) => {
                 let horizon = auth::now() - GUIDE_HISTORY;
-                Some(
-                    parse_off_executor(app, move || {
-                        parse_xmltv(&text)
-                            .into_iter()
+                match parse_off_executor(app, move || {
+                    parse_xmltv(&text).map(|all| {
+                        all.into_iter()
                             .filter(|p| p.stop > horizon)
                             .collect::<Vec<_>>()
                     })
-                    .await?,
-                )
+                })
+                .await?
+                {
+                    Ok(parsed) if parsed.is_empty() && had_programmes > 0 => {
+                        problems.push("guide: no programmes found; kept the last copy".into());
+                        None
+                    }
+                    Ok(parsed) => Some(parsed),
+                    Err(error) => {
+                        problems.push(format!("guide: {error}; kept the last copy"));
+                        None
+                    }
+                }
             }
             Err(error) => {
                 problems.push(format!("guide: {error}"));
@@ -472,25 +586,39 @@ pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
     app.db
         .call(move |c| {
             let tx = c.transaction()?;
+            // Deleted while this refresh loaded its sources.
+            if !tx.query_row("SELECT EXISTS(SELECT 1 FROM ovl_tuners WHERE id=?)", [id], |r| r.get::<_, bool>(0))? {
+                return Err(Error::new(404, "tuner not found"));
+            }
             if let Some(channels) = &channels {
-                // Keep channel IDs stable where the position and address match,
-                // so a refresh does not break a client's open guide.
-                let mut keep = tx.prepare("SELECT id,position,url FROM ovl_channels WHERE tuner_id=?")?;
-                let existing: Vec<(i64, i64, String)> = keep
+                let mut keep = tx.prepare("SELECT id,guide_id,name FROM ovl_channels WHERE tuner_id=? ORDER BY position")?;
+                let existing: Vec<(i64, String, String)> = keep
                     .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                     .collect::<rusqlite::Result<_>>()?;
                 drop(keep);
-                for (channel, position, url) in &existing {
-                    if channels.get(*position as usize).is_none_or(|c| &c.url != url) {
-                        tx.execute("DELETE FROM ovl_channels WHERE id=?", [channel])?;
-                    }
+                let mut by_key: std::collections::HashMap<(String, usize), i64> = channel_keys(
+                    existing.iter().map(|(_, g, n)| (g.as_str(), n.as_str())),
+                )
+                .into_iter()
+                .zip(existing.iter().map(|(channel, _, _)| *channel))
+                .collect();
+                // Free every position first, so reordering cannot collide.
+                tx.execute("UPDATE ovl_channels SET position=-id WHERE tuner_id=?", [id])?;
+                let keys = channel_keys(channels.iter().map(|c| (c.guide_id.as_str(), c.name.as_str())));
+                for (position, (ch, key)) in channels.iter().zip(keys).enumerate() {
+                    match by_key.remove(&key) {
+                        Some(channel) => tx.execute(
+                            "UPDATE ovl_channels SET position=?,guide_id=?,name=?,number=?,logo=?,grp=?,url=? WHERE id=?",
+                            params![position as i64, ch.guide_id, ch.name, ch.number, ch.logo, ch.group, ch.url, channel],
+                        )?,
+                        None => tx.execute(
+                            "INSERT INTO ovl_channels(tuner_id,position,guide_id,name,number,logo,grp,url) VALUES(?,?,?,?,?,?,?,?)",
+                            params![id, position as i64, ch.guide_id, ch.name, ch.number, ch.logo, ch.group, ch.url],
+                        )?,
+                    };
                 }
-                for (position, ch) in channels.iter().enumerate() {
-                    tx.execute(
-                        "INSERT INTO ovl_channels(tuner_id,position,guide_id,name,number,logo,grp,url) VALUES(?,?,?,?,?,?,?,?)
-                         ON CONFLICT(tuner_id,position) DO UPDATE SET guide_id=excluded.guide_id,name=excluded.name,number=excluded.number,logo=excluded.logo,grp=excluded.grp",
-                        params![id, position as i64, ch.guide_id, ch.name, ch.number, ch.logo, ch.group, ch.url],
-                    )?;
+                for channel in by_key.into_values() {
+                    tx.execute("DELETE FROM ovl_channels WHERE id=?", [channel])?;
                 }
             }
             if let Some(programmes) = &programmes {
@@ -514,29 +642,41 @@ pub async fn refresh(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
         .await
 }
 
-/// Refreshes every tuner on [`REFRESH_INTERVAL`] until shutdown.
+/// How often tuners are checked for a due refresh.
+const REFRESH_CHECK: Duration = Duration::from_secs(3600);
+
+/// Refreshes every tuner not loaded within [`REFRESH_INTERVAL`], checked
+/// shortly after startup and then hourly, so restarts never postpone it.
 pub fn start(app: Arc<App>) {
     let task = app.clone();
     app.tasks.spawn(async move {
         let app = task;
-        let mut tick = tokio::time::interval(REFRESH_INTERVAL);
-        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        tick.tick().await;
+        let mut wait = Duration::from_secs(30);
         loop {
             tokio::select! {
                 _ = app.cancel.cancelled() => break,
-                _ = tick.tick() => {
-                    let Ok(ids) = app.db.call(|c| Ok(c.prepare("SELECT id FROM ovl_tuners ORDER BY id")?
-                        .query_map([], |r| r.get::<_, i64>(0))?.collect::<rusqlite::Result<Vec<_>>>()?)).await else { continue };
-                    for id in ids {
-                        let result = tokio::select! {
-                            _ = app.cancel.cancelled() => return,
-                            result = refresh(&app, id) => result,
-                        };
-                        if let Err(error) = result {
-                            tracing::warn!(tuner = id, reason = %error.1, "live TV refresh failed");
-                        }
-                    }
+                _ = tokio::time::sleep(wait) => {}
+            }
+            wait = REFRESH_CHECK;
+            let due = auth::now() - REFRESH_INTERVAL.as_secs() as i64;
+            let Ok(ids) = app
+                .db
+                .call(move |c| {
+                    Ok(c.prepare("SELECT id FROM ovl_tuners WHERE refreshed IS NULL OR refreshed<? ORDER BY id")?
+                        .query_map([due], |r| r.get::<_, i64>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?)
+                })
+                .await
+            else {
+                continue;
+            };
+            for id in ids {
+                let result = tokio::select! {
+                    _ = app.cancel.cancelled() => return,
+                    result = refresh(&app, id) => result,
+                };
+                if let Err(error) = result {
+                    tracing::warn!(tuner = id, reason = %error.1, "live TV refresh failed");
                 }
             }
         }
@@ -608,7 +748,17 @@ pub async fn add_tuner(
             Ok(c.last_insert_rowid())
         })
         .await?;
-    let (channels, programmes) = refresh(&app, id).await?;
+    // A tuner whose first load fails outright is not kept.
+    let (channels, programmes) = match refresh(&app, id).await {
+        Ok(counts) => counts,
+        Err(error) => {
+            let _ = app
+                .db
+                .call(move |c| Ok(c.execute("DELETE FROM ovl_tuners WHERE id=?", [id])?))
+                .await;
+            return Err(error);
+        }
+    };
     Ok((
         StatusCode::CREATED,
         Json(json!({"id": id, "channels": channels, "programmes": programmes})),
@@ -621,7 +771,7 @@ pub async fn refresh_tuner(
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
     auth::admin(u)?;
-    let (channels, programmes) = refresh(&app, id).await?;
+    let (channels, programmes) = refresh_now(&app, id).await?;
     let error: Option<String> = app
         .db
         .call(move |c| {
@@ -732,13 +882,17 @@ pub async fn guide(
 ) -> Result<Json<Value>> {
     require(&app, u).await?;
     let start = q.start.unwrap_or_else(auth::now);
-    let end = q.end.unwrap_or(start + 24 * 3600);
-    if end <= start || end - start > MAX_GUIDE_WINDOW {
+    let end = match q.end {
+        Some(end) => Some(end),
+        None => start.checked_add(24 * 3600),
+    };
+    let window = end.and_then(|end| end.checked_sub(start));
+    let Some(end) = end.filter(|_| window.is_some_and(|w| w > 0 && w <= MAX_GUIDE_WINDOW)) else {
         return Err(Error::new(
             400,
             "guide window must be positive and at most 48 hours",
         ));
-    }
+    };
     Ok(Json(app.db.call(move |c| {
         let channel: Option<(i64, String)> = c
             .query_row("SELECT tuner_id,guide_id FROM ovl_channels WHERE id=?", [q.channel], |r| Ok((r.get(0)?, r.get(1)?)))
@@ -852,10 +1006,43 @@ http://streams.example/orphan-without-extinf
  <programme channel="" start="20261219190000 +0000" stop="20261219200000 +0000"><title>No channel</title></programme>
  <programme channel="one.example" start="20261219200000 +0000" stop="20261219210000 +0000"><title>&xxe;</title></programme>
 </tv>"#;
-        let programmes = parse_xmltv(text);
+        let programmes = parse_xmltv(text).unwrap();
         assert_eq!(programmes.len(), 1, "{programmes:?}");
         assert_eq!(programmes[0].title, "News & Weather");
         assert_eq!(programmes[0].description, "Evening bulletin");
         assert_eq!(programmes[0].stop - programmes[0].start, 3600);
+    }
+
+    #[test]
+    fn xmltv_infers_missing_stops_and_keeps_marked_up_text() {
+        let text = r#"<tv>
+ <programme channel="a" start="20261219190000 +0000"><title>Second</title></programme>
+ <programme channel="a" start="20261219180000 +0000"><title><![CDATA[First & best]]></title><desc>Part <i>one</i> only</desc></programme>
+ <programme channel="b" start="20261219180000 +0000"><title>Last on b</title></programme>
+ <programme channel="a" stop="20261219180000 +0000"><title>No start</title></programme>
+</tv>"#;
+        let programmes = parse_xmltv(text).unwrap();
+        let summary: Vec<(&str, &str, i64)> = programmes
+            .iter()
+            .map(|p| (p.guide_id.as_str(), p.title.as_str(), p.stop - p.start))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("a", "First & best", 3600),
+                ("a", "Second", 3600),
+                ("b", "Last on b", 3600)
+            ]
+        );
+        assert_eq!(programmes[0].description, "Part one only");
+        assert!(
+            parse_xmltv("<tv><programme channel=\"a\" start=\"20261219180000\"><title>x</tv>")
+                .is_err()
+        );
+        assert!(
+            parse_xmltv("<html><body>Account expired</body></html>")
+                .unwrap()
+                .is_empty()
+        );
     }
 }

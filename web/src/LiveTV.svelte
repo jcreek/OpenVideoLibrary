@@ -21,14 +21,18 @@ async function stop(){
 async function watch(channel:Channel){
  const mine=++generation;await stop();
  current=channel;status='Starting…';guide=[];
- const [programmes,p]=await Promise.all([api('livetv/guide?channel='+channel.id),api('livetv/channels/'+channel.id+'/playback','POST',{Mode:mode})]);
+ // The guide is optional; a failed guide must not lose a started session.
+ api('livetv/guide?channel='+channel.id).then((programmes:Programme[])=>{if(mine===generation)guide=programmes;},()=>{});
+ let p;
+ try{p=await api('livetv/channels/'+channel.id+'/playback','POST',{Mode:mode});}
+ catch(error){if(mine===generation)status='';throw error;}
  if(mine!==generation){await fetch('/api/v1/playback/'+p.id,{method:'DELETE',headers:{'X-OVL-Request':'1'}}).catch(()=>{});return;}
- guide=programmes;session=p.id;
+ session=p.id;
  const {default:Hls}=await import('hls.js');
  if(mine!==generation||!video)return;
  if(Hls.isSupported()){
   const instance=new Hls({liveSyncDurationCount:3});hls=instance;
-  instance.on(Hls.Events.ERROR,(_e,data)=>{if(data.fatal)status='Playback failed: '+data.details;});
+  instance.on(Hls.Events.ERROR,(_e,data)=>{if(data.fatal&&hls===instance){status='Playback failed: '+data.details;void stop();}});
   instance.loadSource(p.url);instance.attachMedia(video);
  }else video.src=p.url;
  status='';void video.play().catch(()=>{});
@@ -41,10 +45,10 @@ onMount(()=>{void guard(load);});
 <section class="livetv">
 {#if current}<div class="player"><div class="heading"><h2>{current.number?current.number+' ':''}{current.name}</h2><button onclick={()=>guard(close)}>Stop live TV</button></div>
  <!-- svelte-ignore a11y_media_has_caption -->
- <video bind:this={video} controls playsinline></video>{#if status}<p role="status">{status}</p>{/if}
+ <video bind:this={video} controls playsinline></video>
  <h3>Guide</h3>{#if guide.length}<ol class="guide">{#each guide as p}<li><b>{time(p.start)}–{time(p.stop)}</b> {p.title}{#if p.description}<p>{p.description}</p>{/if}</li>{/each}</ol>{:else}<p class="empty">No guide for this channel.</p>{/if}
 </div>{/if}
-<div class="filters"><label>Live TV mode<select aria-label="Live TV mode" bind:value={mode}><option value="transcode">Convert (most compatible)</option><option value="remux">Copy video (less CPU)</option></select></label></div>
+{#if status}<p role="status">{status}</p>{/if}<div class="filters"><label>Live TV mode<select aria-label="Live TV mode" bind:value={mode}><option value="transcode">Convert (most compatible)</option><option value="remux">Copy video (H.264 channels only, less CPU)</option></select></label></div>
 {#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel"><b>{c.number||c.name.slice(0,2)}</b><span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
 {:else}<p class="empty">No channels yet.{admin?' Add a tuner below.':''}</p>{/if}
 {#if admin}<details><summary>Manage Live TV</summary>

@@ -2803,20 +2803,38 @@ Not covered:
 Administrators add tuners (`POST /livetv/tuners`). Each has an M3U playlist
 and an optional XMLTV guide, given as an `http(s)` URL or an absolute local
 path. Local paths are canonicalized, refused inside the data directory and
-read as bounded regular files. Downloads follow at most five redirects. Every
-load is bounded to 32 MiB and 60 seconds. Every tuner is reloaded every 12
-hours, or on demand (`/refresh`). A source that fails to load keeps the last
-good channels or programmes and reports the error on the tuner.
+read as bounded regular files. The file type is checked before opening, and
+the open is non-blocking, so a FIFO cannot hang a refresh. Downloads follow
+at most five redirects. Every load is bounded to 32 MiB and 60 seconds, and
+parsing runs on a blocking thread.
+
+A tuner is reloaded when its last load is over 12 hours old. Tuners are
+checked 30 s after startup and then hourly, so restarts do not postpone a
+refresh. A reload can also be requested (`/refresh`). Only one refresh runs
+at a time; an administrator's refresh during another answers 429. A tuner
+whose first load fails outright is removed again.
+
+A source that fails to load keeps the last good channels or programmes and
+reports the error on the tuner. So does a source that answers 200 with no
+channels or programmes for a tuner that had some, such as a sign-in or
+expiry page, and a guide that is malformed or truncated.
 
 Parsing:
 - Only `http(s)` channel addresses are kept. A `file://` entry, or any other
   scheme, is dropped.
-- Channels are capped at 5,000 and programmes at 200,000. Programmes more than
-  six hours past are dropped.
+- Channels are capped at 5,000 across all tuners, and a tuner over the cap
+  reports it. Programmes are capped at 200,000. Programmes more than six
+  hours past are dropped.
+- A programme needs a `start`. A missing `stop` ends at the channel's next
+  programme, or one hour after it starts. CDATA text and markup inside titles
+  and descriptions are kept.
 - XMLTV entities resolve only the predefined and numeric references, so no
   external entity is ever loaded.
-- Channel IDs stay stable across refreshes while a channel keeps its position
-  and address.
+- A channel keeps its ID across refreshes. Its identity is its `tvg-id`, or
+  else its name, with an occurrence number for repeats. Reordering a
+  playlist, adding channels, or a provider rotating tokens in addresses
+  therefore keeps channel IDs and open sessions. A refresh changes a
+  session's address only for its next start.
 
 Access:
 - Administrators always have Live TV. Viewers need a grant
@@ -2833,7 +2851,11 @@ Playback (`POST /livetv/channels/{id}/playback`):
   claim window and idle cleanup.
 - FFmpeg may open only `http,https,tcp,tls,crypto` and a fixed list of
   demuxers, so a stream address cannot read local files.
-- Reads time out after 15 seconds, with up to five seconds of reconnects.
+- Reads time out after 15 seconds (`rw_timeout`, also passed to HLS segment
+  opens). Plain HTTP inputs reconnect, with each retry's delay capped at
+  5 s. FFmpeg does not pass the reconnect options to HLS segment opens.
+- FFmpeg failure output is logged with every network address replaced by
+  `<url>`, because IPTV addresses often carry account credentials.
 - The output is a rolling six-segment MPEG-TS HLS window with
   `delete_segments`, so the workspace stays bounded however long a session
   runs.
@@ -2854,15 +2876,27 @@ Tests:
   - channel ID stability, and the last good copy kept when the playlist
     disappears;
   - bad playback modes, administrator grants refused, and cascade removal.
+- The same test reorders the playlist with rotated tokens and a new channel,
+  and checks that the IDs are kept. It serves HTML in place of the playlist
+  and guide, then a truncated guide, and checks that the last copy is kept.
+  It refuses guide windows that would overflow.
 - `a_live_channel_plays_and_access_removal_ends_the_session` (ignored; needs
   FFmpeg):
-  - serves a generated 20 s H.264/AAC MPEG-TS over a local HTTP listener;
+  - serves a generated 48 s H.264/AAC MPEG-TS over a local HTTP listener;
   - plays it in both modes and checks for MPEG-TS segments;
+  - checks the rolling window: twelve segments are produced, at most six are
+    listed, and at most eight segment files exist at once;
   - the one-slot stream limit refuses a second session (429);
   - another account cannot use the session;
   - removing access answers 404 and cancels the session;
   - the slot and workspace are freed.
+- `a_live_hls_source_cannot_open_local_files` (ignored) serves an HLS
+  playlist whose segment is `file://` to a valid local MPEG-TS. Nothing is
+  published. Allowing `file` in the protocol list makes the test fail,
+  because the segments are then published.
 - `playback::live_tests` checks the FFmpeg protocol allow-list and arguments.
+  Unit tests cover XMLTV stop inference, CDATA, markup, truncation and junk,
+  and the redaction of addresses from logs.
 - Browser test "an administrator adds a tuner and watches a live channel with
   its guide": an administrator adds a tuner from local M3U and XMLTV files
   through the UI. The channel card shows the programme on air; opening it
@@ -2870,8 +2904,16 @@ Tests:
   Chromium, Firefox and Playwright WebKit pass, against a server and UI
   built from this change.
 
+Database cost: the reviewer measured, on an Apple M4 with Python's SQLite
+(not the N100), that replacing 200,000 programmes in one transaction took
+0.44–0.45 s over two runs, and that the now-playing query for 5,000 channels
+took 15–17 ms. A refresh of a guide that large holds the single database
+thread for that long, delaying other requests. Batching is not implemented.
+
 Not covered or not implemented:
 - real IPTV sources, HDHomeRun or other tuners, and long sessions;
+- remux needs H.264 video (the UI says so), and FFmpeg uses the first video
+  stream, which for an HLS source is its first variant;
 - N100 live-transcode capacity;
 - hardware-accelerated live transcoding;
 - channel logos (the content policy blocks remote images, and loading them

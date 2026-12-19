@@ -74,7 +74,7 @@ async function load(){
 }
 let loadFailed=false,statusFailed=false,signingIn=false;
 async function retryLoad(){await refresh();loadFailed=false;ready=true;}
-async function refresh(){const me=await api('me');admin=me.Admin;logged=true;liveTV=await api('livetv/channels').then(()=>true,()=>false);libraries=await api('libraries');shows=await api('series');savedLists=await api('lists');if(admin){users=await api('users');scanning=(await api('scan')).running;}await load();}
+async function refresh(){const me=await api('me');admin=me.Admin;logged=true;liveTV=!!me.LiveTV;if(!liveTV&&section==='live')section='library';libraries=await api('libraries');shows=await api('series');savedLists=await api('lists');if(admin){users=await api('users');scanning=(await api('scan')).running;}await load();}
 async function startup(){
  // Without the status answer neither the login form nor the library can be shown, so offer a retry.
  try{setup=(await api('status')).setup;}catch(e){statusFailed=true;throw e;}

@@ -21,7 +21,15 @@ pub fn routes(app: Arc<App>) -> Router {
     let protected = Router::new()
         .route(
             "/me",
-            get(|Extension(u): Extension<User>| async move { Json(u) }),
+            get(
+                |State(app): State<Arc<App>>, Extension(u): Extension<User>| async move {
+                    let live = app.db.call(move |c| crate::livetv::allowed(c, u)).await?;
+                    let mut me = serde_json::to_value(u)
+                        .map_err(|_| Error::new(500, "account unavailable"))?;
+                    me["LiveTV"] = live.into();
+                    Ok::<_, Error>(Json(me))
+                },
+            ),
         )
         .route("/logout", post(auth::logout))
         .route("/libraries", get(libraries).post(add_library))

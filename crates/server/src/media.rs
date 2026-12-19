@@ -78,6 +78,28 @@ pub(crate) const MEDIA_DEMUXERS: &str =
 /// Input options that keep an FFmpeg input on local files and single-file
 /// demuxers, so a crafted library entry cannot select a demuxer that opens
 /// other paths or URLs. They must precede that input's `-i`.
+/// Replaces network addresses in process output with `<url>`. IPTV
+/// addresses often carry account credentials in their path or query.
+pub(crate) fn redact_urls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = ["http://", "https://", "tcp://", "tls://"]
+        .iter()
+        .filter_map(|scheme| rest.find(scheme))
+        .min()
+    {
+        out.push_str(&rest[..at]);
+        out.push_str("<url>");
+        let tail = &rest[at..];
+        let end = tail
+            .find(|c: char| c.is_whitespace() || matches!(c, '\'' | '"' | '<' | '>'))
+            .unwrap_or(tail.len());
+        rest = &tail[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
 pub(crate) fn confined_input(formats: &str) -> [String; 4] {
     [
         "-protocol_whitelist".into(),
@@ -462,7 +484,7 @@ async fn run_process(
                 _=request_cancel.cancelled()=>Err(Error::new(499,"process cancelled")),
                 _=tokio::time::sleep(timeout)=>Err(Error::new(504,"media process timed out")),
                 result=async {tokio::try_join!(async{Ok(child.wait().await?)},bounded_read(stdout,limit),tail_read(stderr))}=>{
-                    match result {Ok((status,out,_tail)) if status.success()=>Ok(out),Ok((_,_,tail))=>{tracing::warn!(stderr=%String::from_utf8_lossy(&tail),"media process failed");Err(Error::new(422,"media conversion failed"))},Err(e)=>Err(e)}
+                    match result {Ok((status,out,_tail)) if status.success()=>Ok(out),Ok((_,_,tail))=>{tracing::warn!(stderr=%redact_urls(&String::from_utf8_lossy(&tail)),"media process failed");Err(Error::new(422,"media conversion failed"))},Err(e)=>Err(e)}
                 }
             };
             if outcome.is_err(){let _=child.kill().await;let _=child.wait().await;}
@@ -1275,5 +1297,17 @@ mod bounded_blocking_tests {
             (panicked.0.as_u16(), panicked.1.as_str()),
             (500, "worker failed")
         );
+    }
+}
+
+#[cfg(test)]
+mod redact_tests {
+    #[test]
+    fn process_output_never_logs_stream_addresses() {
+        assert_eq!(
+            super::redact_urls("Opening 'http://host/user/pass/1.ts' failed\nhttps://x?token=1 x"),
+            "Opening '<url>' failed\n<url> x"
+        );
+        assert_eq!(super::redact_urls("no addresses"), "no addresses");
     }
 }

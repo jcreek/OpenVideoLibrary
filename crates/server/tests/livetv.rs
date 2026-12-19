@@ -405,6 +405,87 @@ async fn tuners_channels_guide_and_access_follow_the_rules() {
     )
     .await;
     assert_eq!(again[0]["id"], channel);
+    let film = again[1]["id"].clone();
+    let refresh = async || {
+        request(
+            &router,
+            "POST",
+            &format!("/api/v1/livetv/tuners/{tuner}/refresh"),
+            Some(&admin),
+            None,
+        )
+        .await
+        .1
+    };
+    let ids = async || -> Vec<(Value, Value)> {
+        let (_, list) = request(
+            &router,
+            "GET",
+            "/api/v1/livetv/channels",
+            Some(&admin),
+            None,
+        )
+        .await;
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|c| (c["name"].clone(), c["id"].clone()))
+            .collect()
+    };
+    // A reordered playlist with rotated stream tokens and a new channel keeps
+    // the existing channels' IDs.
+    std::fs::write(
+        &playlist,
+        "#EXTM3U\n#EXTINF:-1,Added Three\nhttps://example.invalid/three.ts\n\
+         #EXTINF:-1 tvg-id=\"film.example\",Film Two\nhttps://example.invalid/film.ts?token=2\n\
+         #EXTINF:-1 tvg-id=\"news.example\" tvg-chno=\"101\",News One\nhttp://127.0.0.1:9/news.ts?token=2\n",
+    )
+    .unwrap();
+    assert_eq!(refresh().await["error"], Value::Null);
+    let reordered = ids().await;
+    assert_eq!(reordered[1], (json!("Film Two"), film.clone()));
+    assert_eq!(reordered[2], (json!("News One"), json!(channel)));
+    assert_eq!(reordered.len(), 3);
+    // A source answering with something else keeps the last good copy.
+    std::fs::write(&playlist, "<html>Your subscription has expired</html>").unwrap();
+    std::fs::write(&guide, "<html>Sign in</html>").unwrap();
+    let v = refresh().await;
+    let error = v["error"].as_str().unwrap();
+    assert!(
+        error.contains("no channels found") && error.contains("guide"),
+        "{v}"
+    );
+    assert_eq!(
+        (v["channels"].as_i64(), v["programmes"].as_i64()),
+        (Some(3), Some(2)),
+        "{v}"
+    );
+    std::fs::write(
+        &guide,
+        "<tv><programme channel=\"news.example\" start=\"20261219180000 +0000\"><title>Cut",
+    )
+    .unwrap();
+    let v = refresh().await;
+    assert!(
+        v["error"].as_str().unwrap().contains("not valid XML"),
+        "{v}"
+    );
+    assert_eq!(v["programmes"], 2);
+    // A guide window that would overflow is refused.
+    for query in [
+        format!("start={}", i64::MAX),
+        format!("start={}&end={}", i64::MIN, i64::MAX),
+    ] {
+        let (status, _) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/livetv/guide?channel={channel}&{query}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{query}");
+    }
     std::fs::remove_file(&playlist).unwrap();
     let (status, v) = request(
         &router,
@@ -416,7 +497,7 @@ async fn tuners_channels_guide_and_access_follow_the_rules() {
     .await;
     assert_eq!(status, 200);
     assert!(v["error"].as_str().unwrap().starts_with("playlist"), "{v}");
-    assert_eq!(v["channels"], 2);
+    assert_eq!(v["channels"], 3);
 
     // Bad playback requests.
     let (status, _) = request(
@@ -496,23 +577,34 @@ async fn tuners_channels_guide_and_access_follow_the_rules() {
 }
 
 /// Serves `body` to every HTTP request on a local port, like an IPTV source.
-async fn serve(body: Vec<u8>) -> String {
+/// `/evil.m3u8` is an HLS playlist whose only segment is `evil`.
+async fn serve(body: Vec<u8>, evil: String) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let body = Arc::new(body);
+    let evil = Arc::new(format!(
+        "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n{evil}\n#EXT-X-ENDLIST\n"
+    ));
     tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let body = body.clone();
+            let evil_playlist = evil.clone();
             tokio::spawn(async move {
                 let mut buf = [0u8; 4096];
-                let _ = socket.read(&mut buf).await;
+                let read = socket.read(&mut buf).await.unwrap_or(0);
+                let evil = String::from_utf8_lossy(&buf[..read]).starts_with("GET /evil.m3u8");
+                let (kind, body): (&str, &[u8]) = if evil {
+                    ("application/vnd.apple.mpegurl", evil_playlist.as_bytes())
+                } else {
+                    ("video/mp2t", &body)
+                };
                 let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    "HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = socket.write_all(head.as_bytes()).await;
-                let _ = socket.write_all(&body).await;
+                let _ = socket.write_all(body).await;
             });
         }
     });
@@ -539,7 +631,7 @@ async fn a_live_channel_plays_and_access_removal_ends_the_session() {
             "-i",
             "sine=frequency=440",
             "-t",
-            "20",
+            "48",
             "-c:v",
             "libx264",
             "-preset",
@@ -555,7 +647,7 @@ async fn a_live_channel_plays_and_access_removal_ends_the_session() {
         .status()
         .unwrap();
     assert!(status.success());
-    let url = serve(std::fs::read(&source).unwrap()).await;
+    let url = serve(std::fs::read(&source).unwrap(), "file:///etc/hosts".into()).await;
     let (app, router, admin, viewer, viewer_id) = setup(&root).await;
     let (playlist, guide) = fixtures(&root.path().join("tv"), &url);
     let (status, v) = request(
@@ -637,6 +729,44 @@ async fn a_live_channel_plays_and_access_removal_ends_the_session() {
         assert_eq!(bytes[0], 0x47, "{mode}: an MPEG-TS segment");
         // Someone else cannot use the session.
         assert_eq!(get("v0.m3u8", &admin).await.0, 404);
+        // 48 s at 4 s a segment is twelve segments; the rolling window keeps
+        // six listed and deletes older files, so the workspace stays bounded.
+        let dir = app.config.data.join("transcodes").join(&id);
+        let mut most = 0;
+        tokio::time::timeout(Duration::from_secs(90), async {
+            loop {
+                let (status, _) = get("v0.m3u8", &viewer).await;
+                assert_eq!(status, 200, "{mode}");
+                let segments = std::fs::read_dir(&dir)
+                    .map(|d| {
+                        d.flatten()
+                            .filter(|e| e.file_name().to_string_lossy().ends_with(".ts"))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                most = most.max(segments);
+                let finished = app.streams.lock().await[&id]
+                    .finished
+                    .load(std::sync::atomic::Ordering::Acquire);
+                if finished {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the source ends");
+        let (_, variant) = get("v0.m3u8", &viewer).await;
+        let listed = String::from_utf8_lossy(&variant)
+            .lines()
+            .filter(|l| l.ends_with(".ts"))
+            .count();
+        assert!(listed <= 6, "{mode}: {listed} listed");
+        assert!(
+            String::from_utf8_lossy(&variant).contains("v0-11.ts"),
+            "{mode}: the window rolled"
+        );
+        assert!(most <= 8, "{mode}: {most} segment files at once");
         if mode == "remux" {
             // Removing access ends the session on its next request.
             request(
@@ -676,5 +806,92 @@ async fn a_live_channel_plays_and_access_removal_ends_the_session() {
         .expect("the session ends and frees its slot");
         assert!(!app.config.data.join("transcodes").join(&id).exists());
     }
+    app.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "requires FFmpeg; run with --ignored"]
+async fn a_live_hls_source_cannot_open_local_files() {
+    let root = TempDir::new().unwrap();
+    // A real MPEG-TS file, so only the protocol allow-list stops it.
+    let local = root.path().join("local.ts");
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=25",
+            "-t",
+            "8",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "25",
+            "-f",
+            "mpegts",
+        ])
+        .arg(&local)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let base = serve(Vec::new(), format!("file://{}", local.display()))
+        .await
+        .replace("/news.ts", "");
+    let (app, router, admin, _, _) = setup(&root).await;
+    let (playlist, guide) = fixtures(&root.path().join("tv"), &format!("{base}/evil.m3u8"));
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Evil","Playlist":playlist,"Guide":guide})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let (_, channels) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&admin),
+        None,
+    )
+    .await;
+    let channel = channels[0]["id"].as_i64().unwrap();
+    let (status, session) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/livetv/channels/{channel}/playback"),
+        Some(&admin),
+        Some(json!({"Mode":"remux"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{session}");
+    let id = session["id"].as_str().unwrap().to_owned();
+    // FFmpeg refuses the file: segment, so nothing is ever published.
+    let (status, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/playback/{id}/index.m3u8"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_ne!(status, 200, "{v}");
+    let dir = app.config.data.join("transcodes").join(&id);
+    let published: Vec<_> = std::fs::read_dir(&dir)
+        .map(|d| d.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(
+        published
+            .iter()
+            .all(|n| !n.to_string_lossy().ends_with(".ts")),
+        "{published:?}"
+    );
     app.shutdown().await;
 }
