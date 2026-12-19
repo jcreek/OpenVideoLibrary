@@ -1755,7 +1755,7 @@ test('a smart collection saved from library filters is shared with another accou
  const viewerName='parental-viewer',viewerPassword='parental-test-password-123';
  const existing=(await (await page.request.get('/api/v1/users')).json()).find((u:{name:string})=>u.name===viewerName);
  if(!existing)expect((await page.request.post('/api/v1/users',{headers,data:{Name:viewerName,Password:viewerPassword,Libraries:[episode.library_id]}})).status()).toBe(201);
- else expect((await page.request.put('/api/v1/users/'+existing.id+'/access',{headers,data:{Libraries:[...new Set([...existing.libraries,episode.library_id])]}})).status()).toBe(200);
+ else if(!existing.libraries.includes(episode.library_id))expect((await page.request.put('/api/v1/users/'+existing.id+'/access',{headers,data:{Libraries:[...existing.libraries,episode.library_id]}})).status()).toBe(200);
  let created=0;
  try{
   await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
@@ -1779,13 +1779,15 @@ test('a smart collection saved from library filters is shared with another accou
    const viewer=await signInViewer(context,viewerName,viewerPassword);
    await viewer.goto('/');await expect(viewer.getByRole('heading',{name:'Your library'})).toBeVisible();
    await viewer.getByRole('button',{name:'Collections & playlists',exact:true}).click();
-   await viewer.getByRole('button',{name:`${name} · smart collection · shared with you`,exact:true}).click();
-   await expect(viewer.getByText('Shared with you; only its owner can change it.')).toBeVisible();
+   await viewer.getByRole('button',{name:`${name} · smart collection · shared by ${username}`,exact:true}).click();
+   await expect(viewer.getByText(`Shared by ${username}; only they can change it.`)).toBeVisible();
    await expect(viewer.locator('li').filter({hasText:episode.title}).first()).toBeVisible();
    await expect(viewer.getByRole('button',{name:'Delete list',exact:true})).toHaveCount(0);
    await expect(viewer.getByRole('button',{name:'Share with everyone',exact:true})).toHaveCount(0);
   }finally{await context.close();}
  }finally{
   if(created)await page.request.delete('/api/v1/lists/'+created,{headers});
+  // Leave the viewer's grants as they were.
+  if(existing&&!existing.libraries.includes(episode.library_id))await page.request.put('/api/v1/users/'+existing.id+'/access',{headers,data:{Libraries:existing.libraries}});
  }
 });

@@ -3019,18 +3019,35 @@ the list write; queues cannot be shared). Other accounts see it in
 it, delete it or move its cursor; anyone else gets 404, as for a list that
 does not exist. Reading a shared list filters its entries by the reader's
 grants, parental limit and current media availability, exactly as for the
-owner's own lists, so sharing never widens access. `GET /lists` returns up to
-100 of the reader's own lists and up to 100 shared by others.
+owner's own lists, so sharing never widens access. For anyone but the owner,
+`entry_count` counts only the entries shown, so a reader cannot tell how many
+titles are hidden from them. Every list shows its owner's account name, so
+readers can see who shared it; sharing therefore reveals that name to every
+account. `GET /lists` returns up to 100 of the reader's own lists and the
+100 most recently changed lists shared by others, so one account sharing
+many lists can push older shares out of that window.
+
+A share left on a queue, or filters left on a playlist or queue, count as
+absent. An older build, which does not know these tables, could leave them
+by changing a list's kind; such a queue is not shown to other readers
+(tested). Writes replace the whole list, so a write that leaves out
+`Shared` or `Rule` stops sharing or makes an ordinary collection; the web
+UI always sends both.
 
 A smart collection is a collection with a `Rule` and no saved titles. The
-rule holds the library list's filters: search text, library, series,
-favourites and continue playing. It is stored as JSON (at most 4 KiB) and
+rule holds the library list's filters: search text, library, series, season,
+favourites and continue playing. Only the owner sees the rule; other readers
+get `null`, because it can name a library or a search they have no access
+to. The UI saves the search last applied, not text still being typed. It is stored as JSON (at most 4 KiB) and
 run through the same query as `GET /items`, for whoever opens the list. So a
 shared smart collection shows each reader their own favourites and progress,
 under their own grants and parental limit, up to 200 titles. Each title then
 passes the same per-item check (grants, parental limit, symlinks, mounted
 media) as stored lists. A rule naming a library its owner cannot read is
-refused when saved (404). The web UI saves the current library filters as a
+refused when saved (404). The server has no way to delete a library, so a
+stored library ID cannot come to mean a different library. A title with
+files in several granted libraries can appear once per file, as on
+`GET /items`. The web UI saves the current library filters as a
 smart collection, and lets the owner share or stop sharing a list. Shared
 and smart lists cannot be edited by hand in the UI, and are not offered as
 "Add to list" targets.
@@ -3041,7 +3058,10 @@ with their list. `user_version` stays 2.
 Tests:
 - `shared_and_smart_collections_follow_each_readers_access`:
   - a shared static collection shows a limited reader only the title within
-    their grant and parental limit, and the owner all three;
+    their grant and parental limit, with an `entry_count` of 1, and the
+    owner all three;
+  - another reader gets no rule;
+  - a share left on a queue is ignored;
   - another account's write, delete and cursor change get 404;
   - unsharing hides the list from the list and from reads;
   - invalid rules, rules with titles, rules on playlists, unknown fields,

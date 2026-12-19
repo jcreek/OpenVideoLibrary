@@ -3680,6 +3680,10 @@
           "smart": {
             "type": "boolean",
             "description": "A smart collection, with filters instead of saved titles."
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner's account name."
           }
         },
         "required": [
@@ -3690,7 +3694,8 @@
           "cursor",
           "mine",
           "shared",
-          "smart"
+          "smart",
+          "owner"
         ],
         "additionalProperties": false
       },
@@ -3727,7 +3732,7 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 1000,
-            "description": "Total saved entries, including entries hidden by current access or media availability. For a smart collection, the titles its filters matched for this reader."
+            "description": "For the owner of an ordinary list: total saved entries, including entries hidden by current access or media availability. Otherwise: the entries shown, so a shared list never reveals how many titles a reader cannot see."
           },
           "mine": {
             "type": "boolean",
@@ -3746,7 +3751,7 @@
               "object",
               "null"
             ],
-            "description": "A smart collection's filters, or null.",
+            "description": "A smart collection's filters, shown only to its owner; null otherwise.",
             "properties": {
               "Query": {
                 "type": "string",
@@ -3764,9 +3769,16 @@
               },
               "Continue": {
                 "type": "boolean"
+              },
+              "Season": {
+                "type": "integer"
               }
             },
             "additionalProperties": false
+          },
+          "owner": {
+            "type": "string",
+            "description": "The owner's account name."
           }
         },
         "required": [
@@ -3780,7 +3792,8 @@
           "mine",
           "shared",
           "smart",
-          "rule"
+          "rule",
+          "owner"
         ],
         "additionalProperties": false
       },
@@ -3833,11 +3846,11 @@
           },
           "Shared": {
             "type": "boolean",
-            "description": "Readable by every account, each under its own access. Not for queues."
+            "description": "Readable by every account, each under its own access. Not for queues. A write replaces the list, so leaving this out stops sharing."
           },
           "Rule": {
             "type": "object",
-            "description": "A smart collection's filters, the same as the library list's. They are run for each reader, under the reader's grants, parental limits and favourites, and show at most 200 titles. Only for a collection with no ItemIDs and Cursor 0.",
+            "description": "A smart collection's filters, the same as the library list's. They are run for each reader, under the reader's grants, parental limits and favourites, and show at most 200 titles. Only for a collection with no ItemIDs and Cursor 0. A write replaces the list, so leaving this out makes it an ordinary collection.",
             "properties": {
               "Query": {
                 "type": "string",
@@ -3855,6 +3868,9 @@
               },
               "Continue": {
                 "type": "boolean"
+              },
+              "Season": {
+                "type": "integer"
               }
             },
             "additionalProperties": false

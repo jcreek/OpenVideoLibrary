@@ -9387,6 +9387,10 @@ async fn shared_and_smart_collections_follow_each_readers_access() {
     assert_eq!(status, 200, "{list}");
     assert_eq!(titles(&list), ["Alpha"]);
     assert_eq!(list["rule"], Value::Null);
+    // Nothing reveals how many titles the reader cannot see.
+    assert_eq!(list["entry_count"], 1);
+    assert_eq!(list["owner"], "admin");
+    assert_eq!(summary["owner"], "admin");
     let (_, list) = request(
         &router,
         "GET",
@@ -9505,6 +9509,12 @@ async fn shared_and_smart_collections_follow_each_readers_access() {
     )
     .await;
     assert!(titles(&list).is_empty(), "the reader's own favourites");
+    // Only the owner sees the filters.
+    assert_eq!(list["rule"], Value::Null);
+    assert_eq!(
+        (list["smart"].clone(), list["entry_count"].clone()),
+        (json!(true), json!(0))
+    );
     // A library-wide smart collection hides what the reader may not see.
     let (status, v) = request(
         &router,
@@ -9558,6 +9568,29 @@ async fn shared_and_smart_collections_follow_each_readers_access() {
         (titles(&list), list["rule"].clone(), list["smart"].clone()),
         (vec!["Gamma".to_owned()], Value::Null, json!(false))
     );
+    // A share left on a queue, as an older build changing a list's kind
+    // could leave, does not expose it.
+    app.db
+        .call(move |c| {
+            c.execute("UPDATE ovl_lists SET kind='queue' WHERE id=?", [picks])?;
+            Ok(c.execute("INSERT INTO ovl_list_shares(list_id) VALUES(?)", [picks])?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/lists/{picks}"),
+            Some(&fan),
+            None
+        )
+        .await
+        .0,
+        404
+    );
+    let (_, lists) = request(&router, "GET", "/api/v1/lists", Some(&fan), None).await;
+    assert!(lists.as_array().unwrap().iter().all(|l| l["id"] != picks));
     // Revoking the grant hides shared lists' titles.
     let (status, _) = request(
         &router,

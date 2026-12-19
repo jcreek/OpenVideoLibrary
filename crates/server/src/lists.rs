@@ -48,6 +48,8 @@ struct Rule {
     library: Option<i64>,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     series: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    season: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     favorites: bool,
     #[serde(
@@ -72,6 +74,9 @@ impl Rule {
         let mut q = std::collections::HashMap::new();
         q.insert("q".into(), self.query.clone());
         q.insert("series".into(), self.series.clone());
+        if let Some(season) = self.season {
+            q.insert("season".into(), season.to_string());
+        }
         if let Some(library) = self.library {
             q.insert("library".into(), library.to_string());
         }
@@ -128,15 +133,20 @@ pub async fn all(
     // Your own lists first, then up to 100 lists others have shared.
     Ok(Json(app.db.call(move|c|{let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.owner_id=?1 ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
         let mut out=s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?;
-        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_list_shares h JOIN ovl_lists l ON l.id=h.list_id WHERE l.owner_id<>?1 ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
+        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_list_shares h JOIN ovl_lists l ON l.id=h.list_id WHERE l.owner_id<>?1 AND l.kind<>'queue' ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
         out.extend(s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?);Ok(Value::Array(out))}).await?))
 }
 /// Summary columns; `?1` is the reader.
-const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id),EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id)";
+/// A share on a queue or filters on a non-collection, which an older build
+/// could leave behind by changing a list's kind, count as absent.
+const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id)";
+/// Lists readable by someone other than their owner.
+const SHARED: &str =
+    "l.kind<>'queue' AND EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id)";
 
 fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(
-        json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?,"mine":r.get::<_,bool>(5)?,"shared":r.get::<_,bool>(6)?,"smart":r.get::<_,bool>(7)?}),
+        json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?,"mine":r.get::<_,bool>(5)?,"shared":r.get::<_,bool>(6)?,"smart":r.get::<_,bool>(7)?,"owner":r.get::<_,Option<String>>(8)?.unwrap_or_default()}),
     )
 }
 
@@ -147,13 +157,14 @@ pub async fn one(
 ) -> Result<Json<Value>> {
     let (mut out,entries)=app.db.call(move|c|{
         // Readable by its owner, or by anyone once shared.
-        let (mut out,rule)=c.query_row(&format!("SELECT {SUMMARY},(SELECT count(*) FROM ovl_list_entries WHERE list_id=l.id),(SELECT rule FROM ovl_smart_lists m WHERE m.list_id=l.id) FROM ovl_lists l WHERE l.id=?2 AND (l.owner_id=?1 OR EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id))"),params![u.id,id],|r|{let mut out=summary(r)?;out["entry_count"]=r.get::<_,i64>(8)?.into();Ok((out,r.get::<_,Option<String>>(9)?))}).optional()?.ok_or_else(||Error::new(404,"list not found"))?;
+        let (mut out,rule)=c.query_row(&format!("SELECT {SUMMARY},(SELECT count(*) FROM ovl_list_entries WHERE list_id=l.id),(SELECT rule FROM ovl_smart_lists m WHERE m.list_id=l.id AND l.kind='collection') FROM ovl_lists l WHERE l.id=?2 AND (l.owner_id=?1 OR {SHARED})"),params![u.id,id],|r|{let mut out=summary(r)?;out["entry_count"]=r.get::<_,i64>(9)?.into();Ok((out,r.get::<_,Option<String>>(10)?))}).optional()?.ok_or_else(||Error::new(404,"list not found"))?;
         if let Some(rule)=rule{
             // Run the filters for this reader, as the library list does.
             let rule:Rule=serde_json::from_str(&rule).map_err(|_|Error::new(500,"smart collection unreadable"))?;
-            out["rule"]=serde_json::to_value(&rule).map_err(|_|Error::new(500,"smart collection unreadable"))?;
+            // Only the owner sees the filters: they can name a library or a
+            // search the reader has no business knowing.
+            out["rule"]=if out["mine"]==true{serde_json::to_value(&rule).map_err(|_|Error::new(500,"smart collection unreadable"))?}else{Value::Null};
             let rows=crate::api::query_items(c,u,&rule.params())?;
-            out["entry_count"]=rows.len().into();
             let entries=rows.into_iter().enumerate().map(|(position,item)|json!({"position":position,"item":item})).collect::<Vec<_>>();
             return Ok((out,entries));
         }
@@ -169,6 +180,11 @@ pub async fn one(
             Err(error) if error.0 == StatusCode::NOT_FOUND => {}
             Err(error) => return Err(error),
         }
+    }
+    // Other readers, and smart collections, count only what is shown, so a
+    // shared list never reveals how many titles a reader cannot see.
+    if out["mine"] != true || out["smart"] == true {
+        out["entry_count"] = visible.len().into();
     }
     out["entries"] = Value::Array(visible);
     Ok(Json(out))
