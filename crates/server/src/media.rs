@@ -75,9 +75,6 @@ async fn resolve_item(app: &App, u: User, id: i64, kind: bool) -> Result<(PathBu
 pub(crate) const MEDIA_DEMUXERS: &str =
     "mov,matroska,avi,mpegts,mpeg,mpegvideo,flv,asf,ogg,mp3,flac,wav,aac";
 
-/// Input options that keep an FFmpeg input on local files and single-file
-/// demuxers, so a crafted library entry cannot select a demuxer that opens
-/// other paths or URLs. They must precede that input's `-i`.
 /// Replaces network addresses in process output with `<url>`. IPTV
 /// addresses often carry account credentials in their path or query.
 pub(crate) fn redact_urls(text: &str) -> String {
@@ -104,6 +101,9 @@ pub(crate) fn redact_urls(text: &str) -> String {
     out
 }
 
+/// Input options that keep an FFmpeg input on local files and single-file
+/// demuxers, so a crafted library entry cannot select a demuxer that opens
+/// other paths or URLs. They must precede that input's `-i`.
 pub(crate) fn confined_input(formats: &str) -> [String; 4] {
     [
         "-protocol_whitelist".into(),
