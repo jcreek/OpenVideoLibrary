@@ -8161,3 +8161,456 @@ async fn a_sweep_removes_only_server_generated_workspace_names() {
     assert!(short.exists(), "swept a name that is not server-generated");
     app.shutdown().await;
 }
+
+/// IDs of the items a request lists, in order.
+async fn listed(router: &Router, path: &str, token: &str) -> Vec<i64> {
+    let (status, v) = request(router, "GET", path, Some(token), None).await;
+    assert_eq!(status, 200, "{path}: {v}");
+    v.as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_i64().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("films");
+    std::fs::create_dir_all(&media).unwrap();
+    for name in ["Kids.Show.S01E01.mkv", "Kids.Show.S01E02.mkv", "Plain.mkv"] {
+        std::fs::write(media.join(name), b"0123456789").unwrap();
+    }
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Films","Path":media,"Kind":"tv"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let library = v["id"].as_i64().unwrap();
+    scan_and_wait(&app).await;
+    let id_of = async |title: &str| -> i64 {
+        let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap_or_else(|| panic!("{title} not indexed: {items}"))["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (kids, grown, plain) = (
+        id_of("Kids Show S01E01").await,
+        id_of("Kids Show S01E02").await,
+        id_of("Plain").await,
+    );
+    for (item, rating) in [(kids, "TV-G"), (grown, "Rated R")] {
+        let (status, v) = request(
+            &router,
+            "PATCH",
+            &format!("/api/v1/items/{item}"),
+            Some(&admin),
+            Some(json!({"Title":"Rated","Overview":"","OfficialRating":rating})),
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+    }
+    // Music browse applies the same limit; synthetic tags need no media.
+    app.db.call(|c| {
+        c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(90,'Music','/synthetic-music','movie')", [])?;
+        c.execute("INSERT INTO ovl_music_libraries(library_id) VALUES(90)", [])?;
+        c.execute("INSERT INTO items(id,title) VALUES(900,'Explicit')", [])?;
+        c.execute("INSERT INTO media_files(id,item_id,library_id,path,mtime,size) VALUES(900,900,90,'/synthetic-music/a.mp3',1,1)", [])?;
+        c.execute("INSERT INTO ovl_music_tags(file_id,mtime,size,title,artist,album,disc,track) VALUES(900,1,1,'Explicit','Artist','Album',1,1)", [])?;
+        c.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(900,'18',18,'manual')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"child","Password":"test-password-123","Libraries":[library, 90]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let child = account(&router, "child").await;
+    let child_id = request(&router, "GET", "/api/v1/me", Some(&child), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    // Before any limit: everything, with labels.
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&child), None).await;
+    assert_eq!(items.as_array().unwrap().len(), 4, "{items}");
+    let rated = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == grown)
+        .unwrap();
+    assert_eq!(rated["official_rating"], "Rated R");
+    let (status, list) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&child),
+        Some(json!({"Kind":"playlist","Name":"Mine","ItemIDs":[grown, kids]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{list}");
+    let list = list["id"].as_i64().unwrap();
+    // An existing playback session for the R-rated title.
+    let session = "c".repeat(64);
+    let dir = app.config.data.join("transcodes").join(&session);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("v0-0.ts"), b"segment").unwrap();
+    let (_, done) = tokio::sync::watch::channel(false);
+    app.streams.lock().await.insert(
+        session.clone(),
+        Arc::new(playback::Stream {
+            owner: child_id,
+            library,
+            item: grown,
+            dir: dir.clone(),
+            cancel: app.cancel.child_token(),
+            done,
+            first_request: tokio_util::sync::CancellationToken::new(),
+            fmp4: false,
+            audio_only: false,
+            touched: std::sync::atomic::AtomicI64::new(auth::now()),
+            finished: std::sync::atomic::AtomicBool::new(true),
+            error: tokio::sync::Mutex::new(None),
+            accelerator: tokio::sync::Mutex::new(None),
+        }),
+    );
+    let segment = format!("/api/v1/playback/{session}/v0-0.ts");
+    let fetch = async |path: &str, token: &str| {
+        router
+            .clone()
+            .oneshot(
+                Request::get(path)
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(fetch(&segment, &child).await, 200);
+
+    // Limit the viewer to age 13.
+    let limit = async |body: Value| {
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/users/{child_id}/parental"),
+            Some(&admin),
+            Some(body),
+        )
+        .await
+    };
+    assert_eq!(
+        limit(json!({"MaxAge":13,"BlockUnrated":false})).await.0,
+        200
+    );
+    let (_, users) = request(&router, "GET", "/api/v1/users", Some(&admin), None).await;
+    let entry = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == child_id)
+        .unwrap();
+    assert_eq!(
+        entry["parental"],
+        json!({"max_age":13,"block_unrated":false})
+    );
+    let mut visible = [kids, plain];
+    visible.sort();
+    for path in [
+        "/api/v1/items".to_owned(),
+        format!("/api/v1/items?library={library}"),
+        "/api/v1/items?q=Kids".to_owned(),
+        "/api/v1/items?q=Rated".to_owned(),
+        "/api/v1/items?series=Kids%20Show".to_owned(),
+    ] {
+        let mut ids = listed(&router, &path, &child).await;
+        ids.sort();
+        assert!(!ids.contains(&grown), "{path} listed the R-rated title");
+        assert!(ids.iter().all(|id| visible.contains(id)), "{path}: {ids:?}");
+    }
+    assert_eq!(
+        listed(&router, &format!("/api/v1/items?library={library}"), &child)
+            .await
+            .len(),
+        2
+    );
+    let (_, series) = request(&router, "GET", "/api/v1/series", Some(&child), None).await;
+    assert_eq!(series[0]["episodes"], 1, "{series}");
+    for path in [
+        "/api/v1/music/albums",
+        "/api/v1/music/artists",
+        "/api/v1/music/tracks?library=90&artist=Artist",
+    ] {
+        let (status, v) = request(&router, "GET", path, Some(&child), None).await;
+        assert_eq!((status, v.clone()), (StatusCode::OK, json!([])), "{path}");
+    }
+    for path in [
+        format!("/api/v1/items/{grown}/file"),
+        format!("/api/v1/items/{grown}/probe"),
+        format!("/api/v1/items/{grown}/artwork"),
+        format!("/api/v1/items/{grown}/lyrics"),
+        segment.clone(),
+    ] {
+        assert_eq!(fetch(&path, &child).await, 404, "{path}");
+    }
+    for (method, path, body) in [
+        (
+            "PUT",
+            format!("/api/v1/items/{grown}/progress"),
+            json!({"Position":1.0,"Watched":false}),
+        ),
+        ("POST", format!("/api/v1/items/{grown}/playback"), json!({})),
+        (
+            "POST",
+            format!("/api/v1/items/{grown}/subtitles"),
+            json!({"Index":0}),
+        ),
+        (
+            "POST",
+            "/api/v1/lists".to_owned(),
+            json!({"Kind":"playlist","Name":"New","ItemIDs":[grown]}),
+        ),
+    ] {
+        let (status, v) = request(&router, method, &path, Some(&child), Some(body)).await;
+        assert_eq!(status, 404, "{method} {path}: {v}");
+    }
+    let (_, saved) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{list}"),
+        Some(&child),
+        None,
+    )
+    .await;
+    let entries: Vec<i64> = saved["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["item"]["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(entries, vec![kids], "{saved}");
+    // The administrator is never limited.
+    assert_eq!(listed(&router, "/api/v1/items", &admin).await.len(), 4);
+    assert_eq!(
+        fetch(&format!("/api/v1/items/{grown}/file"), &admin).await,
+        200
+    );
+
+    // Blocking unrated titles hides the unlabelled one too.
+    assert_eq!(limit(json!({"MaxAge":13,"BlockUnrated":true})).await.0, 200);
+    assert_eq!(listed(&router, "/api/v1/items", &child).await, vec![kids]);
+    assert_eq!(
+        fetch(&format!("/api/v1/items/{plain}/file"), &child).await,
+        404
+    );
+    // Only unrated blocked: every rated title is visible.
+    assert_eq!(
+        limit(json!({"MaxAge":null,"BlockUnrated":true})).await.0,
+        200
+    );
+    let mut ids = listed(&router, "/api/v1/items", &child).await;
+    ids.sort();
+    let mut expected = vec![kids, grown, 900];
+    expected.sort();
+    assert_eq!(ids, expected);
+    // Clearing the limit restores everything, the session included.
+    assert_eq!(
+        limit(json!({"MaxAge":null,"BlockUnrated":false})).await.0,
+        200
+    );
+    assert_eq!(listed(&router, "/api/v1/items", &child).await.len(), 4);
+    assert_eq!(fetch(&segment, &child).await, 200);
+    let (_, users) = request(&router, "GET", "/api/v1/users", Some(&admin), None).await;
+    let entry = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == child_id)
+        .unwrap();
+    assert_eq!(
+        entry["parental"],
+        json!({"max_age":null,"block_unrated":false})
+    );
+
+    // Bad requests.
+    assert_eq!(
+        limit(json!({"MaxAge":22,"BlockUnrated":false})).await.0,
+        400
+    );
+    assert_eq!(
+        limit(json!({"MaxAge":-1,"BlockUnrated":false})).await.0,
+        400
+    );
+    assert_eq!(limit(json!({"MaxAge":10})).await.0, 400);
+    let admin_id = request(&router, "GET", "/api/v1/me", Some(&admin), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{admin_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":10,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 400);
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{child_id}/parental"),
+        Some(&child),
+        Some(json!({"MaxAge":null,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 403);
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            "/api/v1/users/99999/parental",
+            Some(&admin),
+            Some(json!({"MaxAge":1,"BlockUnrated":false}))
+        )
+        .await
+        .0,
+        404
+    );
+    let long = "x".repeat(33);
+    let (status, _) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{kids}"),
+        Some(&admin),
+        Some(json!({"Title":"Rated","Overview":"","OfficialRating":long})),
+    )
+    .await;
+    assert_eq!(status, 400);
+    // An empty label clears the manual rating.
+    let (status, _) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{grown}"),
+        Some(&admin),
+        Some(json!({"Title":"Rated","Overview":"","OfficialRating":""})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let cleared = items
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == grown)
+        .unwrap();
+    assert_eq!(cleared["official_rating"], Value::Null);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn nfo_ratings_follow_the_nfo_but_never_replace_a_manual_rating() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("rated");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("Film.mkv"), b"film").unwrap();
+    let nfo = |rating: &str| {
+        std::fs::write(
+            media.join("Film.nfo"),
+            format!("<movie><title>Film</title><mpaa>{rating}</mpaa></movie>"),
+        )
+        .unwrap()
+    };
+    nfo("Rated PG-13");
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Rated","Path":media,"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let rating = async || {
+        scan_and_wait(&app).await;
+        let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+        assert_eq!(items.as_array().unwrap().len(), 1, "{items}");
+        (
+            items[0]["id"].as_i64().unwrap(),
+            items[0]["official_rating"].clone(),
+        )
+    };
+    let (id, label) = rating().await;
+    assert_eq!(label, "Rated PG-13");
+    let stored: (Option<i64>, String) = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT age,source FROM ovl_item_ratings WHERE item_id=?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored, (Some(13), "nfo".to_owned()));
+    // A changed NFO rating is followed.
+    nfo("R");
+    assert_eq!(rating().await.1, "R");
+    // A manual rating wins over the NFO across scans.
+    let edit = async |label: &str| {
+        request(
+            &router,
+            "PATCH",
+            &format!("/api/v1/items/{id}"),
+            Some(&admin),
+            Some(json!({"Title":"Film","Overview":"","OfficialRating":label})),
+        )
+        .await
+        .0
+    };
+    assert_eq!(edit("G").await, 200);
+    assert_eq!(rating().await.1, "G");
+    nfo("NC-17");
+    assert_eq!(rating().await.1, "G");
+    // Clearing it lets the NFO's apply again.
+    assert_eq!(edit("").await, 200);
+    assert_eq!(rating().await.1, "NC-17");
+    // An NFO without a rating removes the NFO's rating; an unknown label is
+    // stored but counts as unrated.
+    std::fs::write(media.join("Film.nfo"), "<movie><title>Film</title></movie>").unwrap();
+    assert_eq!(rating().await.1, Value::Null);
+    nfo("M/12");
+    assert_eq!(rating().await.1, "M/12");
+    let age: Option<i64> = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT age FROM ovl_item_ratings WHERE item_id=?",
+                [id],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(age, None);
+    app.shutdown().await;
+}

@@ -25,6 +25,34 @@ pub struct User {
     #[serde(rename = "ID")]
     pub id: i64,
     pub admin: bool,
+    /// Highest item age this viewer may see; see [`crate::ratings`].
+    #[serde(skip)]
+    pub limit: i64,
+    /// The age an unrated item counts as for this viewer.
+    #[serde(skip)]
+    pub unrated: i64,
+}
+impl User {
+    /// A viewer with the given parental settings. Administrators are never
+    /// limited.
+    pub fn new(id: i64, admin: bool, max_age: Option<i64>, block_unrated: bool) -> Self {
+        use crate::ratings::UNRESTRICTED;
+        let (limit, unrated) = match (admin, max_age, block_unrated) {
+            (true, _, _) | (false, None, false) => (UNRESTRICTED, -1),
+            (false, Some(age), block) => (age, if block { UNRESTRICTED } else { -1 }),
+            (false, None, true) => (UNRESTRICTED - 1, UNRESTRICTED),
+        };
+        Self {
+            id,
+            admin,
+            limit,
+            unrated,
+        }
+    }
+    /// Parameters for [`crate::ratings::clause`].
+    pub fn rating_args(&self) -> [i64; 3] {
+        [self.limit, self.unrated, self.limit]
+    }
 }
 pub fn now() -> i64 {
     SystemTime::now()
@@ -72,7 +100,7 @@ pub async fn authenticate(
     next: Next,
 ) -> Result<Response> {
     let t = digest(&session_token(req.headers()));
-    let user=app.db.call(move|c| Ok(c.query_row("SELECT u.id,u.admin FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token=? AND s.expires>?",params![t,now()],|r|Ok(User{id:r.get(0)?,admin:r.get(1)?})).optional()?)).await?.ok_or_else(||Error::new(401,"authentication required"))?;
+    let user=app.db.call(move|c| Ok(c.query_row("SELECT u.id,u.admin,pc.max_age,coalesce(pc.block_unrated,0) FROM sessions s JOIN users u ON u.id=s.user_id LEFT JOIN ovl_parental pc ON pc.user_id=u.id WHERE s.token=? AND s.expires>?",params![t,now()],|r|Ok(User::new(r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional()?)).await?.ok_or_else(||Error::new(401,"authentication required"))?;
     if req.method() != Method::GET && req.method() != Method::HEAD {
         let bearer = req
             .headers()

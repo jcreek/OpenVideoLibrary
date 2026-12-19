@@ -28,6 +28,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/users", get(users).post(add_user))
         .route("/users/{id}/access", put(grants))
         .route("/users/{id}/password", post(password))
+        .route("/users/{id}/parental", put(parental))
         .route("/items", get(items))
         .route("/series", get(series))
         .route("/music/albums", get(crate::music::albums))
@@ -220,25 +221,28 @@ async fn users(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Re
     Ok(Json(
         app.db
             .call(|c| {
-                let mut s = c.prepare("SELECT id,name,admin FROM users ORDER BY id LIMIT 10000")?;
+                let mut s = c.prepare("SELECT u.id,u.name,u.admin,pc.max_age,coalesce(pc.block_unrated,0) FROM users u LEFT JOIN ovl_parental pc ON pc.user_id=u.id ORDER BY u.id LIMIT 10000")?;
                 let users = s
                     .query_map([], |r| {
                         Ok((
                             r.get::<_, i64>(0)?,
                             r.get::<_, String>(1)?,
                             r.get::<_, bool>(2)?,
+                            r.get::<_, Option<i64>>(3)?,
+                            r.get::<_, bool>(4)?,
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 let mut out = vec![];
-                for (id, name, admin) in users {
+                for (id, name, admin, max_age, block_unrated) in users {
                     let mut s = c.prepare(
                         "SELECT library_id FROM access WHERE user_id=? ORDER BY library_id",
                     )?;
                     let libs = s
                         .query_map([id], |r| r.get::<_, i64>(0))?
                         .collect::<std::result::Result<Vec<_>, _>>()?;
-                    out.push(json!({"id":id,"name":name,"admin":admin,"libraries":libs}));
+                    out.push(json!({"id":id,"name":name,"admin":admin,"libraries":libs,
+                        "parental":{"max_age":max_age,"block_unrated":block_unrated}}));
                 }
                 Ok(Value::Array(out))
             })
@@ -275,6 +279,52 @@ async fn grants(
             for l in b.libraries {
                 tx.execute("INSERT INTO access VALUES(?,?)", params![id, l])
                     .map_err(|_| Error::new(400, "invalid or duplicate library"))?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await?;
+    Ok(Json(json!({"ok":true})))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct Parental {
+    max_age: Option<i64>,
+    block_unrated: bool,
+}
+/// Sets a viewer's parental limit. Administrators see everything, so a limit
+/// on one is refused rather than stored with no effect.
+async fn parental(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    admin(u)?;
+    let b: Parental = parse(&body)?;
+    if b.max_age
+        .is_some_and(|age| !(0..=crate::ratings::MAX_AGE).contains(&age))
+    {
+        return Err(Error::new(400, "invalid parental limit"));
+    }
+    app.db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            let is_admin: bool = tx
+                .query_row("SELECT admin FROM users WHERE id=?", [id], |r| r.get(0))
+                .optional()?
+                .ok_or_else(|| Error::new(404, "account not found"))?;
+            if is_admin {
+                return Err(Error::new(400, "administrators are not limited"));
+            }
+            if b.max_age.is_none() && !b.block_unrated {
+                tx.execute("DELETE FROM ovl_parental WHERE user_id=?", [id])?;
+            } else {
+                tx.execute(
+                    "INSERT INTO ovl_parental(user_id,max_age,block_unrated) VALUES(?,?,?)
+                     ON CONFLICT(user_id) DO UPDATE SET max_age=excluded.max_age,block_unrated=excluded.block_unrated",
+                    params![id, b.max_age, b.block_unrated],
+                )?;
             }
             tx.commit()?;
             Ok(())
@@ -329,10 +379,15 @@ async fn password(
         .await?;
     Ok(Json(json!({"ok":true})))
 }
+/// SQL for an item row's optional rating column, read by [`item_row`].
+pub const RATING_COLUMN: &str =
+    "(SELECT r.label FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating";
 pub fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
-    Ok(
-        json!({"id":r.get::<_,i64>(0)?,"library_id":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"series":r.get::<_,String>(3)?,"season":r.get::<_,i64>(4)?,"episode":r.get::<_,i64>(5)?,"overview":r.get::<_,String>(6)?,"position":r.get::<_,f64>(7)?,"watched":r.get::<_,bool>(8)?}),
-    )
+    let mut row = json!({"id":r.get::<_,i64>(0)?,"library_id":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"series":r.get::<_,String>(3)?,"season":r.get::<_,i64>(4)?,"episode":r.get::<_,i64>(5)?,"overview":r.get::<_,String>(6)?,"position":r.get::<_,f64>(7)?,"watched":r.get::<_,bool>(8)?});
+    if let Ok(index) = r.as_ref().column_index("official_rating") {
+        row["official_rating"] = json!(r.get::<_, Option<String>>(index)?);
+    }
+    Ok(row)
 }
 async fn items(
     State(app): State<Arc<App>>,
@@ -388,32 +443,37 @@ pub fn item_query(
         && let Some(library) = q.get("library").and_then(|id| id.parse::<i64>().ok())
     {
         // Page the covering library/title index before fetching progress or metadata.
-        let sql = "WITH page AS MATERIALIZED (
-            SELECT item_id AS id,library_id,title,file_id
-            FROM ovl_browse_order
-            WHERE library_id=? AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=? AND a.user_id=?))
-            ORDER BY title,item_id,file_id LIMIT ? OFFSET ?
+        let sql = format!("WITH page AS MATERIALIZED (
+            SELECT b.item_id AS id,b.library_id,b.title,b.file_id
+            FROM ovl_browse_order b
+            WHERE b.library_id=? AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=? AND a.user_id=?))
+            AND {}
+            ORDER BY b.title,b.item_id,b.file_id LIMIT ? OFFSET ?
         )
         SELECT i.id,page.library_id,i.title,i.series,i.season,i.episode,i.overview,
-            coalesce(p.position,0),coalesce(p.watched,0)
+            coalesce(p.position,0),coalesce(p.watched,0),{}
         FROM page CROSS JOIN items i ON i.id=page.id
         LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?
-        ORDER BY page.title,page.id,page.file_id";
+        ORDER BY page.title,page.id,page.file_id", crate::ratings::clause("b.item_id"), RATING_COLUMN);
+        let [rating_limit, unrated, _] = u.rating_args();
         return Ok((
-            sql.into(),
+            sql,
             vec![
                 library.into(),
                 (u.admin as i64).into(),
                 library.into(),
                 u.id.into(),
+                rating_limit.into(),
+                unrated.into(),
+                rating_limit.into(),
                 limit.into(),
                 offset.into(),
                 u.id.into(),
             ],
         ));
     }
-    let mut sql = String::from(
-        "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0) FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?))",
+    let mut sql = format!(
+        "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{RATING_COLUMN} FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?))",
     );
     let mut args: Vec<Sql> = vec![u.id.into(), (u.admin as i64).into(), u.id.into()];
     if let Some(q) = q.get("q").filter(|s| !s.is_empty()) {
@@ -433,6 +493,9 @@ pub fn item_query(
     if continuing {
         sql.push_str(" AND p.position>0 AND p.watched=0");
     }
+    sql.push_str(" AND ");
+    sql.push_str(&crate::ratings::clause("i.id"));
+    args.extend(u.rating_args().map(Sql::from));
     sql.push_str(if q.get("series").is_some_and(|s| !s.is_empty()) {
         " ORDER BY i.season,i.episode,i.id"
     } else if continuing {
@@ -483,8 +546,8 @@ pub fn item_query(
     Ok((sql, args))
 }
 async fn series(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Result<Json<Value>> {
-    Ok(Json(app.db.call(move|c|{let mut s=c.prepare("SELECT f.library_id,i.series,count(*),count(DISTINCT i.season),sum(coalesce(p.watched,0)) FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE i.series<>'' AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?)) GROUP BY f.library_id,i.series ORDER BY i.series,f.library_id LIMIT 1000")?;
-        let out=s.query_map(params![u.id,u.admin,u.id],|r|Ok(json!({"library_id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"episodes":r.get::<_,i64>(2)?,"seasons":r.get::<_,i64>(3)?,"watched":r.get::<_,i64>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;Ok(Value::Array(out))}).await?))
+    Ok(Json(app.db.call(move|c|{let [limit,unrated,_]=u.rating_args();let mut s=c.prepare(&format!("SELECT f.library_id,i.series,count(*),count(DISTINCT i.season),sum(coalesce(p.watched,0)) FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE i.series<>'' AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?)) AND {} GROUP BY f.library_id,i.series ORDER BY i.series,f.library_id LIMIT 1000",crate::ratings::clause("i.id")))?;
+        let out=s.query_map(params![u.id,u.admin,u.id,limit,unrated,limit],|r|Ok(json!({"library_id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"episodes":r.get::<_,i64>(2)?,"seasons":r.get::<_,i64>(3)?,"watched":r.get::<_,i64>(4)?})))?.collect::<std::result::Result<Vec<_>,_>>()?;Ok(Value::Array(out))}).await?))
 }
 async fn scan_status(
     State(app): State<Arc<App>>,
@@ -509,6 +572,9 @@ async fn scan_start(
 struct Metadata {
     title: String,
     overview: String,
+    /// A rating label to set, or "" to clear the manual rating so the NFO's
+    /// applies again at the next scan. Omitted: unchanged.
+    official_rating: Option<String>,
 }
 async fn edit_item(
     State(app): State<Arc<App>>,
@@ -522,12 +588,37 @@ async fn edit_item(
     if b.title.is_empty() {
         return Err(Error::new(400, "title required"));
     }
+    let rating = b.official_rating.map(|label| label.trim().to_owned());
+    if rating
+        .as_ref()
+        .is_some_and(|label| label.chars().count() > crate::ratings::MAX_LABEL)
+    {
+        return Err(Error::new(400, "rating label too long"));
+    }
     app.db
         .call(move |c| {
-            c.execute(
+            let tx = c.transaction()?;
+            tx.execute(
                 "UPDATE items SET title=?,overview=? WHERE id=?",
                 params![b.title, b.overview, id],
             )?;
+            match rating.as_deref() {
+                None => {}
+                Some("") => {
+                    tx.execute(
+                        "DELETE FROM ovl_item_ratings WHERE item_id=? AND source='manual'",
+                        [id],
+                    )?;
+                }
+                Some(label) => {
+                    tx.execute(
+                        "INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,?,?,'manual')
+                         ON CONFLICT(item_id) DO UPDATE SET label=excluded.label,age=excluded.age,source='manual'",
+                        params![id, label, crate::ratings::age(label)],
+                    )?;
+                }
+            }
+            tx.commit()?;
             Ok(())
         })
         .await?;

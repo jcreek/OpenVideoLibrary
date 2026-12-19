@@ -20,12 +20,15 @@ struct Found {
     overview: String,
     mtime: i64,
     size: i64,
+    /// The NFO's rating label, if it has a usable one.
+    rating: Option<String>,
 }
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
 struct Nfo {
     title: String,
     plot: String,
+    mpaa: String,
 }
 /// Reads a sidecar NFO through an anchored open that refuses every symlink, so
 /// the handle stays inside the canonical library root even if the tree changes
@@ -173,6 +176,7 @@ fn discover(
         }
         let nfo = p.with_extension("nfo");
         let mut overview = String::new();
+        let mut rating = None;
         if let Ok(data) = read_nfo(&nfo)
             && let Ok(n) = quick_xml::de::from_str::<Nfo>(&data)
         {
@@ -180,6 +184,10 @@ fn discover(
                 title = n.title;
             }
             overview = n.plot;
+            let label = n.mpaa.trim();
+            if !label.is_empty() && label.chars().count() <= crate::ratings::MAX_LABEL {
+                rating = Some(label.to_owned());
+            }
         }
         let mtime = m
             .modified()?
@@ -197,6 +205,7 @@ fn discover(
                 overview,
                 mtime,
                 size: m.len().min(i64::MAX as u64) as i64,
+                rating,
             })
             .is_err()
         {
@@ -262,6 +271,12 @@ pub(crate) async fn library(
                 let known=tx.query_row("SELECT item_id,mtime,size FROM media_files WHERE path=?",[&f.path],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).optional()?;
                 if let Some((_,mtime,size))=known{if mtime!=f.mtime||size!=f.size{tx.execute("UPDATE media_files SET mtime=?,size=? WHERE path=?",params![f.mtime,f.size,f.path])?;}}
                 else {tx.execute("INSERT INTO items(title,series,season,episode,overview) VALUES(?,?,?,?,?)",params![f.title,f.series,f.season,f.episode,f.overview])?;let item=tx.last_insert_rowid();tx.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,?,?)",params![item,id,f.path,f.mtime,f.size])?;}
+                // The NFO's rating follows the NFO; a manual rating is kept.
+                let item:i64=tx.query_row("SELECT item_id FROM media_files WHERE path=?",[&f.path],|r|r.get(0))?;
+                match &f.rating {
+                    Some(label) => {tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,?,?,'nfo') ON CONFLICT(item_id) DO UPDATE SET label=excluded.label,age=excluded.age WHERE source='nfo' AND (label<>excluded.label OR age IS NOT excluded.age)",params![item,label,crate::ratings::age(label)])?;}
+                    None => {tx.execute("DELETE FROM ovl_item_ratings WHERE item_id=? AND source='nfo'",[item])?;}
+                }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,
                     Some(crate::music::Probe::Failed(delay)) => crate::music::save_failure(&tx, &f.path, f.mtime, f.size, now.saturating_add(delay.as_secs() as i64))?,

@@ -38,3 +38,17 @@ CREATE TABLE IF NOT EXISTS ovl_progress_order (
  PRIMARY KEY(user_id,item_id,client)
 );
 CREATE INDEX IF NOT EXISTS ovl_progress_order_updated ON ovl_progress_order(updated);
+-- An item's official rating label and the minimum viewer age it maps to
+-- (NULL: unrated or unrecognised). A manual rating is never replaced by an
+-- NFO's. Viewers' parental limits are separate, so neither touches v2 tables.
+CREATE TABLE IF NOT EXISTS ovl_item_ratings (
+ item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 32),
+ age INTEGER CHECK(age BETWEEN 0 AND 21),
+ source TEXT NOT NULL CHECK(source IN ('nfo','manual'))
+);
+CREATE TABLE IF NOT EXISTS ovl_parental (
+ user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ max_age INTEGER CHECK(max_age BETWEEN 0 AND 21),
+ block_unrated INTEGER NOT NULL DEFAULT 0 CHECK(block_unrated IN (0,1))
+);

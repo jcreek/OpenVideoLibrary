@@ -9,6 +9,7 @@ mod lyrics;
 pub mod media;
 mod music;
 pub mod playback;
+pub mod ratings;
 pub mod scan;
 pub mod search;
 pub mod transport;

@@ -29,6 +29,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )?;
     }
     tx.commit()?;
+    // Production also has the additive tables; queries reference them.
+    c.execute_batch(include_str!("../src/migrations/expansion.sql"))?;
+    c.execute_batch(include_str!("../src/migrations/browse_order.sql"))?;
     ovl_server::search::init(&c)?;
     let mut results = vec![];
     for query in ["", "Movie", "00099999", "NoMatches"] {
@@ -37,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ("offset".into(), "900".into()),
         ]);
         let planning = Instant::now();
-        let (sql, args) = api::item_query(&c, User { id: 1, admin: true }, &q)?;
+        let (sql, args) = api::item_query(&c, User::new(1, true, None, false), &q)?;
         let planning_ms = planning.elapsed().as_secs_f64() * 1000.0;
         let indexed = sql.replace(
             "FROM items i JOIN",
@@ -76,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let planning = Instant::now();
                 if label == "production" {
                     (executed_sql, executed_args) =
-                        api::item_query(&c, User { id: 1, admin: true }, &q)?;
+                        api::item_query(&c, User::new(1, true, None, false), &q)?;
                 }
                 planning_times.push(planning.elapsed().as_secs_f64() * 1000.0);
                 let start = Instant::now();

@@ -14,7 +14,7 @@ A locally verified slice does not imply parity with every Jellyfin behavior.
 | Area | Rust status | Acceptance / remaining gap |
 | --- | --- | --- |
 | Setup, login, logout, cookies, password hashing, sessions | Verified slice | API tests: CSRF, account migration, session revocation; initial direct/audio/native-HLS expiry and bounded session-check browser regressions (`validation-browser-media-expiry.json`); external security review pending |
-| Users and per-library access | Verified slice | API tests: viewer isolation and grant revocation; parental controls missing |
+| Users and per-library access | Verified slice | API tests: viewer isolation, grant revocation and parental limits |
 | Library scans and incremental updates | Verified slice | API tests: NFO import, existing metadata and unavailable-root preservation. Filesystem watching: local-disk tests (see VALIDATION); NAS, remote-change, nested-mount and large-tree behavior unverified |
 | Movies/TV, series and seasons | Verified slice | Browse/search API tests and browser workflow; editions/extras/versions missing |
 | Search and continue watching | Partial | FTS prefix search and per-user progress; richer discovery/filtering and full-scale acceptance pending |
@@ -39,7 +39,7 @@ A locally verified slice does not imply parity with every Jellyfin behavior.
 | DVR, scheduling, conflicts, retention | Missing | Write only to a dedicated recording destination, never read-only library mounts |
 | DLNA, casting and remote control | Missing | Discovery/device interoperability and current authorization tests |
 | Session/device management, synchronized playback | Missing | Concurrent client lifecycle and permission tests |
-| Parental rules, ratings and per-user preferences | Missing | Enforce on every browse, list and media path |
+| Parental rules, ratings and per-user preferences | Partial | Official ratings (NFO `<mpaa>` or manual) and per-viewer age limits enforced on every browse, list, media and existing-session path: API and three-engine browser tests. Per-user star ratings, favorites, preferences, schedules and non-US/UK rating systems missing |
 | Tasks, notifications, reporting and administration | Partial | Bounded scans and structured logs; richer scheduling/dashboard/reporting pending |
 | Deployment and platform packaging | Implemented | Disposable N100 native Nginx/TLS, live restore and same-binary data rollback pass; Linux amd64/ARM64 CI smoke passed at 97bc011; retained-binary snapshot rollback passed on the N100; 12 November Linux amd64/arm64 image snapshots smoke-tested locally (`validation-image-*-current.json`; amd64 under emulation); production mount/TLS pending |
 | Plugin-equivalent integrations | Missing | Explicit selection required before implementation; no .NET binary loading |

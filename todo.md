@@ -181,8 +181,11 @@ Audit the complete inventory against the pinned release before claiming parity.
   supported library types with their own clients and acceptance scenarios.
 - [ ] Add editions, extras and versions; richer discovery, filtering, metadata,
   automated matching and provider failure-preservation behavior.
-- [ ] Add shared/smart collections, per-user preferences, ratings and parental
-  controls enforced consistently across browse, lists and media endpoints.
+- [x] Add official ratings and per-viewer parental limits enforced across
+  browse, search, series, music, lists, media and existing playback sessions
+  (19 December). API, browser and query-profile evidence in VALIDATION.
+- [ ] Add shared/smart collections, per-user star ratings, favorites and
+  preferences, with the same consistent enforcement.
 - [ ] Expand scheduled tasks, administration, notifications and reporting.
 - [ ] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback.
 - [ ] Implement DVR scheduling, conflicts, retention and recovery. Require a

@@ -32,6 +32,10 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   hardware/HDR paths remain unverified.
 - Bounded process output, deadlines, kill/reap on cancellation, storage reservations,
   sampled workspace quotas and idle cleanup. Shutdown waits for tracked work.
+- Official content ratings from NFO `<mpaa>` tags or administrators, and
+  per-viewer parental age limits (optionally hiding unrated titles) enforced
+  on browse, search, series, music, lists, media files and existing playback
+  sessions. Administrators are never limited.
 - Personal collections, ordered playlists, persistent queue cursors, revision
   conflicts, atomic cursor-only updates, account ownership and current-access filtering; Svelte create/add/
   remove/reorder/resume controls and automatic next-item queue playback.

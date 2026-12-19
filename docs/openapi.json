@@ -1304,6 +1304,35 @@
         ]
       }
     },
+    "/api/v1/users/{id}/parental": {
+      "put": {
+        "summary": "Set a viewer's parental limit. It applies to every item endpoint, including existing playback sessions; administrators are never limited.",
+        "operationId": "put__users_id_parental",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {"application/json": {"schema": {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"], "additionalProperties": false}}}
+          },
+          "400": {
+            "description": "Invalid limit, or the account is an administrator",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          },
+          "401": {"description": "Authentication required"},
+          "403": {"description": "Insufficient access"},
+          "404": {
+            "description": "Account not found",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Error"}}}
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Parental"}}}
+        },
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}}
+        ]
+      }
+    },
     "/api/v1/users/{id}/password": {
       "post": {
         "summary": "Reset password and revoke sessions",
@@ -2202,6 +2231,10 @@
           },
           "watched": {
             "type": "boolean"
+          },
+          "official_rating": {
+            "type": ["string", "null"],
+            "description": "Official rating label, from an NFO <mpaa> tag or an administrator."
           }
         },
         "required": [
@@ -2441,6 +2474,11 @@
           },
           "Overview": {
             "type": "string"
+          },
+          "OfficialRating": {
+            "type": "string",
+            "maxLength": 32,
+            "description": "Rating label to set manually, such as PG-13 or TV-MA. An empty string clears the manual rating so the NFO's applies at the next scan. Omit to leave it unchanged."
           }
         },
         "required": [
@@ -2516,14 +2554,44 @@
             "items": {
               "type": "integer"
             }
+          },
+          "parental": {
+            "$ref": "#/components/schemas/ParentalState"
           }
         },
         "required": [
           "id",
           "name",
           "admin",
-          "libraries"
+          "libraries",
+          "parental"
         ],
+        "additionalProperties": false
+      },
+      "Parental": {
+        "type": "object",
+        "properties": {
+          "MaxAge": {
+            "type": ["integer", "null"],
+            "minimum": 0,
+            "maximum": 21,
+            "description": "Highest minimum-viewer age this viewer may see; null for no age limit."
+          },
+          "BlockUnrated": {
+            "type": "boolean",
+            "description": "Hide items with no recognised rating."
+          }
+        },
+        "required": ["MaxAge", "BlockUnrated"],
+        "additionalProperties": false
+      },
+      "ParentalState": {
+        "type": "object",
+        "properties": {
+          "max_age": {"type": ["integer", "null"]},
+          "block_unrated": {"type": "boolean"}
+        },
+        "required": ["max_age", "block_unrated"],
         "additionalProperties": false
       },
       "Series": {

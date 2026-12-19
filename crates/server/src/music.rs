@@ -213,8 +213,10 @@ pub struct AlbumQuery {
 const CURRENT: &str = " FROM ovl_music_tags t JOIN media_files f ON f.id=t.file_id
     JOIN ovl_music_libraries m ON m.library_id=f.library_id";
 const FRESH: &str = "t.mtime=f.mtime AND t.size=f.size";
-const GRANT: &str =
-    "(? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?))";
+/// Library grant then parental limit; binds admin, user ID and
+/// [`User::rating_args`].
+const GRANT: &str = "(? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?))
+    AND (?>=1000 OR coalesce((SELECT r.age FROM ovl_item_ratings r WHERE r.item_id=f.item_id),?)<=?)";
 
 pub async fn albums(
     State(app): State<Arc<App>>,
@@ -234,7 +236,8 @@ pub async fn albums(
             AND (?='' OR instr(ovl_lower(t.album),ovl_lower(?))>0 OR instr(ovl_lower(t.artist),ovl_lower(?))>0)
             GROUP BY f.library_id,t.artist,t.album ORDER BY t.artist,t.album,f.library_id LIMIT 100 OFFSET ?");
         let mut stmt=c.prepare(&sql)?;
-        let rows=stmt.query_map(params![u.admin,u.id,q.library,q.library,q.artist,q.artist,q.q,q.q,q.q,q.offset],|r|
+        let [limit,unrated,_]=u.rating_args();
+        let rows=stmt.query_map(params![u.admin,u.id,limit,unrated,limit,q.library,q.library,q.artist,q.artist,q.q,q.q,q.q,q.offset],|r|
             Ok(json!({"library_id":r.get::<_,i64>(0)?,"artist":r.get::<_,String>(1)?,
                 "album":r.get::<_,String>(2)?,"tracks":r.get::<_,i64>(3)?})))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -265,7 +268,8 @@ pub async fn artists(
             AND (?='' OR instr(ovl_lower(t.artist),ovl_lower(?))>0)
             GROUP BY f.library_id,t.artist ORDER BY t.artist,f.library_id LIMIT 100 OFFSET ?");
         let mut stmt=c.prepare(&sql)?;
-        let rows=stmt.query_map(params![u.admin,u.id,q.library,q.library,q.q,q.q,q.offset],|r|
+        let [limit,unrated,_]=u.rating_args();
+        let rows=stmt.query_map(params![u.admin,u.id,limit,unrated,limit,q.library,q.library,q.q,q.q,q.offset],|r|
             Ok(json!({"library_id":r.get::<_,i64>(0)?,"artist":r.get::<_,String>(1)?,
                 "albums":r.get::<_,i64>(2)?,"tracks":r.get::<_,i64>(3)?})))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -302,17 +306,21 @@ pub async fn tracks(
             .call(move |c| {
                 let sql = format!(
                     "SELECT i.id,f.library_id,coalesce(nullif(t.title,''),i.title),
-            i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0)
+            i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),
+            {rating}
             {CURRENT} JOIN items i ON i.id=f.item_id
             LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?
             WHERE {FRESH} AND {GRANT} AND f.library_id=? AND (? IS NULL OR t.album=?) AND t.artist=?
-            ORDER BY t.album,t.disc,t.track,i.title,i.id,f.id LIMIT 100 OFFSET ?"
+            ORDER BY t.album,t.disc,t.track,i.title,i.id,f.id LIMIT 100 OFFSET ?",
+                    rating = crate::api::RATING_COLUMN
                 );
                 let mut stmt = c.prepare(&sql)?;
+                let [limit, unrated, _] = u.rating_args();
                 let rows = stmt
                     .query_map(
                         params![
-                            u.id, u.admin, u.id, q.library, q.album, q.album, q.artist, q.offset
+                            u.id, u.admin, u.id, limit, unrated, limit, q.library, q.album,
+                            q.album, q.artist, q.offset
                         ],
                         item_row,
                     )?

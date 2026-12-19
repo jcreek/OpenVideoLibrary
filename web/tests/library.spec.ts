@@ -1577,3 +1577,53 @@ test('a pause before playback can start is kept',async({page})=>{
   for(const id of sessions)await page.request.delete('/api/v1/playback/'+id,{headers}).catch(()=>{});
  }
 });
+test('a parental limit set in the UI hides a title rated above it',async({page,browser})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const find=async(episode:number)=>(await (await page.request.get('/api/v1/items')).json()).find((i:{series:string,season:number,episode:number})=>i.series==='Example'&&i.season===1&&i.episode===episode);
+ if(!await find(2))expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Parental TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const mature=await find(2),other=await find(1);
+ expect(mature).toBeDefined();expect(other).toBeDefined();
+ const viewerName='parental-viewer',viewerPassword='parental-test-password-123';
+ const existing=(await (await page.request.get('/api/v1/users')).json()).find((u:{name:string})=>u.name===viewerName);
+ if(!existing)expect((await page.request.post('/api/v1/users',{headers,data:{Name:viewerName,Password:viewerPassword,Libraries:[...new Set([mature.library_id,other.library_id])]}})).status()).toBe(201);
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  // Rate the title through the metadata form.
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:mature.title,exact:true})}).first().click();
+  await page.getByText('Edit title and metadata',{exact:true}).click();
+  await page.getByLabel('Official rating',{exact:true}).fill('TV-MA');
+  await page.getByRole('button',{name:'Save metadata',exact:true}).click();
+  await expect(page.getByText('Metadata saved.')).toBeVisible();
+  await expect(page.getByLabel('Rated TV-MA')).toBeVisible();
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+  // Limit the viewer through the account form.
+  await page.getByText('Manage accounts',{exact:true}).click();
+  await page.getByRole('button',{name:viewerName,exact:true}).click();
+  await page.getByLabel('Parental limit',{exact:true}).selectOption({label:'Up to PG-13'});
+  await page.getByRole('button',{name:'Save parental limit',exact:true}).click();
+  await expect(page.getByText('Parental limit updated.')).toBeVisible();
+  const account=(await (await page.request.get('/api/v1/users')).json()).find((u:{name:string})=>u.name===viewerName);
+  expect(account.parental).toEqual({max_age:13,block_unrated:false});
+  // The viewer, in its own browser context, sees the other title only.
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:18096'});
+  try{
+   const viewer=await context.newPage();
+   expect((await viewer.request.post('/api/v1/login',{headers,data:{Name:viewerName,Password:viewerPassword}})).status()).toBe(200);
+   await viewer.goto('/');await expect(viewer.getByRole('heading',{name:'Your library'})).toBeVisible();
+   await viewer.getByRole('button',{name:'All media',exact:true}).click();
+   await expect(viewer.locator('.card').filter({has:viewer.getByRole('heading',{name:other.title,exact:true})}).first()).toBeVisible();
+   await expect(viewer.locator('.card').filter({has:viewer.getByRole('heading',{name:mature.title,exact:true})})).toHaveCount(0);
+   expect((await viewer.request.get('/api/v1/items/'+mature.id+'/file')).status()).toBe(404);
+  }finally{await context.close();}
+ }finally{
+  // Leave the shared fixture unrated and the viewer unlimited.
+  await page.request.patch('/api/v1/items/'+mature.id,{headers,data:{Title:mature.title,Overview:mature.overview,OfficialRating:''}});
+  const account=(await (await page.request.get('/api/v1/users')).json()).find((u:{name:string})=>u.name===viewerName);
+  if(account)await page.request.put('/api/v1/users/'+account.id+'/parental',{headers,data:{MaxAge:null,BlockUnrated:false}});
+ }
+});
