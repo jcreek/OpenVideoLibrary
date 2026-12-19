@@ -2363,6 +2363,156 @@ async fn stopping_an_owned_unavailable_stream_still_cleans_up() {
 }
 
 #[tokio::test]
+async fn native_hls_playlist_is_held_until_it_can_start() {
+    use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+    use std::time::Instant;
+    let root = TempDir::new().unwrap();
+    let (app, router, token) = setup(&root).await;
+    let id = add_media(&app, root.path()).await;
+    let stream_id = "b".repeat(64);
+    let dir = app.config.data.join("transcodes").join(&stream_id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let (done_tx, done) = tokio::sync::watch::channel(false);
+    let cancel = app.cancel.child_token();
+    let stream = Arc::new(playback::Stream {
+        owner: 1,
+        library: 1,
+        item: id,
+        dir: dir.clone(),
+        cancel: cancel.clone(),
+        done,
+        first_request: tokio_util::sync::CancellationToken::new(),
+        fmp4: false,
+        audio_only: false,
+        touched: AtomicI64::new(auth::now()),
+        finished: AtomicBool::new(false),
+        error: tokio::sync::Mutex::new(None),
+        accelerator: tokio::sync::Mutex::new(None),
+    });
+    app.streams
+        .lock()
+        .await
+        .insert(stream_id.clone(), stream.clone());
+    let playlist = |segments: usize, ended: bool| {
+        let mut text =
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n"
+                .to_owned();
+        for i in 0..segments {
+            text.push_str(&format!("#EXTINF:4.000000,\nv0-{i}.ts\n"));
+        }
+        if ended {
+            text.push_str("#EXT-X-ENDLIST\n");
+        }
+        text
+    };
+    let get = |name: &'static str, native: bool| {
+        let router = router.clone();
+        let uri = format!("/api/v1/playback/{stream_id}/{name}");
+        let token = token.clone();
+        async move {
+            let mut builder = Request::builder()
+                .uri(uri)
+                .header("Authorization", format!("Bearer {token}"));
+            if native {
+                builder = builder.header(
+                    "X-Playback-Session-Id",
+                    "4C1A9E2B-0000-4000-8000-000000000000",
+                );
+            }
+            let started = Instant::now();
+            let response = router
+                .oneshot(builder.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            let text = String::from_utf8_lossy(&body).into_owned();
+            (status, text.matches("#EXTINF:").count(), started.elapsed())
+        }
+    };
+    let variant = dir.join("v0.m3u8");
+    std::fs::write(&variant, playlist(1, false)).unwrap();
+    std::fs::write(
+        dir.join("index.m3u8"),
+        "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nv0.m3u8\n",
+    )
+    .unwrap();
+
+    // hls.js and other clients start on the first segment: no hold.
+    let (status, segments, elapsed) = get("v0.m3u8", false).await;
+    assert_eq!((status, segments), (200, 1));
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    // The master playlist is never held, even for a native player.
+    let (status, _, elapsed) = get("index.m3u8", true).await;
+    assert_eq!(status, 200);
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+
+    // A native player waits until three segments are published, written
+    // like FFmpeg's temp_file flag: a complete file renamed into place.
+    let publish = |after: u64, text: String| {
+        let variant = variant.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            let temporary = variant.with_extension("m3u8.tmp");
+            tokio::fs::write(&temporary, text).await.unwrap();
+            tokio::fs::rename(temporary, variant).await.unwrap();
+        })
+    };
+    let writer = publish(400, playlist(3, false));
+    let (status, segments, elapsed) = get("v0.m3u8", true).await;
+    writer.await.unwrap();
+    assert_eq!((status, segments), (200, 3));
+    assert!(
+        elapsed >= Duration::from_millis(350) && elapsed < Duration::from_millis(2000),
+        "{elapsed:?}"
+    );
+    // An encoder slower than real time but within one target duration is
+    // still caught by the hold instead of costing a whole reload interval.
+    std::fs::write(&variant, playlist(1, false)).unwrap();
+    let writer = publish(3500, playlist(3, false));
+    let (status, segments, elapsed) = get("v0.m3u8", true).await;
+    writer.await.unwrap();
+    assert_eq!((status, segments), (200, 3));
+    assert!(
+        elapsed >= Duration::from_millis(3450) && elapsed < Duration::from_millis(3950),
+        "{elapsed:?}"
+    );
+
+    // A finished short playlist needs no more segments.
+    std::fs::write(&variant, playlist(1, true)).unwrap();
+    let (status, segments, elapsed) = get("v0.m3u8", true).await;
+    assert_eq!((status, segments), (200, 1));
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+
+    // A slower encoder releases the hold at one target duration, where the
+    // player's own reload would have come.
+    std::fs::write(&variant, playlist(1, false)).unwrap();
+    let (status, segments, elapsed) = get("v0.m3u8", true).await;
+    assert_eq!((status, segments), (200, 1));
+    assert!(
+        elapsed >= Duration::from_millis(3950) && elapsed < Duration::from_millis(5000),
+        "{elapsed:?}"
+    );
+
+    // A completed encode is served at once, as is a stopped session's 404.
+    stream.finished.store(true, Ordering::Release);
+    let (status, segments, elapsed) = get("v0.m3u8", true).await;
+    assert_eq!((status, segments), (200, 1));
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    stream.finished.store(false, Ordering::Release);
+    let held = tokio::spawn(get("v0.m3u8", true));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    cancel.cancel();
+    let (status, _, elapsed) = held.await.unwrap();
+    assert_eq!(status, 404);
+    assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
+
+    app.streams.lock().await.remove(&stream_id);
+    let _ = done_tx.send(true);
+    app.shutdown().await;
+}
+
+#[tokio::test]
 async fn active_direct_response_body_ends_when_server_stops() {
     let root = TempDir::new().unwrap();
     let (app, router, token) = setup(&root).await;

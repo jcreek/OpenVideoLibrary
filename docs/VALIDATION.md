@@ -2359,9 +2359,13 @@ expiry cases 3 repeats, and the unfinished-playlist case 4 repeats. The
 final source passed web check/build, format, Clippy (default and all
 features), 14 unit and 52 normal API tests plus shutdown, all ignored CPU
 media tests (19 API, HDR fallback, subtitle confinement), contract
-regeneration with no diff, the benchmark crate check/format, twelve Python
-script tests, and the full browser suite twice through (168 of 168 cases,
-`--repeat-each=2`). Independent read-only review found no blocking issue;
+regeneration with no diff, the benchmark crate check/format, and the full
+browser suite twice through (168 of 168 cases,
+`--repeat-each=2`). A Python check recorded here at first ran each script
+directly and read the wrong exit status, so it was not evidence; the
+repository command `python3 -m unittest discover -s scripts -p 'test_*.py'`
+was run on 2026-12-19 and passed 40 tests. Independent read-only review
+found no blocking issue;
 its important findings (native live-edge start, documenting the MPEG-TS
 scope) and minor findings were addressed and confirmed in follow-up. WebKit remux
 cases take about 6 s against 1–2 s in other engines; this was not profiled.
@@ -2375,3 +2379,66 @@ served-init assertion), and physical VAAPI SDR and HDR. See
 `validation-n100-fmp4-browser-remux.json`. That run's CPU media tests use
 generated local fixtures, not SMB or real media, so slow-storage init timing
 remains unmeasured. Safari, iOS and physical clients were not tested.
+
+## Native HLS remux startup hold — 2026-12-19
+
+WebKit fMP4 remux cases took about 6 s each in the full browser suite
+(test durations, which include setup, a seek and replacement sessions)
+against 1–2 s in other engines. A scratch Playwright harness (not in the suite) timed the
+click-to-playing interval for remux from 0 and for a seek to 31 s on a
+generated 60 s, 2 s GOP, 640x360 H.264/AAC file over loopback on the local
+Apple Silicon Mac, with static FFmpeg 6.0 and a debug server binary. Each
+cell is the median of 5 runs, in milliseconds.
+
+Playlist logs showed the cause. The session returns once its first segment
+exists, so native HLS received an EVENT playlist with 1–2 segments and no
+ENDLIST, and waited one 4 s target duration before reloading. hls.js starts
+on the first segment. Only native requests carried `X-Playback-Session-Id`.
+The server now holds such variant playlist requests until three segments or
+ENDLIST, for at most one 4 s target duration. Independent review found that
+a first 3 s cap could delay an encoder producing three segments in 3–4 s
+by about 3 s (hold expiry plus a full reload). The cap now equals the
+target duration, so an expired hold returns when the unheld reload would
+have, and the API test covers a third segment arriving at 3.5 s. The table
+below was measured with the 3 s cap; every held request there was released
+by its third segment well before 3 s. A 5-run WebKit native re-measure with
+the final 4 s cap gave medians of 262 (MPEG-TS start), 775 (MPEG-TS seek),
+531 (fMP4 start) and 1025 ms (fMP4 seek), all 20 runs reaching the target.
+
+On the final source the full local inventory passed: web check/build,
+format, Clippy (default and all features), 15 unit and 53 normal API tests
+plus shutdown, all ignored CPU media tests, 40 Python unittest cases,
+contract regeneration with no diff, the benchmark crate check/format and
+all 84 browser cases. Independent read-only review found one important
+issue (the 3 s cap, fixed as above) and minor documentation issues, all
+addressed; its follow-up review found nothing blocking or important. Slower-than-real-time encodes on
+native clients (N100 transcodes, SMB remux, iOS) remain unmeasured.
+
+| Engine / player / transport | Start 0 before | Start 0 after | Seek before | Seek after |
+|---|---|---|---|---|
+| WebKit native MPEG-TS | 4191 | 267 | 4738 | 765 |
+| WebKit native fMP4 | 4278 | 508 | 4839 | 1054 |
+| WebKit hls.js MPEG-TS | 996 | 1011 | 714 (4/5 ok) | 716 (1/5 ok) |
+| WebKit hls.js fMP4 | 4254 | 4256 | 820 | 817 |
+| Firefox hls.js MPEG-TS | 595 | 608 | 528 | 534 |
+| Firefox hls.js fMP4 | 4265 | 4263 | 4604 | 4594 |
+| Chromium hls.js MPEG-TS | 590 | 588 | 509 | 523 |
+| Chromium hls.js fMP4 | 261 | 258 | 578 | 581 |
+
+hls.js requests were not held (playlists served in about 3 ms in both
+runs). The WebKit hls.js MPEG-TS seek stall is the earlier intermittent
+hls.js failure, with the same signature in both runs: no progress until a
+reload at about 4.1 s. Its rate varied (1/5 before, 4/5 after). Production
+WebKit remux no longer uses that path, but desktop WebKit transcodes still
+use hls.js with MPEG-TS by default, so the stall remains an open issue for
+them. hls.js fMP4 in Firefox and WebKit still
+takes about 4.2–4.6 s after reaching `canplay` in about 250 ms; this is
+undiagnosed and separate from the hold.
+
+`native_hls_playlist_is_held_until_it_can_start` covers the hold: no hold
+without the header or for the master playlist, release on three segments,
+on ENDLIST, a slow third segment at 3.5 s, the one-target-duration bound,
+completion, and a prompt 404 when the session stops mid-hold. With the hold disabled it fails. These are local
+loopback measurements with a generated file; N100, SMB, real media and
+Safari or iOS startup are not measured.
+

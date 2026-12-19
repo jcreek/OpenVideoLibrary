@@ -1055,7 +1055,7 @@ fn hls_audio_args(b: &Playback, audio: Option<&media::Track>, i: usize) -> Vec<S
         "-hls_segment_type".into(),
         if fmp4 { "fmp4" } else { "mpegts" }.into(),
         "-hls_time".into(),
-        "4".into(),
+        SEGMENT_SECONDS.to_string(),
         "-hls_list_size".into(),
         "0".into(),
         "-hls_playlist_type".into(),
@@ -1504,6 +1504,30 @@ async fn check_conversion_quota(app: &App, stream: &Stream) -> Result<()> {
     }
     Ok(())
 }
+/// Segments an unfinished variant playlist needs before native Apple HLS
+/// starts it. With fewer, Playwright WebKit waited a whole target duration
+/// for its next reload (about 4.2 s with 4 s segments); Safari, iOS and tvOS
+/// were not measured.
+const NATIVE_START_SEGMENTS: usize = 3;
+/// Longest hold for that playlist: one target duration. The observed player
+/// reloaded one target duration after a response, so an expired hold lands
+/// where its unheld reload would have; slow encoders on real Apple clients
+/// are unmeasured. LL-HLS blocking reloads permit holds of three target
+/// durations.
+const NATIVE_PLAYLIST_HOLD: Duration = Duration::from_secs(SEGMENT_SECONDS);
+/// HLS target segment duration, in seconds.
+const SEGMENT_SECONDS: u64 = 4;
+/// Whether a native Apple HLS player can start this variant playlist now.
+fn native_start_ready(playlist: &str) -> bool {
+    let mut segments = 0;
+    for line in playlist.lines().map(str::trim) {
+        if line == "#EXT-X-ENDLIST" {
+            return true;
+        }
+        segments += usize::from(line.starts_with("#EXTINF:"));
+    }
+    segments >= NATIVE_START_SEGMENTS
+}
 /// Whether a session playlist is complete: the master once every variant it
 /// lists has `#EXT-X-ENDLIST`, a variant once it has the tag itself.
 async fn playlist_complete(dir: &std::path::Path, name: &str) -> bool {
@@ -1597,6 +1621,13 @@ pub async fn segment(
         .map(|variant| st.dir.join(format!("{variant}.m3u8")));
     let path = st.dir.join(&name);
     let deadline = Instant::now() + Duration::from_secs(20);
+    // Only Apple's native media stack sends this header (hls.js does not).
+    // Hold its first variant playlist briefly so it can start without
+    // waiting a full reload interval; other clients start on one segment.
+    let native_hold = (name != "index.m3u8"
+        && name.ends_with(".m3u8")
+        && req.headers().contains_key("x-playback-session-id"))
+    .then(|| Instant::now() + NATIVE_PLAYLIST_HOLD);
     loop {
         // Recheck grants while waiting for a segment, not just at admission.
         let (_, library) = media::item(&app, u, st.item).await?;
@@ -1624,7 +1655,13 @@ pub async fn segment(
             Some(playlist) => tokio::fs::metadata(playlist).await.is_ok(),
             None => true,
         };
-        if init_ready && tokio::fs::metadata(&path).await.is_ok() {
+        let held = match native_hold {
+            Some(until) if !finished && Instant::now() < until => !tokio::fs::read_to_string(&path)
+                .await
+                .is_ok_and(|text| native_start_ready(&text)),
+            _ => false,
+        };
+        if !held && init_ready && tokio::fs::metadata(&path).await.is_ok() {
             let mut response = media::serve(&app, path, req).await?;
             if st.fmp4 && !name.ends_with(".m3u8") && response.status().is_success() {
                 response.headers_mut().insert(
@@ -1697,7 +1734,28 @@ mod level_tests {
 
 #[cfg(test)]
 mod playlist_tests {
-    use super::playlist_complete;
+    use super::{native_start_ready, playlist_complete};
+
+    #[test]
+    fn native_players_start_on_three_segments_or_a_finished_playlist() {
+        let segments = |n: usize| {
+            let mut text =
+                "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n".to_owned();
+            for i in 0..n {
+                text.push_str(&format!("#EXTINF:4.000000,\nv0-{i}.ts\n"));
+            }
+            text
+        };
+        assert!(!native_start_ready(""));
+        assert!(!native_start_ready(&segments(1)));
+        assert!(!native_start_ready(&segments(2)));
+        assert!(native_start_ready(&segments(3)));
+        // A short title finishes with fewer segments; ENDLIST makes it playable.
+        assert!(native_start_ready(&(segments(1) + "#EXT-X-ENDLIST\n")));
+        // CRLF and surrounding spaces do not hide tags.
+        assert!(native_start_ready(&segments(3).replace('\n', "\r\n")));
+        assert!(native_start_ready("#EXTM3U\r\n #EXT-X-ENDLIST \r\n"));
+    }
 
     #[tokio::test]
     async fn only_unfinished_playlists_count_as_incomplete() {

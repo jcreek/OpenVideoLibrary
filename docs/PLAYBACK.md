@@ -353,6 +353,21 @@ target even for an unfinished EVENT playlist. Because native elements hide
 HTTP status, a media error first checks `/me` and then re-reads the
 playlist once; a 401 from either ends the session.
 
+In Playwright WebKit on macOS, native HLS did not start an unfinished
+variant playlist with one or two segments; it waited a full target
+duration (4 s) for its next reload. Safari, iOS and tvOS were not measured.
+Variant playlist requests carrying Apple's `X-Playback-Session-Id` header
+are therefore held until the playlist has three segments or
+`#EXT-X-ENDLIST`, for at most one target duration. Under the observed
+reload behaviour (one target duration after each response), an expired
+hold returns when the player's own reload would have come, so a slow
+encoder should start no later than without the hold; this is unmeasured
+for slow encoders and real Apple clients. Three short segments (forced
+cuts or a variable GOP) can still total less than three target durations.
+The master playlist, finished or stopped sessions and requests without
+that header (hls.js) are never held. A held request still rechecks
+library access and ends when the session stops.
+
 Clients may request `generated_h264_profile: "constrained_baseline"` for
 newly encoded H.264 video. This selects libx264 with its baseline profile
 on the existing 8-bit 4:2:0 output, including HDR-to-SDR conversion. The

@@ -228,7 +228,10 @@ controlled 720p to 480p and back switching within one hls.js video session.
 The desktop remux workflow verifies keyframe lead-in seeking and source
 progress offsets. On Apple WebKit the player now uses native HLS for every
 remux, including the default MPEG-TS transport. This is Playwright WebKit
-evidence on macOS, not Safari, iOS or device evidence.
+evidence on macOS, not Safari, iOS or device evidence. A bounded hold of the
+first native variant playlist cut local WebKit native remux startup and seek
+from about 4.2–4.8 s to 0.27–1.05 s (medians, generated fixture, loopback).
+Slow-encoder and Safari/iOS startup are unmeasured.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level
