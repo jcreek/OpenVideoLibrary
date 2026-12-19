@@ -63,8 +63,9 @@ async function loadPreferences(){
  const prefs=preferences as {playbackMode?:unknown,adaptive?:unknown};
  if(typeof prefs.playbackMode==='string'&&['auto','direct','remux','transcode'].includes(prefs.playbackMode))mode=prefs.playbackMode;if(typeof prefs.adaptive==='boolean')adaptive=prefs.adaptive;
 }
-// Saves run one after another, so the last change is the one stored.
-function savePreferences(){if(!preferences)return;const next=preferences={...preferences,playbackMode:mode,adaptive};preferenceSave=preferenceSave.then(()=>api('me/preferences','PUT',next)).catch(()=>{});}
+// Saves run one after another, so the last change is the one stored. A save
+// queued by one account is dropped if another has signed in meanwhile.
+function savePreferences(){if(!preferences)return;const owner=account;const next=preferences={...preferences,playbackMode:mode,adaptive};preferenceSave=preferenceSave.then(()=>account===owner?api('me/preferences','PUT',next):undefined).catch(()=>{});}
 async function load(){
  const generation=++browseGeneration;
  if(section==='artists'){
@@ -112,7 +113,7 @@ onMount(()=>{guard(startup);const interval=setInterval(()=>{if(selected&&!transi
 function resetAccount(){
  // The previous account's playback cleanup continues on its own; the next account must not wait for it.
  account++;browseGeneration++;playerGeneration++;listGeneration++;stopPlayer();playerCleanup=Promise.resolve();pendingPlayback=Promise.resolve();loadFailed=false;
- admin=false;scanning=false;notice='';query='';library='';offset=0;continuing=false;favoritesOnly=false;mode='auto';adaptive=false;preferences=null;preferencesLoaded=false;favorite=false;stars='';userDataReady=false;userDataBusy=false;section='library';seriesFilter='';season='';
+ admin=false;scanning=false;notice='';query='';library='';offset=0;continuing=false;favoritesOnly=false;mode='auto';adaptive=false;preferences=null;preferencesLoaded=false;preferenceSave=Promise.resolve();favorite=false;stars='';userDataReady=false;userDataBusy=false;section='library';seriesFilter='';season='';
  items=[];libraries=[];shows=[];users=[];selected=null;info=null;lyrics=null;busy=false;transition=false;
  savedLists=[];activeList=null;playingQueue=null;targetListID='';playbackReason='';
  albums=[];activeAlbum=null;artists=[];activeArtist=null;allArtistTracks=false;
