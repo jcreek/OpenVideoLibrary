@@ -2512,3 +2512,10 @@ consume a late reload of the pre-seek session) is fixed by trimming only
 the new session's playlist. Local loopback with a generated file only; slow encoders, N100, SMB
 and real media are unmeasured.
 
+The N100 SSH run on `32eda24` (all three commits above) passed format,
+Clippy, 15 unit, 53 normal API (including the wall-clock-bounded
+`variant_playlists_are_held_until_clients_can_start`) and the shutdown test,
+all 21 ignored CPU media tests and physical VAAPI SDR/HDR. See
+`validation-n100-hls-start.json` (home path and hostname redacted). It runs
+no browser and does not measure hls.js startup or stalls on the N100.
+
