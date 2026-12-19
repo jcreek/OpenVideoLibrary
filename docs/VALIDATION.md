@@ -2411,7 +2411,13 @@ plus shutdown, all ignored CPU media tests, 40 Python unittest cases,
 contract regeneration with no diff, the benchmark crate check/format and
 all 84 browser cases. Independent read-only review found one important
 issue (the 3 s cap, fixed as above) and minor documentation issues, all
-addressed; its follow-up review found nothing blocking or important. Slower-than-real-time encodes on
+addressed; its follow-up review found nothing blocking or important.
+
+The N100 SSH run on the committed source passed format, Clippy, 15 unit,
+53 normal API (including the wall-clock-bounded hold test) and the
+shutdown test, all 21 ignored CPU media tests and physical VAAPI SDR/HDR.
+See `validation-n100-native-hold.json`. It does not measure native client
+startup on the N100. Slower-than-real-time encodes on
 native clients (N100 transcodes, SMB remux, iOS) remain unmeasured.
 
 | Engine / player / transport | Start 0 before | Start 0 after | Seek before | Seek after |
