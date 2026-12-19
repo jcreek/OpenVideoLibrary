@@ -2662,11 +2662,15 @@ hides it from every limited viewer until a usable NFO or a manual rating
 replaces it.
 
 A rating that a constraint refuses is logged and skipped, never a reason to
-stop the scan. Other database errors still fail that file, as before. The
+stop the scan. Other database errors still fail the scan, as before. The
 first of several `<mpaa>` elements is used, and a repeat no longer breaks
 the title and plot import of a new item. A changed `.nfo` makes the
 filesystem watcher rescan the media files beside it, so rating edits apply
-without waiting for the next interval scan. Scans never rewrite a known
+without waiting for the next interval scan. Each `.nfo` change queues its
+fourteen candidate media paths (seven extensions, lower and upper case), so
+about eighteen NFO edits in one quiet period reach the 256-path limit and
+fall back to a full scan, which stays bounded. Mixed-case extensions such as
+`.Mkv` wait for the next scan. Scans never rewrite a known
 item's title or plot. Databases created by the first ratings build gain the
 NFO label columns at startup.
 
@@ -2723,7 +2727,10 @@ Tests:
 - Browser test "a parental limit set in the UI hides a title rated above it":
   an administrator rates a title and limits a viewer through the UI, and the
   viewer, in a separate browser context, sees only the other title and gets
-  404 for the rated one. Chromium, Firefox and Playwright WebKit pass.
+  404 for the rated one. The full local suite (92 passed, 1 skipped, in
+  Chromium, Firefox and Playwright WebKit) passed against a server and UI
+  rebuilt from `07f7ae4`. Earlier runs during this work used a stale
+  `bin/ovl` or `web/dist`, so they are not counted.
 
 The first run of the API test found a real defect. On the library fast path,
 an unqualified `item_id` in the rating subquery bound to the subquery's own

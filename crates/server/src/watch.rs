@@ -180,8 +180,10 @@ fn rescan_paths(path: PathBuf) -> Vec<PathBuf> {
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("nfo"))
     {
+        // Media extensions are matched case-insensitively by the scanner.
         return crate::scan::VIDEO_EXTENSIONS
             .iter()
+            .flat_map(|ext| [ext.to_string(), ext.to_ascii_uppercase()])
             .map(|ext| path.with_extension(ext))
             .collect();
     }
@@ -569,6 +571,7 @@ mod tests {
         let paths = super::rescan_paths("/lib/a/Film.NFO".into());
         assert!(paths.contains(&PathBuf::from("/lib/a/Film.mkv")));
         assert!(paths.contains(&PathBuf::from("/lib/a/Film.mp4")));
+        assert!(paths.contains(&PathBuf::from("/lib/a/Film.MKV")));
         assert!(
             paths
                 .iter()

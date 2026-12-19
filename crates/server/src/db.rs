@@ -71,17 +71,27 @@ impl Db {
         conn.execute_batch(include_str!("migrations/expansion.sql"))?;
         // Ratings tables made before the NFO label was kept beside a manual
         // rating gain its columns; adding nullable columns rewrites nothing.
-        let kept: bool = conn.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('ovl_item_ratings') WHERE name='nfo_label')",
-            [],
-            |row| row.get(0),
-        )?;
-        if !kept {
-            conn.execute_batch(
-                "ALTER TABLE ovl_item_ratings ADD COLUMN nfo_label TEXT CHECK(nfo_label IS NULL OR length(nfo_label) BETWEEN 1 AND 32);
-                 ALTER TABLE ovl_item_ratings ADD COLUMN nfo_age INTEGER CHECK(nfo_age BETWEEN 0 AND 21);",
+        // Each column is checked on its own, in one transaction.
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        for (column, definition) in [
+            (
+                "nfo_label",
+                "TEXT CHECK(nfo_label IS NULL OR length(nfo_label) BETWEEN 1 AND 32)",
+            ),
+            ("nfo_age", "INTEGER CHECK(nfo_age BETWEEN 0 AND 21)"),
+        ] {
+            let present: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('ovl_item_ratings') WHERE name=?)",
+                [column],
+                |row| row.get(0),
             )?;
+            if !present {
+                tx.execute_batch(&format!(
+                    "ALTER TABLE ovl_item_ratings ADD COLUMN {column} {definition}"
+                ))?;
+            }
         }
+        tx.commit()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let indexed: bool = tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ovl_browse_order')",

@@ -8894,6 +8894,36 @@ async fn a_ratings_table_from_the_first_ratings_build_gains_the_nfo_columns() {
     assert_eq!(row, ("R".to_owned(), None, 2));
     app.shutdown().await;
     drop(app);
+    // A table that gained only the first column gains the second.
+    {
+        let c = rusqlite::Connection::open(data.join("library.db")).unwrap();
+        c.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             DROP TABLE ovl_item_ratings;
+             CREATE TABLE ovl_item_ratings (
+              item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+              label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 32),
+              age INTEGER CHECK(age BETWEEN 0 AND 21),
+              source TEXT NOT NULL CHECK(source IN ('nfo','manual')),
+              nfo_label TEXT);",
+        )
+        .unwrap();
+    }
+    let app = App::open(config(root.path())).unwrap();
+    let columns: i64 = app
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM pragma_table_info('ovl_item_ratings') WHERE name IN ('nfo_label','nfo_age')",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(columns, 2);
+    app.shutdown().await;
+    drop(app);
     // Opening again finds the columns and changes nothing.
     let app = App::open(config(root.path())).unwrap();
     app.shutdown().await;

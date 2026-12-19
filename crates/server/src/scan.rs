@@ -259,7 +259,7 @@ fn discover(
         }
         let nfo = p.with_extension("nfo");
         let mut overview = String::new();
-        let rating = match read_nfo(&nfo) {
+        let rating = match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
             Ok(data) => {
                 if let Ok(n) = quick_xml::de::from_str::<Nfo>(&data) {
                     if !n.title.is_empty() {
