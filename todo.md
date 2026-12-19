@@ -59,7 +59,8 @@ and those documents together as work is accepted.
   is logged and counted once per sweep. Local regression and mutation check pass.
 - [x] Add filesystem watching with safe incremental reconciliation
   (19 December). Watched changes reach the same add/update-only scanner.
-  Missing, empty and replaced roots preserve records; see VALIDATION.
+  Missing, empty and replaced roots preserve records. Local and N100 inotify
+  tests, mutation checks and two reviews pass; see VALIDATION.
 - [ ] Validate watching on SMB/NFS mounts, which may not report remote
   changes, and at large directory counts against kernel watch limits.
 - [x] Reconcile stale image, benchmark-baseline and historical browser status

@@ -2529,3 +2529,100 @@ all 21 ignored CPU media tests and physical VAAPI SDR/HDR. See
 `validation-n100-hls-start.json` (home path and hostname redacted). It runs
 no browser and does not measure hls.js startup or stalls on the N100.
 
+
+## Filesystem watching with add/update-only reconciliation — 2026-12-19
+
+Library roots are watched (`OVL_WATCH`, on by default; quiet period
+`OVL_WATCH_DELAY`, 5 s). Changed paths go, after the quiet period, to the
+existing scanner restricted to that subtree. The scanner adds and updates and
+never removes, so watching adds no deletion path. A removed file keeps its
+record, and a removal event is ignored. A replaced or returning root is
+re-watched and fully scanned, which keeps the existing empty-mount rule: no
+media in a library with records marks it offline and changes nothing.
+Interval scans remain the fallback.
+
+Bounds:
+- Linux requests only create, delete, move and close-after-write events.
+  macOS FSEvents uses data-modify instead, because it has no close event.
+- Symlinks are not followed.
+- The 4,096-event queue is drained while a reconcile runs, in its own tracked
+  task.
+- A queue overflow, in the server or the kernel, schedules full scans.
+- More than 256 pending paths in one library become one full scan.
+- One scan budget is shared by all paths of a reconcile.
+- Root checks and watch placement are bounded blocking calls with an
+  in-flight guard.
+- Failed watches back off exponentially, from 60 s up to one hour.
+- Benchmark launchers set `OVL_WATCH=false`, so their recorded semantics do
+  not change.
+
+Tests in `crates/server/tests/watch.rs`, plus unit tests in `watch.rs`:
+- a created file, a moved-in directory and a grown file are reconciled
+  without a scan request;
+- a removed file keeps its record;
+- a symlinked file is not indexed;
+- a replaced empty root keeps its records, is marked offline, is re-watched
+  and then indexes new media;
+- a missing root keeps its records and is unwatched;
+- with watching off, nothing is reconciled;
+- one full reconcile of 1,500 directories, each holding an NFO, schedules no
+  second one;
+- a directory symlink out of the root produces no reconcile.
+
+Shutdown completes within its bound in each test.
+
+| Run | Source | Result |
+|---|---|---|
+| macOS (FSEvents), repeated runs | `b32862f`, `8293576`, `c82a047` | watch tests pass |
+| N100 (inotify), full validator | `b32862f` | all checks pass; first 3 watch tests pass |
+| N100 (inotify), full validator | `8293576` | all checks pass, including 5 watch tests; `docs/validation-n100-watch.json` |
+| N100 (inotify), watch tests | `c82a047` plus the symlink test fix | 5 pass |
+
+The mutation runs were on the N100, under inotify, against `c82a047` with the
+revised symlink test:
+
+| Mask | Loop while reconciling | Symlinks | Full-reconcile test | Symlink test |
+|---|---|---|---|---|
+| notify default (opens included) | blocking | followed | **fails**: a full scan scheduled another | **fails** |
+| notify default | draining | followed | passes | **fails** |
+| reduced | blocking | not followed | passes | passes |
+| reduced | draining | not followed | passes | passes |
+
+So each of the two B1 fixes alone prevents the self-scheduling loop, and the
+test catches it when both are removed. The first version of the symlink test
+created the link after the watch was placed. It passed with symlinks followed,
+so it now creates the link first.
+
+Independent review of `b32862f` found one blocking issue and six important
+ones:
+- **B1, blocking:** the default mask reported every open, so a full scan's
+  own walk overflowed the queue and scheduled another, indefinitely.
+- **I1:** kernel overflow without a path was dropped.
+- **I2:** symlinks were followed.
+- **I3:** root probes were unbounded.
+- **I4:** failed watches were retried every minute, and walk errors caused
+  full scans.
+- **I5:** the budgets applied per path.
+- **I6:** docs claimed N100 evidence before any was recorded.
+
+All were fixed in `8293576`, along with two minor findings: skipped interval
+scans are retried, and files that vanish mid-walk are skipped. The follow-up
+review found nothing blocking. Its points were addressed in `c82a047` and the
+test fix:
+- stalled root checks now warn;
+- running out of kernel watches marks the library for a re-watch;
+- a reconcile stops at an exhausted budget;
+- the busy flag is released by a guard;
+- the regression test is large enough to overflow the queue on Linux;
+- the symlink test now places the link before the watch.
+
+Not verified:
+- SMB/NFS mounts, which may not report remote changes;
+- mounts nested inside a root, which are not re-watched;
+- trees large enough to exhaust kernel watches;
+- watch placement slower than 60 s, which counts as failed;
+- metadata-only changes such as `touch -m`, which are not requested;
+- production-scale event volumes.
+
+Cleanup reporting: the residual recorded above under the leftover-cleanup
+review is resolved in `3000210`. The review found no issues in it.
