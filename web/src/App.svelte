@@ -52,14 +52,19 @@ let browseGeneration=0;
 // loses the preference, so it is not reported.
 // Preferences are read once per account, and saved as the loaded object with
 // this player's keys changed, so other clients' keys survive.
-let preferences:Record<string,unknown>|null=null,preferencesLoaded=false;
+let preferences:Record<string,unknown>|null=null,preferencesLoaded=false,preferenceSave=Promise.resolve();
 async function loadPreferences(){
  if(preferencesLoaded)return;preferencesLoaded=true;
- try{preferences=await api('me/preferences');}catch(e){preferences=null;if(e instanceof ApiError&&e.status===401)throw e;return;}
+ try{preferences=await api('me/preferences');}catch(e){
+  // A previous account's answer leaves this account's state alone.
+  if(e instanceof StaleAccount)throw e;
+  // Any other failure tries again on the next refresh.
+  preferencesLoaded=false;if(e instanceof ApiError&&e.status===401)throw e;return;}
  const prefs=preferences as {playbackMode?:unknown,adaptive?:unknown};
  if(typeof prefs.playbackMode==='string'&&['auto','direct','remux','transcode'].includes(prefs.playbackMode))mode=prefs.playbackMode;if(typeof prefs.adaptive==='boolean')adaptive=prefs.adaptive;
 }
-function savePreferences(){if(!preferences)return;preferences={...preferences,playbackMode:mode,adaptive};void api('me/preferences','PUT',preferences).catch(()=>{});}
+// Saves run one after another, so the last change is the one stored.
+function savePreferences(){if(!preferences)return;const next=preferences={...preferences,playbackMode:mode,adaptive};preferenceSave=preferenceSave.then(()=>api('me/preferences','PUT',next)).catch(()=>{});}
 async function load(){
  const generation=++browseGeneration;
  if(section==='artists'){
@@ -85,12 +90,12 @@ async function load(){
  if(generation===browseGeneration)items=rows;
 }
 let loadFailed=false,statusFailed=false,signingIn=false;
-let userDataReady=false,userDataBusy=false;
+let userDataReady=false,userDataBusy=false,userDataSeq=0;
 // One change at a time; a failure shows the server's values again.
 function setUserData(change:{Favorite?:boolean,Stars?:number|null}){
- const item=selected;if(!item||userDataBusy)return;userDataBusy=true;
+ const item=selected;if(!item||userDataBusy)return;userDataBusy=true;const token=++userDataSeq;
  const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);}};
- void guard(async()=>{try{show(await api('items/'+item.id+'/user-data','PUT',change));}catch(e){await api('items/'+item.id+'/user-data').then(show,()=>{});throw e;}finally{if(selected?.id===item.id)userDataBusy=false;}});
+ void guard(async()=>{try{show(await api('items/'+item.id+'/user-data','PUT',change));}catch(e){await api('items/'+item.id+'/user-data').then(show,()=>{});throw e;}finally{if(token===userDataSeq)userDataBusy=false;}});
 }
 async function retryLoad(){await refresh();loadFailed=false;ready=true;}
 async function refresh(){const me=await api('me');admin=me.Admin;logged=true;liveTV=!!me.LiveTV;if(!liveTV&&section==='live')section='library';const [,loadedLibraries]=await Promise.all([loadPreferences(),api('libraries')]);libraries=loadedLibraries;shows=await api('series');savedLists=await api('lists');if(admin){users=await api('users');scanning=(await api('scan')).running;}await load();}
@@ -200,7 +205,9 @@ async function open(item:Item,fromQueue=false){
  const generation=++playerGeneration;if(!fromQueue)playingQueue=null;
  const saving=save().catch(saveFailed),cleanup=stopPlayer();
  selected={...item};info=null;lyrics=null;lyricPosition=0;busy=true;audio=0;subtitle='off';editTitle=item.title;editOverview=item.overview;savedRating=editRating=item.official_rating_source==='manual'?item.official_rating??'':'';nfoRating=item.official_rating_source==='nfo'?item.official_rating??'':'';tmdbID='';favorite=false;stars='';userDataReady=false;userDataBusy=false;
- api('items/'+item.id+'/user-data').then((d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id&&!userDataBusy){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);userDataReady=true;}},()=>{});
+ {const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id&&!userDataBusy){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);userDataReady=true;}};
+ // One retry after a transient failure; a hidden item (404) stays disabled.
+ api('items/'+item.id+'/user-data').then(show,(e)=>{if(e instanceof ApiError&&e.status===404)return;setTimeout(()=>{if(selected?.id===item.id)api('items/'+item.id+'/user-data').then(show,()=>{});},1000);});}
  try{
   await Promise.all([within(saving,cleanupWait),cleanup]);if(generation!==playerGeneration)return;
   const controller=new AbortController();
