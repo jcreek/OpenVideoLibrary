@@ -1,0 +1,66 @@
+<script lang="ts">
+import {onDestroy,onMount} from 'svelte';
+import type {Channel,Programme,Tuner} from './api.generated';
+type Api=(url:string,method?:string,body?:unknown)=>Promise<any>;
+let {api,admin,guard}:{api:Api,admin:boolean,guard:(f:()=>Promise<void>)=>Promise<void>}=$props();
+let channels=$state<Channel[]>([]),tuners=$state<Tuner[]>([]),guide=$state<Programme[]>([]);
+let current=$state<Channel|null>(null),mode=$state('transcode'),session='',status=$state('');
+let name=$state(''),playlist=$state(''),guideSource=$state('');
+let video=$state<HTMLVideoElement>();
+let hls:{destroy():void}|undefined;
+// Each start supersedes the last; a superseded response's session is stopped.
+let generation=0;
+const time=(t:number)=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+async function load(){channels=await api('livetv/channels');if(admin)tuners=await api('livetv/tuners');}
+async function stop(){
+ hls?.destroy();hls=undefined;
+ if(video){video.pause();video.removeAttribute('src');video.load();}
+ const old=session;session='';
+ if(old)await fetch('/api/v1/playback/'+old,{method:'DELETE',headers:{'X-OVL-Request':'1'},keepalive:true}).catch(()=>{});
+}
+async function watch(channel:Channel){
+ const mine=++generation;await stop();
+ current=channel;status='Starting…';guide=[];
+ const [programmes,p]=await Promise.all([api('livetv/guide?channel='+channel.id),api('livetv/channels/'+channel.id+'/playback','POST',{Mode:mode})]);
+ if(mine!==generation){await fetch('/api/v1/playback/'+p.id,{method:'DELETE',headers:{'X-OVL-Request':'1'}}).catch(()=>{});return;}
+ guide=programmes;session=p.id;
+ const {default:Hls}=await import('hls.js');
+ if(mine!==generation||!video)return;
+ if(Hls.isSupported()){
+  const instance=new Hls({liveSyncDurationCount:3});hls=instance;
+  instance.on(Hls.Events.ERROR,(_e,data)=>{if(data.fatal)status='Playback failed: '+data.details;});
+  instance.loadSource(p.url);instance.attachMedia(video);
+ }else video.src=p.url;
+ status='';void video.play().catch(()=>{});
+}
+async function close(){generation++;current=null;guide=[];status='';await stop();}
+onDestroy(()=>{generation++;void stop();});
+onMount(()=>{void guard(load);});
+</script>
+
+<section class="livetv">
+{#if current}<div class="player"><div class="heading"><h2>{current.number?current.number+' ':''}{current.name}</h2><button onclick={()=>guard(close)}>Stop live TV</button></div>
+ <!-- svelte-ignore a11y_media_has_caption -->
+ <video bind:this={video} controls playsinline></video>{#if status}<p role="status">{status}</p>{/if}
+ <h3>Guide</h3>{#if guide.length}<ol class="guide">{#each guide as p}<li><b>{time(p.start)}–{time(p.stop)}</b> {p.title}{#if p.description}<p>{p.description}</p>{/if}</li>{/each}</ol>{:else}<p class="empty">No guide for this channel.</p>{/if}
+</div>{/if}
+<div class="filters"><label>Live TV mode<select aria-label="Live TV mode" bind:value={mode}><option value="transcode">Convert (most compatible)</option><option value="remux">Copy video (less CPU)</option></select></label></div>
+{#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel"><b>{c.number||c.name.slice(0,2)}</b><span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
+{:else}<p class="empty">No channels yet.{admin?' Add a tuner below.':''}</p>{/if}
+{#if admin}<details><summary>Manage Live TV</summary>
+ <form onsubmit={(e)=>{e.preventDefault();guard(async()=>{const r=await api('livetv/tuners','POST',{Name:name,Playlist:playlist,Guide:guideSource||null});name='';playlist='';guideSource='';await load();status=`Tuner added: ${r.channels} channels, ${r.programmes} programmes.`;});}}>
+  <label>Tuner name<input bind:value={name} required maxlength="200"/></label>
+  <label>M3U playlist<input bind:value={playlist} required placeholder="https://… or /srv/tv/channels.m3u"/></label>
+  <label>XMLTV guide<input bind:value={guideSource} placeholder="Optional"/></label>
+  <button>Add tuner</button>
+ </form>
+ {#each tuners as t}<div class="tuner"><b>{t.name}</b> {t.channels} channels, {t.programmes} programmes{#if t.error} <span role="alert">({t.error})</span>{/if}
+  <button onclick={()=>guard(async()=>{await api('livetv/tuners/'+t.id+'/refresh','POST');await load();})}>Refresh {t.name}</button>
+  <button onclick={()=>guard(async()=>{await api('livetv/tuners/'+t.id,'DELETE');await load();})}>Remove {t.name}</button></div>{/each}
+</details>{/if}
+</section>
+
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:24px}.card{text-align:left;padding:0;background:none;border:none}.poster{aspect-ratio:16/9;background:linear-gradient(140deg,#284b52,#18232f 70%);border-radius:12px;display:flex;flex-direction:column;padding:20px;color:#7fbaa9}.poster b{font-size:30px;color:#b1d8cd}.poster span{font-size:11px;letter-spacing:2px}.card h2{font-size:15px;margin-bottom:5px}.card p{font-size:12px;color:#91a6b4;margin-top:0}.player{padding:20px;background:#17232c;margin-bottom:30px;border-radius:12px}.heading{display:flex;justify-content:space-between;align-items:center;gap:20px}video{width:100%;max-height:70vh;background:#000}.filters{margin:20px 0}.empty{padding:40px 0;color:#91a6b4}details{border-top:1px solid #364651;padding-top:24px;margin-top:40px}details form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:20px}label{display:block;margin:12px 0}label input{display:block;margin-top:8px}
+.channel{justify-content:space-between}.guide{list-style:none;padding:0}.guide li{padding:8px 0;border-bottom:1px solid #293741}.guide p{margin:4px 0 0;color:#91a6b4;font-size:13px}.tuner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0}
+</style>

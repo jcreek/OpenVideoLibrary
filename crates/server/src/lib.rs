@@ -5,6 +5,7 @@ pub mod error;
 mod fmp4;
 pub mod hardware;
 pub mod lists;
+pub mod livetv;
 mod lyrics;
 pub mod media;
 mod music;
@@ -203,6 +204,7 @@ impl App {
     }
     pub fn background(self: &Arc<Self>) {
         watch::start(self.clone());
+        livetv::start(self.clone());
         let app = self.clone();
         self.tasks.spawn(async move {
             let mut maintenance=tokio::time::interval(Duration::from_secs(60));

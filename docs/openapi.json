@@ -2191,6 +2191,496 @@
           }
         }
       }
+    },
+    "/api/v1/livetv/tuners": {
+      "get": {
+        "summary": "List Live TV tuners (administrators)",
+        "operationId": "get__livetv_tuners",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Tuner"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add an M3U tuner with an optional XMLTV guide and load it (administrators). Sources are http(s) URLs or absolute local paths outside the data directory, read with size and time bounds.",
+        "operationId": "post__livetv_tuners",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TunerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created and loaded; load problems are reported on the tuner",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer"
+                    },
+                    "channels": {
+                      "type": "integer"
+                    },
+                    "programmes": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "channels",
+                    "programmes"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name or source",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "409": {
+            "description": "Tuner limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/tuners/{id}": {
+      "delete": {
+        "summary": "Remove a tuner with its channels and guide (administrators)",
+        "operationId": "delete__livetv_tuners_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Tuner not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/tuners/{id}/refresh": {
+      "post": {
+        "summary": "Reload a tuner's playlist and guide now (administrators). A source that fails keeps the last good copy.",
+        "operationId": "post__livetv_tuners_id_refresh",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "channels": {
+                      "type": "integer"
+                    },
+                    "programmes": {
+                      "type": "integer"
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "channels",
+                    "programmes",
+                    "error"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Tuner not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/channels": {
+      "get": {
+        "summary": "List channels with the programme on air now. Requires Live TV access; viewers who hide unrated titles are refused, as channels carry no ratings.",
+        "operationId": "get__livetv_channels",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Channel"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/guide": {
+      "get": {
+        "summary": "One channel's programmes overlapping a window of at most 48 hours (default: the next 24). Requires Live TV access.",
+        "operationId": "get__livetv_guide",
+        "parameters": [
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Unix seconds; default now"
+          },
+          {
+            "name": "end",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Unix seconds; default start plus 24 hours"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Programme"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid window",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Channel not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/channels/{id}/playback": {
+      "post": {
+        "summary": "Start a live HLS session for a channel. It counts against the stream limit and storage reservation, keeps a bounded rolling window of segments, and ends when idle or when the viewer loses Live TV access. Segments are fetched and the session stopped through the playback session endpoints.",
+        "operationId": "post__livetv_channels_id_playback",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LivePlayback"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Session started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "transcode",
+                        "remux"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "url",
+                    "mode"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid mode",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Channel not found or Live TV not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Stream limit reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "507": {
+            "description": "Insufficient free space",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/livetv": {
+      "put": {
+        "summary": "Allow or deny a viewer Live TV (administrators). Administrators always have it.",
+        "operationId": "put__users_id_livetv",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LiveTvAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The account is an administrator",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Account not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2571,6 +3061,10 @@
           },
           "parental": {
             "$ref": "#/components/schemas/ParentalState"
+          },
+          "live_tv": {
+            "type": "boolean",
+            "description": "Whether the account may watch Live TV; always true for administrators"
           }
         },
         "required": [
@@ -2578,7 +3072,8 @@
           "name",
           "admin",
           "libraries",
-          "parental"
+          "parental",
+          "live_tv"
         ],
         "additionalProperties": false
       },
@@ -3224,6 +3719,173 @@
           "artist",
           "albums",
           "tracks"
+        ],
+        "additionalProperties": false
+      },
+      "Tuner": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "playlist": {
+            "type": "string"
+          },
+          "guide": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "refreshed": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix seconds of the last load"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Problems at the last load"
+          },
+          "channels": {
+            "type": "integer"
+          },
+          "programmes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "playlist",
+          "guide",
+          "refreshed",
+          "error",
+          "channels",
+          "programmes"
+        ],
+        "additionalProperties": false
+      },
+      "TunerRequest": {
+        "type": "object",
+        "properties": {
+          "Name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "Playlist": {
+            "type": "string",
+            "maxLength": 4096
+          },
+          "Guide": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 4096
+          }
+        },
+        "required": [
+          "Name",
+          "Playlist"
+        ],
+        "additionalProperties": false
+      },
+      "Channel": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "tuner_id": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "logo": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string"
+          },
+          "guide_id": {
+            "type": "string"
+          },
+          "now": {
+            "type": ["object", "null"], "properties": {"title": {"type": "string"}, "start": {"type": "integer"}, "stop": {"type": "integer"}}, "required": ["title", "start", "stop"], "additionalProperties": false
+          }
+        },
+        "required": [
+          "id",
+          "tuner_id",
+          "name",
+          "number",
+          "logo",
+          "group",
+          "guide_id",
+          "now"
+        ],
+        "additionalProperties": false
+      },
+      "Programme": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "integer"
+          },
+          "stop": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "start",
+          "stop",
+          "title",
+          "description"
+        ],
+        "additionalProperties": false
+      },
+      "LivePlayback": {
+        "type": "object",
+        "properties": {
+          "Mode": {
+            "type": "string",
+            "enum": [
+              "transcode",
+              "remux"
+            ],
+            "description": "transcode (default) converts to H.264 up to 720p; remux copies the video"
+          }
+        },
+        "additionalProperties": false
+      },
+      "LiveTvAccess": {
+        "type": "object",
+        "properties": {
+          "Allowed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "Allowed"
         ],
         "additionalProperties": false
       }

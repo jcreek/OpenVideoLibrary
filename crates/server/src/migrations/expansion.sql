@@ -56,3 +56,28 @@ CREATE TABLE IF NOT EXISTS ovl_parental (
  max_age INTEGER CHECK(max_age BETWEEN 0 AND 21),
  block_unrated INTEGER NOT NULL DEFAULT 0 CHECK(block_unrated IN (0,1))
 );
+-- Live TV: M3U tuners with their channels, XMLTV programmes, and the viewers
+-- allowed to watch. Additive, like the other ovl_ tables.
+CREATE TABLE IF NOT EXISTS ovl_tuners (
+ id INTEGER PRIMARY KEY,
+ name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 200),
+ playlist TEXT NOT NULL CHECK(length(playlist) BETWEEN 1 AND 4096),
+ guide TEXT CHECK(guide IS NULL OR length(guide) BETWEEN 1 AND 4096),
+ refreshed INTEGER, error TEXT
+);
+CREATE TABLE IF NOT EXISTS ovl_channels (
+ id INTEGER PRIMARY KEY,
+ tuner_id INTEGER NOT NULL REFERENCES ovl_tuners(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL, guide_id TEXT NOT NULL, name TEXT NOT NULL,
+ number TEXT NOT NULL, logo TEXT NOT NULL, grp TEXT NOT NULL, url TEXT NOT NULL,
+ UNIQUE(tuner_id,position)
+);
+CREATE TABLE IF NOT EXISTS ovl_programmes (
+ tuner_id INTEGER NOT NULL REFERENCES ovl_tuners(id) ON DELETE CASCADE,
+ guide_id TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL,
+ title TEXT NOT NULL, description TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ovl_programmes_window ON ovl_programmes(tuner_id,guide_id,stop,start);
+CREATE TABLE IF NOT EXISTS ovl_livetv_access (
+ user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
+);

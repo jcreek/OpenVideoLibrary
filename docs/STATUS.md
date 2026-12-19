@@ -93,7 +93,15 @@ VALIDATION.md.
 - Production-host Nginx deployment and rollback; native amd64/ARM64 CI image
   smoke and a disposable real Nginx/TLS backup/restore drill pass for their
   recorded source snapshots. No registry publication occurred.
-- Music/other media, richer discovery and user controls, live TV/DVR, DLNA/casting,
+- Live TV: administrators add M3U tuners with optional XMLTV guides (http(s)
+  or local files, size and time bounded, refreshed every 12 hours, last good
+  copy kept on failure). Viewers need a per-account grant; viewers who hide
+  unrated titles are refused. Live HLS sessions share the stream limit,
+  storage reservation, quotas and idle cleanup, keep a rolling six-segment
+  window, open only network protocols, and end when access is removed.
+  Verified with local fixtures only; DVR, tuner discovery, channel logos and
+  hardware live transcoding are not implemented.
+- Music/other media, richer discovery and user controls, DVR, DLNA/casting,
   selected plugin-equivalent integrations and own native clients remain subsequent
   stages. Recording output will require a dedicated writable destination.
 

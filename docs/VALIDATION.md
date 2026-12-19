@@ -2797,3 +2797,91 @@ Not covered:
   for example a bare `M` is read as Australian M (15);
 - series-level ratings, since each episode is rated separately;
 - TMDB certifications.
+
+## Live TV: M3U tuners, XMLTV guide and live HLS — 2026-12-19
+
+Administrators add tuners (`POST /livetv/tuners`). Each has an M3U playlist
+and an optional XMLTV guide, given as an `http(s)` URL or an absolute local
+path. Local paths are canonicalized, refused inside the data directory and
+read as bounded regular files. Downloads follow at most five redirects. Every
+load is bounded to 32 MiB and 60 seconds. Every tuner is reloaded every 12
+hours, or on demand (`/refresh`). A source that fails to load keeps the last
+good channels or programmes and reports the error on the tuner.
+
+Parsing:
+- Only `http(s)` channel addresses are kept. A `file://` entry, or any other
+  scheme, is dropped.
+- Channels are capped at 5,000 and programmes at 200,000. Programmes more than
+  six hours past are dropped.
+- XMLTV entities resolve only the predefined and numeric references, so no
+  external entity is ever loaded.
+- Channel IDs stay stable across refreshes while a channel keeps its position
+  and address.
+
+Access:
+- Administrators always have Live TV. Viewers need a grant
+  (`PUT /users/{id}/livetv`).
+- Viewers who hide unrated titles are refused, because channels carry no
+  ratings.
+- Channel lists never include stream addresses.
+- The guide endpoint returns one channel's programmes in a window of at most
+  48 hours, capped at 5,000 rows.
+
+Playback (`POST /livetv/channels/{id}/playback`):
+- A session goes through the same admission as library playback: the stream
+  limit, the storage reservation, the per-session workspace quota, the 30 s
+  claim window and idle cleanup.
+- FFmpeg may open only `http,https,tcp,tls,crypto` and a fixed list of
+  demuxers, so a stream address cannot read local files.
+- Reads time out after 15 seconds, with up to five seconds of reconnects.
+- The output is a rolling six-segment MPEG-TS HLS window with
+  `delete_segments`, so the workspace stays bounded however long a session
+  runs.
+- Two modes: `transcode` (the default: H.264 veryfast up to 720p, with
+  deinterlacing of interlaced frames) and `remux` (video copied).
+- Every segment request re-checks access. When access is removed or the
+  channel disappears, the request answers 404 and the session is cancelled.
+- A session lasts at most 6 hours, the conversion timeout.
+
+Tests:
+- `tuners_channels_guide_and_access_follow_the_rules` (`tests/livetv.rs`):
+  - administrator-only management, plus rejection of a relative path, an
+    `ftp:` playlist, a `file:` guide and unknown fields;
+  - a source inside the data directory reporting a load error;
+  - the dropped `file://` channel and the expired programme;
+  - now-playing, and that no stream address appears in the channel list;
+  - grants, the unrated refusal, guide windows and their bounds;
+  - channel ID stability, and the last good copy kept when the playlist
+    disappears;
+  - bad playback modes, administrator grants refused, and cascade removal.
+- `a_live_channel_plays_and_access_removal_ends_the_session` (ignored; needs
+  FFmpeg):
+  - serves a generated 20 s H.264/AAC MPEG-TS over a local HTTP listener;
+  - plays it in both modes and checks for MPEG-TS segments;
+  - the one-slot stream limit refuses a second session (429);
+  - another account cannot use the session;
+  - removing access answers 404 and cancels the session;
+  - the slot and workspace are freed.
+- `playback::live_tests` checks the FFmpeg protocol allow-list and arguments.
+- Browser test "an administrator adds a tuner and watches a live channel with
+  its guide": an administrator adds a tuner from local M3U and XMLTV files
+  through the UI. The channel card shows the programme on air; opening it
+  shows the guide, and video time advances. Stopping removes the player.
+  Chromium, Firefox and Playwright WebKit pass, against a server and UI
+  built from this change.
+
+Not covered or not implemented:
+- real IPTV sources, HDHomeRun or other tuners, and long sessions;
+- N100 live-transcode capacity;
+- hardware-accelerated live transcoding;
+- channel logos (the content policy blocks remote images, and loading them
+  directly would expose viewers' addresses to the logo host);
+- multi-audio selection;
+- DVR;
+- EPG search;
+- the rest of the HLS/DASH input matrix beyond MPEG-TS over HTTP.
+
+Viewers' requests never choose an address. Administrators configure them, so
+the server will fetch any `http(s)` address an administrator enters,
+including LAN hosts. This is intended for local IPTV gateways, and is
+documented here as an administrator-trust boundary.

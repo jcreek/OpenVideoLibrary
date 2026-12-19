@@ -187,7 +187,13 @@ Audit the complete inventory against the pinned release before claiming parity.
 - [ ] Add shared/smart collections, per-user star ratings, favorites and
   preferences, with the same consistent enforcement.
 - [ ] Expand scheduled tasks, administration, notifications and reporting.
-- [ ] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback.
+- [x] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback
+  (M3U tuners, XMLTV guide, per-viewer access, live HLS sessions; local
+  fixtures only, see VALIDATION).
+- [ ] Validate Live TV against a real licensed IPTV source or tuner and an
+  XMLTV feed (owner action), including long sessions on the N100.
+- [ ] Live TV: hardware-accelerated live transcoding, channel logo proxying,
+  HDHomeRun/tuner discovery, and DVR recordings to a writable destination.
 - [ ] Implement DVR scheduling, conflicts, retention and recovery. Require a
   separate explicitly configured writable recording destination.
 - [ ] Implement DLNA, casting, remote control, device/session management and

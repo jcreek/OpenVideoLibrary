@@ -1,0 +1,680 @@
+//! Live TV: tuners from local M3U and XMLTV fixtures, viewer access, the guide
+//! window and live playback sessions.
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode},
+};
+use http_body_util::BodyExt;
+use ovl_server::{App, Config};
+use serde_json::{Value, json};
+use std::{path::Path, sync::Arc, time::Duration};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+fn config(root: &Path) -> Config {
+    Config {
+        data: root.join("data"),
+        listen: "127.0.0.1:0".into(),
+        web: root.join("web"),
+        secure_cookies: false,
+        max_streams: 1,
+        transcode_bytes: 64 << 20,
+        min_free_bytes: 1 << 20,
+        scan_interval: Duration::from_secs(3600),
+        stream_idle: Duration::from_secs(5),
+        watch: None,
+    }
+}
+
+async fn request(
+    router: &Router,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<Value>,
+) -> (StatusCode, Value) {
+    let mut req = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("X-OVL-Request", "1")
+        .header("Content-Type", "application/json");
+    if let Some(token) = token {
+        req = req.header("Authorization", format!("Bearer {token}"));
+    }
+    let response = router
+        .clone()
+        .oneshot(
+            req.body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| json!({"text":String::from_utf8_lossy(&bytes)})),
+    )
+}
+
+async fn login(router: &Router, name: &str) -> String {
+    let (status, v) = request(
+        router,
+        "POST",
+        "/api/v1/login",
+        None,
+        Some(json!({"Name":name,"Password":"test-password-123"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    v["token"].as_str().unwrap().to_owned()
+}
+
+/// An app with an administrator and a viewer, and their tokens.
+async fn setup(root: &TempDir) -> (Arc<App>, Router, String, String, i64) {
+    let app = App::open(config(root.path())).unwrap();
+    let router = app.router();
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/setup",
+        None,
+        Some(json!({"Name":"admin","Password":"test-password-123"})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let admin = login(&router, "admin").await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = login(&router, "viewer").await;
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    (app, router, admin, viewer, viewer_id)
+}
+
+fn xmltv_time(t: i64) -> String {
+    let at = std::time::UNIX_EPOCH + Duration::from_secs(t as u64);
+    let text = humantime::format_rfc3339_seconds(at).to_string();
+    let digits: String = text.chars().filter(char::is_ascii_digit).collect();
+    format!("{digits} +0000")
+}
+
+/// Writes a playlist with two http channels and one local file entry that
+/// must be dropped, and a guide with a programme on air now.
+fn fixtures(dir: &Path, stream: &str) -> (String, String) {
+    std::fs::create_dir_all(dir).unwrap();
+    let playlist = dir.join("tv.m3u");
+    std::fs::write(
+        &playlist,
+        format!(
+            "#EXTM3U\n\
+             #EXTINF:-1 tvg-id=\"news.example\" tvg-chno=\"101\" group-title=\"News\",News One\n{stream}\n\
+             #EXTINF:-1 tvg-id=\"film.example\",Film Two\nhttps://example.invalid/film.ts\n\
+             #EXTINF:-1,Local File\nfile:///etc/passwd\n"
+        ),
+    )
+    .unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let guide = dir.join("guide.xml");
+    std::fs::write(
+        &guide,
+        format!(
+            "<?xml version=\"1.0\"?><tv>\
+             <channel id=\"news.example\"><display-name>News</display-name></channel>\
+             <programme start=\"{}\" stop=\"{}\" channel=\"news.example\"><title>Morning &amp; News</title><desc>Headlines</desc></programme>\
+             <programme start=\"{}\" stop=\"{}\" channel=\"news.example\"><title>Later</title></programme>\
+             <programme start=\"{}\" stop=\"{}\" channel=\"news.example\"><title>Long ago</title></programme>\
+             </tv>",
+            xmltv_time(now - 600),
+            xmltv_time(now + 600),
+            xmltv_time(now + 600),
+            xmltv_time(now + 4000),
+            xmltv_time(now - 90_000),
+            xmltv_time(now - 86_400),
+        ),
+    )
+    .unwrap();
+    (
+        playlist.to_string_lossy().into_owned(),
+        guide.to_string_lossy().into_owned(),
+    )
+}
+
+#[tokio::test]
+async fn tuners_channels_guide_and_access_follow_the_rules() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin, viewer, viewer_id) = setup(&root).await;
+    let (playlist, guide) = fixtures(&root.path().join("tv"), "http://127.0.0.1:9/news.ts");
+
+    // Only administrators manage tuners, and sources are validated.
+    let body = json!({"Name":"Antenna","Playlist":playlist,"Guide":guide});
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&viewer),
+        Some(body.clone()),
+    )
+    .await;
+    assert_eq!(status, 403);
+    for bad in [
+        json!({"Name":"","Playlist":playlist}),
+        json!({"Name":"x","Playlist":"relative/tv.m3u"}),
+        json!({"Name":"x","Playlist":"ftp://example.invalid/tv.m3u"}),
+        json!({"Name":"x","Playlist":playlist,"Guide":"file:///etc/passwd"}),
+        json!({"Name":"x","Playlist":playlist,"Extra":1}),
+    ] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/livetv/tuners",
+            Some(&admin),
+            Some(bad.clone()),
+        )
+        .await;
+        assert_eq!(status, 400, "{bad}: {v}");
+    }
+    // A source inside the data directory is refused at load.
+    let inside = app.config.data.join("tv.m3u");
+    std::fs::write(&inside, "#EXTM3U\n").unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Inside","Playlist":inside})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(v["channels"], 0);
+    let (_, tuners) = request(&router, "GET", "/api/v1/livetv/tuners", Some(&admin), None).await;
+    assert!(
+        tuners[0]["error"].as_str().unwrap().contains("playlist"),
+        "{tuners}"
+    );
+    let inside_id = tuners[0]["id"].as_i64().unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "DELETE",
+            &format!("/api/v1/livetv/tuners/{inside_id}"),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        200
+    );
+
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    // The file:// entry is dropped; the expired programme is not stored.
+    assert_eq!(
+        (v["channels"].as_i64(), v["programmes"].as_i64()),
+        (Some(2), Some(2)),
+        "{v}"
+    );
+    let tuner = v["id"].as_i64().unwrap();
+
+    // A viewer needs a grant; administrators always have it.
+    let (status, _) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, channels) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(channels.as_array().unwrap().len(), 2, "{channels}");
+    let news = &channels[0];
+    assert_eq!(
+        (
+            &news["name"],
+            &news["number"],
+            &news["group"],
+            &news["now"]["title"]
+        ),
+        (
+            &json!("News One"),
+            &json!("101"),
+            &json!("News"),
+            &json!("Morning & News")
+        )
+    );
+    assert_eq!(channels[1]["now"], Value::Null);
+    assert!(
+        !channels.to_string().contains("127.0.0.1"),
+        "stream addresses are not listed"
+    );
+    let channel = news["id"].as_i64().unwrap();
+
+    let grant = async |allowed: bool| {
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/users/{viewer_id}/livetv"),
+            Some(&admin),
+            Some(json!({"Allowed":allowed})),
+        )
+        .await
+        .0
+    };
+    assert_eq!(grant(true).await, 200);
+    let (status, _) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, users) = request(&router, "GET", "/api/v1/users", Some(&admin), None).await;
+    let entry = users
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|u| u["id"] == viewer_id)
+        .unwrap();
+    assert_eq!(entry["live_tv"], true);
+
+    // The guide is windowed and bounded.
+    let (status, programmes) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/livetv/guide?channel={channel}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(programmes.as_array().unwrap().len(), 2, "{programmes}");
+    assert_eq!(programmes[0]["description"], "Headlines");
+    for query in ["start=10&end=5", "start=0&end=999999999"] {
+        let (status, _) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/livetv/guide?channel={channel}&{query}"),
+            Some(&viewer),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{query}");
+    }
+    let (status, _) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/guide?channel=99999",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 404);
+
+    // A viewer who hides unrated titles is denied live TV: channels carry no
+    // ratings.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":null,"BlockUnrated":true})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, _) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, _) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/livetv/channels/{channel}/playback"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 404);
+    request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":null,"BlockUnrated":false})),
+    )
+    .await;
+
+    // Refreshing keeps channel IDs whose address is unchanged, and a source
+    // that disappears keeps the last good copy.
+    let (status, v) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/livetv/tuners/{tuner}/refresh"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, v["error"].clone()),
+        (StatusCode::OK, Value::Null),
+        "{v}"
+    );
+    let (_, again) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(again[0]["id"], channel);
+    std::fs::remove_file(&playlist).unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/livetv/tuners/{tuner}/refresh"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(v["error"].as_str().unwrap().starts_with("playlist"), "{v}");
+    assert_eq!(v["channels"], 2);
+
+    // Bad playback requests.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/channels/99999/playback",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (status, _) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/livetv/channels/{channel}/playback"),
+        Some(&viewer),
+        Some(json!({"Mode":"direct"})),
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // Removing access removes it everywhere.
+    assert_eq!(grant(false).await, 200);
+    let (status, _) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/livetv/guide?channel={channel}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 403);
+    let admin_id = request(&router, "GET", "/api/v1/me", Some(&admin), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{admin_id}/livetv"),
+        Some(&admin),
+        Some(json!({"Allowed":false})),
+    )
+    .await;
+    assert_eq!(status, 400);
+
+    // Deleting the tuner removes its channels and guide.
+    assert_eq!(
+        request(
+            &router,
+            "DELETE",
+            &format!("/api/v1/livetv/tuners/{tuner}"),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        200
+    );
+    let (_, channels) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(channels, json!([]));
+    let programmes: i64 = app
+        .db
+        .call(|c| Ok(c.query_row("SELECT count(*) FROM ovl_programmes", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(programmes, 0);
+    app.shutdown().await;
+}
+
+/// Serves `body` to every HTTP request on a local port, like an IPTV source.
+async fn serve(body: Vec<u8>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let body = Arc::new(body);
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let body = body.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    format!("http://{address}/news.ts")
+}
+
+#[tokio::test]
+#[ignore = "requires FFmpeg; run with --ignored"]
+async fn a_live_channel_plays_and_access_removal_ends_the_session() {
+    let root = TempDir::new().unwrap();
+    let source = root.path().join("source.ts");
+    let status = std::process::Command::new("ffmpeg")
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=320x240:rate=25",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440",
+            "-t",
+            "20",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "25",
+            "-c:a",
+            "aac",
+            "-f",
+            "mpegts",
+        ])
+        .arg(&source)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let url = serve(std::fs::read(&source).unwrap()).await;
+    let (app, router, admin, viewer, viewer_id) = setup(&root).await;
+    let (playlist, guide) = fixtures(&root.path().join("tv"), &url);
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Local","Playlist":playlist,"Guide":guide})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let (_, channels) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&admin),
+        None,
+    )
+    .await;
+    let channel = channels[0]["id"].as_i64().unwrap();
+    request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/livetv"),
+        Some(&admin),
+        Some(json!({"Allowed":true})),
+    )
+    .await;
+    for mode in ["remux", "transcode"] {
+        let (status, session) = request(
+            &router,
+            "POST",
+            &format!("/api/v1/livetv/channels/{channel}/playback"),
+            Some(&viewer),
+            Some(json!({"Mode":mode})),
+        )
+        .await;
+        assert_eq!(status, 201, "{session}");
+        let id = session["id"].as_str().unwrap().to_owned();
+        // One stream slot: a second session is refused.
+        let (status, _) = request(
+            &router,
+            "POST",
+            &format!("/api/v1/livetv/channels/{channel}/playback"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, 429);
+        let get = async |name: &str, token: &str| {
+            let response = router
+                .clone()
+                .oneshot(
+                    Request::get(format!("/api/v1/playback/{id}/{name}"))
+                        .header("Authorization", format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            (
+                status,
+                response.into_body().collect().await.unwrap().to_bytes(),
+            )
+        };
+        let (status, master) = get("index.m3u8", &viewer).await;
+        assert_eq!(status, 200, "{mode}: {master:?}");
+        let (status, variant) = get("v0.m3u8", &viewer).await;
+        assert_eq!(status, 200, "{mode}");
+        let variant = String::from_utf8(variant.to_vec()).unwrap();
+        let first = variant
+            .lines()
+            .find(|l| l.ends_with(".ts"))
+            .unwrap()
+            .to_owned();
+        let (status, bytes) = get(&first, &viewer).await;
+        assert_eq!(status, 200);
+        assert_eq!(bytes[0], 0x47, "{mode}: an MPEG-TS segment");
+        // Someone else cannot use the session.
+        assert_eq!(get("v0.m3u8", &admin).await.0, 404);
+        if mode == "remux" {
+            // Removing access ends the session on its next request.
+            request(
+                &router,
+                "PUT",
+                &format!("/api/v1/users/{viewer_id}/livetv"),
+                Some(&admin),
+                Some(json!({"Allowed":false})),
+            )
+            .await;
+            assert_eq!(get("v0.m3u8", &viewer).await.0, 404);
+            assert!(app.streams.lock().await[&id].cancel.is_cancelled());
+            request(
+                &router,
+                "PUT",
+                &format!("/api/v1/users/{viewer_id}/livetv"),
+                Some(&admin),
+                Some(json!({"Allowed":true})),
+            )
+            .await;
+        }
+        let (status, _) = request(
+            &router,
+            "DELETE",
+            &format!("/api/v1/playback/{id}"),
+            Some(&viewer),
+            None,
+        )
+        .await;
+        assert!(status == 200 || status == 404, "{status}");
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !app.streams.lock().await.is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the session ends and frees its slot");
+        assert!(!app.config.data.join("transcodes").join(&id).exists());
+    }
+    app.shutdown().await;
+}

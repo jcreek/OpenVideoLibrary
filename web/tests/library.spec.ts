@@ -1642,3 +1642,49 @@ test('a parental limit set in the UI hides a title rated above it',async({page,b
   if(account)await page.request.put('/api/v1/users/'+account.id+'/parental',{headers,data:{MaxAge:null,BlockUnrated:false}});
  }
 });
+
+test('an administrator adds a tuner and watches a live channel with its guide',async({page})=>{
+ test.setTimeout(120000);
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ // A local HTTP source standing in for an IPTV stream.
+ const tv=join(root,'tv');mkdirSync(tv,{recursive:true});
+ const stream=join(tv,'news.ts');
+ execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=640x360:rate=25','-f','lavfi','-i','sine=frequency=440','-t','16','-c:v','libx264','-preset','ultrafast','-g','25','-c:a','aac','-f','mpegts',stream]);
+ const {createServer}=await import('node:http');const {readFileSync}=await import('node:fs');
+ const body=readFileSync(stream);
+ const source=createServer((_req,res)=>{res.writeHead(200,{'Content-Type':'video/mp2t','Content-Length':body.length});res.end(body);});
+ await new Promise<void>(r=>source.listen(0,'127.0.0.1',()=>r()));
+ const port=(source.address() as {port:number}).port;
+ const name=`Browser news ${test.info().project.name}`;
+ writeFileSync(join(tv,'tv.m3u'),`#EXTM3U\n#EXTINF:-1 tvg-id="news" tvg-chno="7",${name}\nhttp://127.0.0.1:${port}/news.ts\n`);
+ const stamp=(t:number)=>new Date(t*1000).toISOString().replace(/[-:T]/g,'').slice(0,14)+' +0000';
+ const now=Math.floor(Date.now()/1000);
+ writeFileSync(join(tv,'guide.xml'),`<tv><programme start="${stamp(now-600)}" stop="${stamp(now+600)}" channel="news"><title>Evening bulletin</title><desc>Today's stories</desc></programme></tv>`);
+ const tunerName=`Antenna ${test.info().project.name}`;
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  // Live TV shows for administrators even before any tuner exists.
+  await page.getByRole('button',{name:'Live TV',exact:true}).click();
+  await page.getByText('Manage Live TV',{exact:true}).click();
+  await page.getByLabel('Tuner name',{exact:true}).fill(tunerName);
+  await page.getByLabel('M3U playlist',{exact:true}).fill(join(tv,'tv.m3u'));
+  await page.getByLabel('XMLTV guide',{exact:true}).fill(join(tv,'guide.xml'));
+  await page.getByRole('button',{name:'Add tuner',exact:true}).click();
+  await expect(page.getByText(`${tunerName}`,{exact:true})).toBeVisible();
+  const card=page.locator('.card').filter({has:page.getByRole('heading',{name,exact:true})});
+  await expect(card).toContainText('Now: Evening bulletin');
+  await card.click();
+  await expect(page.getByRole('heading',{name:`7 ${name}`,exact:true})).toBeVisible();
+  await expect(page.getByText("Today's stories")).toBeVisible();
+  await page.locator('.livetv video').evaluate((v:HTMLVideoElement)=>{v.muted=true;void v.play().catch(()=>{});});
+  await expect.poll(()=>page.locator('.livetv video').evaluate((v:HTMLVideoElement)=>v.currentTime),{timeout:45000}).toBeGreaterThan(0.5);
+  await page.getByRole('button',{name:'Stop live TV',exact:true}).click();
+  await expect(page.locator('.livetv video')).toHaveCount(0);
+ }finally{
+  source.close();
+  const tuners=await (await page.request.get('/api/v1/livetv/tuners')).json();
+  for(const t of tuners.filter((t:{name:string})=>t.name===tunerName))await page.request.delete('/api/v1/livetv/tuners/'+t.id,{headers});
+ }
+});

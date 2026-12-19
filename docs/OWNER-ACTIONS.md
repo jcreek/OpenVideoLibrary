@@ -21,8 +21,9 @@ accounts, keys, paths) out of this public file.
    and signing identity.
 4. **Live TV and DVR (todo §5).** Name a legal test source: an M3U/IPTV URL
    or a tuner you are licensed to use, and an XMLTV guide. Recordings also
-   need a separate writable destination. Agents can build against generated
-   local fixtures but cannot claim real-source acceptance.
+   need a separate writable destination. M3U/XMLTV Live TV is built and
+   tested against generated local fixtures; real-source acceptance, long
+   sessions and DVR remain blocked on this.
 
 ## Hardware, hosts and storage
 

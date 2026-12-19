@@ -29,6 +29,22 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/users/{id}/access", put(grants))
         .route("/users/{id}/password", post(password))
         .route("/users/{id}/parental", put(parental))
+        .route("/users/{id}/livetv", put(crate::livetv::set_access))
+        .route(
+            "/livetv/tuners",
+            get(crate::livetv::tuners).post(crate::livetv::add_tuner),
+        )
+        .route(
+            "/livetv/tuners/{id}",
+            axum::routing::delete(crate::livetv::delete_tuner),
+        )
+        .route(
+            "/livetv/tuners/{id}/refresh",
+            post(crate::livetv::refresh_tuner),
+        )
+        .route("/livetv/channels", get(crate::livetv::channels))
+        .route("/livetv/guide", get(crate::livetv::guide))
+        .route("/livetv/channels/{id}/playback", post(playback::start_live))
         .route("/items", get(items))
         .route("/series", get(series))
         .route("/music/albums", get(crate::music::albums))
@@ -221,7 +237,7 @@ async fn users(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Re
     Ok(Json(
         app.db
             .call(|c| {
-                let mut s = c.prepare("SELECT u.id,u.name,u.admin,pc.max_age,coalesce(pc.block_unrated,0) FROM users u LEFT JOIN ovl_parental pc ON pc.user_id=u.id ORDER BY u.id LIMIT 10000")?;
+                let mut s = c.prepare("SELECT u.id,u.name,u.admin,pc.max_age,coalesce(pc.block_unrated,0),EXISTS(SELECT 1 FROM ovl_livetv_access lt WHERE lt.user_id=u.id) FROM users u LEFT JOIN ovl_parental pc ON pc.user_id=u.id ORDER BY u.id LIMIT 10000")?;
                 let users = s
                     .query_map([], |r| {
                         Ok((
@@ -230,11 +246,12 @@ async fn users(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Re
                             r.get::<_, bool>(2)?,
                             r.get::<_, Option<i64>>(3)?,
                             r.get::<_, bool>(4)?,
+                            r.get::<_, bool>(5)?,
                         ))
                     })?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 let mut out = vec![];
-                for (id, name, admin, max_age, block_unrated) in users {
+                for (id, name, admin, max_age, block_unrated, live_tv) in users {
                     let mut s = c.prepare(
                         "SELECT library_id FROM access WHERE user_id=? ORDER BY library_id",
                     )?;
@@ -242,7 +259,8 @@ async fn users(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Re
                         .query_map([id], |r| r.get::<_, i64>(0))?
                         .collect::<std::result::Result<Vec<_>, _>>()?;
                     out.push(json!({"id":id,"name":name,"admin":admin,"libraries":libs,
-                        "parental":{"max_age":max_age,"block_unrated":block_unrated}}));
+                        "parental":{"max_age":max_age,"block_unrated":block_unrated},
+                        "live_tv":admin||live_tv}));
                 }
                 Ok(Value::Array(out))
             })

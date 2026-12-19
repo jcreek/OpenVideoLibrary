@@ -102,7 +102,10 @@ pub struct Playback {
 pub struct Stream {
     pub owner: i64,
     pub library: i64,
+    /// The library item, or for a live session the channel.
     pub item: i64,
+    /// A live TV session: `item` is a channel and `library` is unused.
+    pub live: bool,
     pub dir: PathBuf,
     pub cancel: CancellationToken,
     pub first_request: CancellationToken,
@@ -604,6 +607,7 @@ pub async fn start(
         owner: u.id,
         library,
         item: item_id,
+        live: false,
         dir,
         cancel: app.cancel.child_token(),
         first_request: CancellationToken::new(),
@@ -1592,26 +1596,41 @@ async fn owner(app: &Arc<App>, u: User, id: &str) -> Result<Arc<Stream>> {
     }
     Ok(st)
 }
-async fn claim(app: &Arc<App>, u: User, st: &Stream) -> Result<()> {
-    let library = match media::item(app, u, st.item).await {
-        Ok((_, library)) => library,
-        Err(error) => {
-            // An owner who can no longer see the item (grant revoked,
-            // parental limit) ends the session so FFmpeg stops and the slot is
-            // freed. A media file that is merely unreachable leaves it for the
-            // idle limit instead.
-            if error.0 == StatusCode::NOT_FOUND
-                && media::locate_item(app, u, st.item, false)
-                    .await
-                    .is_err_and(|e| e.0 == StatusCode::NOT_FOUND)
-            {
-                st.cancel.cancel();
-            }
-            return Err(error);
+/// Whether the owner may still watch a live session's channel. One that can
+/// no longer (access removed, channel gone) ends the session.
+async fn live_allowed(app: &App, u: User, st: &Stream) -> Result<()> {
+    if let Err(error) = crate::livetv::stream_url(app, u, st.item).await {
+        if error.0 == StatusCode::NOT_FOUND {
+            st.cancel.cancel();
         }
-    };
-    if library != st.library {
-        return Err(Error::new(404, "stream not found"));
+        return Err(error);
+    }
+    Ok(())
+}
+async fn claim(app: &Arc<App>, u: User, st: &Stream) -> Result<()> {
+    if st.live {
+        live_allowed(app, u, st).await?;
+    } else {
+        let library = match media::item(app, u, st.item).await {
+            Ok((_, library)) => library,
+            Err(error) => {
+                // An owner who can no longer see the item (grant revoked,
+                // parental limit) ends the session so FFmpeg stops and the
+                // slot is freed. A media file that is merely unreachable
+                // leaves it for the idle limit instead.
+                if error.0 == StatusCode::NOT_FOUND
+                    && media::locate_item(app, u, st.item, false)
+                        .await
+                        .is_err_and(|e| e.0 == StatusCode::NOT_FOUND)
+                {
+                    st.cancel.cancel();
+                }
+                return Err(error);
+            }
+        };
+        if library != st.library {
+            return Err(Error::new(404, "stream not found"));
+        }
     }
     st.first_request.cancel();
     if st.cancel.is_cancelled() {
@@ -1658,10 +1677,14 @@ pub async fn segment(
     });
     loop {
         // Recheck grants while waiting for a segment, not just at admission.
-        let (_, library) = media::item(&app, u, st.item).await?;
-        if library != st.library {
-            st.cancel.cancel();
-            return Err(Error::new(404, "stream not found"));
+        if st.live {
+            live_allowed(&app, u, &st).await?;
+        } else {
+            let (_, library) = media::item(&app, u, st.item).await?;
+            if library != st.library {
+                st.cancel.cancel();
+                return Err(Error::new(404, "stream not found"));
+            }
         }
         // An authorized request actively waiting for output is not idle.
         st.touched.store(auth::now(), Ordering::Relaxed);
@@ -1734,11 +1757,251 @@ pub async fn stop(
     if !*done.borrow() {
         let _ = done.wait_for(|v| *v).await;
     }
-    let (_, library) = media::item(&app, u, st.item).await?;
-    if library != st.library {
-        return Err(Error::new(404, "stream not found"));
+    if st.live {
+        crate::livetv::stream_url(&app, u, st.item).await?;
+    } else {
+        let (_, library) = media::item(&app, u, st.item).await?;
+        if library != st.library {
+            return Err(Error::new(404, "stream not found"));
+        }
     }
     Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct LivePlayback {
+    /// `transcode` (the default) or `remux`.
+    #[serde(default)]
+    mode: Option<String>,
+}
+
+/// Starts a live TV session for a channel. It shares the stream limit,
+/// storage reservation, quotas and idle cleanup with library playback.
+pub async fn start_live(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(channel): Path<i64>,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Value>)> {
+    let b: LivePlayback = if body.is_empty() {
+        LivePlayback::default()
+    } else {
+        auth::parse(&body)?
+    };
+    let transcode = match b.mode.as_deref() {
+        None | Some("transcode") => true,
+        Some("remux") => false,
+        Some(_) => return Err(Error::new(400, "mode must be transcode or remux")),
+    };
+    let url = crate::livetv::stream_url(&app, u, channel).await?;
+    if !crate::livetv::allowed_stream(&url) {
+        return Err(Error::new(404, "channel not found"));
+    }
+    let mut streams = app.streams.lock().await;
+    if streams.len() >= app.config.max_streams {
+        return Err(Error::new(429, "stream limit reached"));
+    }
+    let free = fs2::available_space(&app.config.data)?;
+    let reserved = (streams.len() as u64 + 1)
+        .saturating_mul(app.config.transcode_bytes)
+        .saturating_add(app.config.min_free_bytes);
+    if free < reserved {
+        return Err(Error::new(
+            507,
+            "insufficient free space for transcode reservation",
+        ));
+    }
+    let id = auth::token()?;
+    let dir = app.config.data.join("transcodes").join(&id);
+    // As in `start`: no await between creating and registering the workspace.
+    std::fs::create_dir_all(&dir)?;
+    let (done_tx, done) = watch::channel(false);
+    let stream = Arc::new(Stream {
+        owner: u.id,
+        library: 0,
+        item: channel,
+        live: true,
+        dir,
+        cancel: app.cancel.child_token(),
+        first_request: CancellationToken::new(),
+        fmp4: false,
+        audio_only: false,
+        done,
+        touched: AtomicI64::new(auth::now()),
+        finished: AtomicBool::new(false),
+        error: Mutex::new(None),
+        accelerator: Mutex::new(None),
+    });
+    streams.insert(id.clone(), stream.clone());
+    drop(streams);
+    let task_app = app.clone();
+    let session = id.clone();
+    let claimed = stream.clone();
+    app.tasks.spawn(async move {
+        let app = task_app;
+        let result = live_encode(&app, &stream, &url, transcode).await;
+        if let Err(e) = result
+            && !stream.cancel.is_cancelled()
+        {
+            *stream.error.lock().await = Some(e.1);
+        }
+        stream.finished.store(true, Ordering::Release);
+        loop {
+            tokio::select! {
+                _ = stream.cancel.cancelled() => break,
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    if auth::now() - stream.touched.load(Ordering::Relaxed) > app.config.stream_idle.as_secs() as i64 {
+                        break;
+                    }
+                }
+            }
+        }
+        stream.cancel.cancel();
+        if let Err(error) = tokio::fs::remove_dir_all(&stream.dir).await
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(%error, "session workspace not removed; maintenance will retry");
+        }
+        app.streams.lock().await.remove(&session);
+        let _ = done_tx.send(true);
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    app.tasks.spawn(async move {
+        expire_unclaimed(&claimed.cancel, &claimed.first_request, deadline).await;
+    });
+    let response = json!({"id":id,"url":format!("/api/v1/playback/{id}/index.m3u8"),"mode":if transcode {"transcode"} else {"remux"}});
+    Ok((StatusCode::CREATED, Json(response)))
+}
+
+/// Segments a live variant playlist keeps; older ones are deleted, which
+/// bounds the workspace whatever the session length.
+const LIVE_LIST_SIZE: u32 = 6;
+
+/// FFmpeg arguments for a live channel. Only network protocols may be
+/// opened, so a stream address can never read local files.
+fn live_args(url: &str, transcode: bool) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "http,https,tcp,tls,crypto",
+        "-format_whitelist",
+        "hls,mpegts,mov,aac,mp3,flv,matroska,mpegps,h264,hevc",
+        "-rw_timeout",
+        "15000000",
+        "-reconnect",
+        "1",
+        "-reconnect_streamed",
+        "1",
+        "-reconnect_delay_max",
+        "5",
+        "-i",
+        url,
+        "-map",
+        "0:v:0?",
+        "-map",
+        "0:a:0?",
+        "-sn",
+        "-dn",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect();
+    if transcode {
+        args.extend(
+            [
+                "-vf",
+                "yadif=deint=interlaced,scale=-2:'min(720,ih)'",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "veryfast",
+                "-profile:v",
+                "high",
+                "-pix_fmt",
+                "yuv420p",
+                "-b:v",
+                "3500k",
+                "-maxrate",
+                "4000k",
+                "-bufsize",
+                "8000k",
+                "-force_key_frames",
+                &format!("expr:gte(t,n_forced*{SEGMENT_SECONDS})"),
+                "-sc_threshold",
+                "0",
+            ]
+            .map(String::from),
+        );
+    } else {
+        args.extend(["-c:v", "copy"].map(String::from));
+    }
+    args.extend(
+        [
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ac",
+            "2",
+            "-f",
+            "hls",
+            "-hls_time",
+            &SEGMENT_SECONDS.to_string(),
+            "-hls_list_size",
+            &LIVE_LIST_SIZE.to_string(),
+            "-hls_flags",
+            "delete_segments+independent_segments+temp_file",
+            "-hls_segment_filename",
+            "v0-%d.ts",
+            "v0.m3u8",
+        ]
+        .map(String::from),
+    );
+    args
+}
+
+async fn live_encode(app: &Arc<App>, st: &Arc<Stream>, url: &str, transcode: bool) -> Result<()> {
+    let variants = [Rendition {
+        width: 0,
+        height: 0,
+        kbps: 0,
+    }];
+    let conversion = media::process_media(
+        app,
+        "ffmpeg",
+        live_args(url, transcode),
+        Some(st.dir.clone()),
+        CONVERSION_TIMEOUT,
+        1024,
+        st.cancel.clone(),
+        Vec::new(),
+    );
+    tokio::pin!(conversion);
+    let mut tick = tokio::time::interval(Duration::from_millis(50));
+    let mut quota = tokio::time::interval(Duration::from_secs(1));
+    let mut published = false;
+    loop {
+        tokio::select! {
+            result = &mut conversion => {
+                result?;
+                return Err(Error::new(502, "live stream ended"));
+            }
+            _ = tick.tick(), if !published => {
+                published = publish(&st.dir, &variants, false).await;
+            }
+            _ = quota.tick() => {
+                if let Err(error) = check_conversion_quota(app, st).await {
+                    st.cancel.cancel();
+                    let _ = conversion.await;
+                    return Err(error);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1819,5 +2082,22 @@ mod playlist_tests {
         .unwrap();
         assert!(playlist_complete(dir, "index.m3u8").await);
         assert!(!playlist_complete(dir, "v2.m3u8").await, "missing playlist");
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    #[test]
+    fn live_arguments_only_open_network_protocols() {
+        let args = super::live_args("https://example.invalid/a.m3u8", false);
+        let at = |flag: &str| args[args.iter().position(|a| a == flag).unwrap() + 1].clone();
+        assert_eq!(at("-protocol_whitelist"), "http,https,tcp,tls,crypto");
+        assert!(!at("-protocol_whitelist").contains("file"));
+        assert_eq!(at("-i"), "https://example.invalid/a.m3u8");
+        assert_eq!(at("-c:v"), "copy");
+        assert_eq!(args.last().unwrap(), "v0.m3u8");
+        assert!(at("-hls_flags").contains("delete_segments"));
+        let transcode = super::live_args("http://example.invalid/", true);
+        assert!(transcode.iter().any(|a| a == "libx264"));
     }
 }
