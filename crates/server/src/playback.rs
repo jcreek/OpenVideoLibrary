@@ -575,6 +575,7 @@ pub async fn start(
         ));
     }
     if b.mode == "direct" {
+        crate::activity::record_play(&app, u.id, item_id, false, "direct");
         return Ok((
             StatusCode::OK,
             Json(
@@ -626,7 +627,7 @@ pub async fn start(
     });
     streams.insert(id.clone(), stream.clone());
     drop(streams);
-    crate::activity::record(&app, &stream).await;
+    crate::activity::record_play(&app, u.id, item_id, false, &b.mode);
     let (mode, mut start, keyframe) = (b.mode.clone(), b.start, b.keyframe);
     let origin = info
         .format
@@ -1843,7 +1844,7 @@ pub async fn start_live(
     });
     streams.insert(id.clone(), stream.clone());
     drop(streams);
-    crate::activity::record(&app, &stream).await;
+    crate::activity::record_play(&app, u.id, stream.item, true, &stream.mode);
     let task_app = app.clone();
     let session = id.clone();
     let claimed = stream.clone();

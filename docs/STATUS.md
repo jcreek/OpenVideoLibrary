@@ -45,9 +45,11 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
 - Personal collections, ordered playlists, persistent queue cursors, revision
   conflicts, atomic cursor-only updates, account ownership and current-access filtering; Svelte create/add/
   remove/reorder/resume controls and automatic next-item queue playback.
-- An administrator Activity view: who is playing what, with a stop action;
-  plays per account over 30 days; recent plays (kept 90 days, at most
-  100,000); and the state of the library scan, Live TV refresh and cleanup.
+- An administrator Activity view: the sessions the server runs (remux,
+  transcode, Live TV; direct play has none), with a stop action; plays per
+  account over 30 days, including direct play; recent plays (kept 90 days,
+  at most 100,000); and the state of the library scan, Live TV refresh and
+  cleanup.
 - Collections and playlists their owner shares read-only with every account,
   and smart collections saved from the library's filters (search, library,
   series, favourites, continue playing) and run for each reader. Both show

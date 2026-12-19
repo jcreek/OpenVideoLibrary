@@ -4,7 +4,6 @@ use crate::{
     App,
     auth::{self, User},
     error::{Error, Result},
-    playback::Stream,
 };
 use axum::{
     Extension, Json,
@@ -22,6 +21,11 @@ pub const HISTORY_ROWS: i64 = 100_000;
 const RECENT: i64 = 100;
 /// The window per-account totals cover.
 const TOTALS_DAYS: i64 = 30;
+/// How long an administrator's stop waits for the session to be reaped.
+const STOP_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+/// How long per-account totals are reused; computing them reads up to a
+/// month of history on the single database thread.
+const TOTALS_CACHE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A readable title for a library item or a live channel.
 fn title(c: &rusqlite::Connection, live: bool, item: i64) -> rusqlite::Result<String> {
@@ -35,13 +39,39 @@ fn title(c: &rusqlite::Connection, live: bool, item: i64) -> rusqlite::Result<St
         .unwrap_or_default())
 }
 
-/// Records a started session. A failure is logged and never stops playback.
-pub async fn record(app: &Arc<App>, stream: &Stream) {
-    let (user, item, live, started) = (stream.owner, stream.item, stream.live, stream.started);
-    let mode: String = stream.mode.chars().take(32).collect();
+/// Starts of the same title by the same account this close together, such as
+/// seeks or track changes that restart a session, count as one play.
+pub const REPEAT_WINDOW: i64 = 600;
+
+/// Records a play in the background, so playback never waits for the
+/// database and a dropped request cannot strand a registered session.
+pub fn record_play(app: &Arc<App>, user: i64, item: i64, live: bool, mode: &str) {
+    let task = app.clone();
+    let mode = mode.to_owned();
+    app.tasks.spawn(async move {
+        tokio::select! {
+            _ = task.cancel.cancelled() => {}
+            () = record(&task, user, item, live, &mode, auth::now()) => {}
+        }
+    });
+}
+
+/// Records a play unless the account started the same title within
+/// [`REPEAT_WINDOW`]. A failure is logged and never stops playback.
+pub async fn record(app: &Arc<App>, user: i64, item: i64, live: bool, mode: &str, started: i64) {
+    let mode: String = mode.chars().take(32).collect();
     let result = app
         .db
         .call(move |c| {
+            let column = if live { "channel_id" } else { "item_id" };
+            let repeat: bool = c.query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM ovl_playback_history WHERE started BETWEEN ? AND ? AND user_id=? AND {column}=?)"),
+                params![started - REPEAT_WINDOW, started, user, item],
+                |r| r.get(0),
+            )?;
+            if repeat {
+                return Ok(());
+            }
             let title = title(c, live, item)?;
             c.execute(
                 "INSERT INTO ovl_playback_history(user_id,item_id,channel_id,title,live,mode,started) VALUES(?,?,?,?,?,?,?)",
@@ -74,7 +104,7 @@ pub async fn activity(
     Extension(u): Extension<User>,
 ) -> Result<Json<Value>> {
     auth::admin(u)?;
-    let streams: Vec<(String, Arc<Stream>)> = app
+    let streams: Vec<(String, Arc<crate::playback::Stream>)> = app
         .streams
         .lock()
         .await
@@ -100,7 +130,15 @@ pub async fn activity(
     let scanning = app.scans.available_permits() == 0;
     let last_scan = app.last_scan.load(Ordering::Relaxed);
     let scan_interval = app.config.scan_interval.as_secs();
-    let out = app
+    let cached = app
+        .activity_totals
+        .lock()
+        .expect("totals cache")
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < TOTALS_CACHE)
+        .map(|(_, totals)| totals.clone());
+    let fresh = cached.is_none();
+    let mut out = app
         .db
         .call(move |c| {
             let mut current = Vec::with_capacity(sessions.len());
@@ -120,12 +158,15 @@ pub async fn activity(
                     Ok(json!({"started": r.get::<_, i64>(0)?, "user": r.get::<_, String>(1)?, "title": r.get::<_, String>(2)?, "live": r.get::<_, bool>(3)?, "mode": r.get::<_, String>(4)?}))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            let totals = c
+            let totals = match cached {
+                Some(totals) => totals,
+                None => Value::Array(c
                 .prepare("SELECT u.name,count(*),max(h.started) FROM ovl_playback_history h JOIN users u ON u.id=h.user_id WHERE h.started>=? GROUP BY h.user_id ORDER BY count(*) DESC,u.name LIMIT ?")?
                 .query_map(params![auth::now() - TOTALS_DAYS * 86400, RECENT], |r| {
                     Ok(json!({"user": r.get::<_, String>(0)?, "plays": r.get::<_, i64>(1)?, "last": r.get::<_, i64>(2)?}))
                 })?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
+                .collect::<rusqlite::Result<Vec<_>>>()?),
+            };
             let tuners = c
                 .prepare("SELECT name,refreshed,error FROM ovl_tuners ORDER BY id LIMIT 50")?
                 .query_map([], |r| {
@@ -146,6 +187,11 @@ pub async fn activity(
             }))
         })
         .await?;
+    if fresh {
+        *app.activity_totals.lock().expect("totals cache") =
+            Some((std::time::Instant::now(), out["totals"].clone()));
+    }
+    out["totals_cached_seconds"] = TOTALS_CACHE.as_secs().into();
     Ok(Json(out))
 }
 
@@ -166,9 +212,18 @@ pub async fn stop_session(
         .ok_or_else(|| Error::new(404, "stream not found"))?;
     let mut done = stream.done.clone();
     stream.cancel.cancel();
-    if !*done.borrow() {
-        let _ = done.wait_for(|v| *v).await;
-    }
     tracing::info!(session = %id, by = u.id, "administrator stopped a playback session");
+    // Bounded: cleanup that stalls (a slow workspace removal) is reported
+    // rather than holding the request open.
+    if !*done.borrow()
+        && tokio::time::timeout(STOP_WAIT, done.wait_for(|v| *v))
+            .await
+            .is_err()
+    {
+        return Err(Error::new(
+            504,
+            "stop requested; the session is still being cleaned up",
+        ));
+    }
     Ok(Json(json!({"ok": true})))
 }

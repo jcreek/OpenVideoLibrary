@@ -2389,6 +2389,16 @@
           },
           "403": {
             "description": "Insufficient access"
+          },
+          "503": {
+            "description": "Database busy or stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -2435,6 +2445,26 @@
           },
           "404": {
             "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database busy or stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Stop requested, but the session was still being cleaned up after 30 seconds",
             "content": {
               "application/json": {
                 "schema": {
@@ -3358,7 +3388,8 @@
             "description": "The library item, or for a live session the channel."
           },
           "title": {
-            "type": "string"
+            "type": "string",
+            "description": "Empty when the item or channel no longer exists."
           },
           "live": {
             "type": "boolean"
@@ -3402,7 +3433,8 @@
           "error",
           "accelerator"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "description": "A session the server runs: remux, transcode or Live TV. Direct play has none."
       },
       "PlaybackEvent": {
         "type": "object",
@@ -3415,7 +3447,7 @@
           },
           "title": {
             "type": "string",
-            "description": "The title when playback started."
+            "description": "The title when playback started; empty if it could not be read."
           },
           "live": {
             "type": "boolean"
@@ -3524,7 +3556,7 @@
           "history": {
             "type": "array",
             "maxItems": 100,
-            "description": "The most recent started sessions, newest first. Rows older than retention_days, or beyond the newest 100,000, are removed.",
+            "description": "The most recent plays, newest first, including direct play. Rows older than retention_days, or beyond the newest 100,000, are removed.",
             "items": {
               "$ref": "#/components/schemas/PlaybackEvent"
             }
@@ -3532,7 +3564,7 @@
           "totals": {
             "type": "array",
             "maxItems": 100,
-            "description": "Sessions started per account in the last totals_days days.",
+            "description": "Plays per account in the last totals_days days. A play is a title an account started, including direct play; starting it again within 10 minutes is the same play.",
             "items": {
               "$ref": "#/components/schemas/PlaybackTotal"
             }
@@ -3548,6 +3580,10 @@
             "items": {
               "$ref": "#/components/schemas/ScheduledTask"
             }
+          },
+          "totals_cached_seconds": {
+            "type": "integer",
+            "description": "Totals are reused for up to this long."
           }
         },
         "required": [
@@ -3556,7 +3592,8 @@
           "totals",
           "totals_days",
           "retention_days",
-          "tasks"
+          "tasks",
+          "totals_cached_seconds"
         ],
         "additionalProperties": false
       },

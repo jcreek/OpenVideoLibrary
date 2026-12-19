@@ -119,6 +119,9 @@ pub struct App {
     pub watch_reconciles: std::sync::atomic::AtomicUsize,
     #[doc(hidden)]
     pub watch_full_scans: std::sync::atomic::AtomicUsize,
+    /// Per-account play totals and when they were computed.
+    #[doc(hidden)]
+    pub activity_totals: std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>,
     /// When the last library scan finished, for the administrator dashboard.
     pub last_scan: std::sync::atomic::AtomicI64,
     /// One Live TV tuner refresh at a time.
@@ -203,6 +206,7 @@ impl App {
             watch_full_scans: std::sync::atomic::AtomicUsize::new(0),
             livetv_refresh: Semaphore::new(1),
             last_scan: std::sync::atomic::AtomicI64::new(0),
+            activity_totals: std::sync::Mutex::new(None),
             _lock: lock,
         }))
     }

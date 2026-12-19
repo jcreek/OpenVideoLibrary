@@ -190,7 +190,8 @@ Audit the complete inventory against the pinned release before claiming parity.
   read-only with every account and smart collections from library filters,
   each run under the reader's access (API and browser tests; see
   VALIDATION). Sharing with chosen accounts is not implemented.
-- [x] Administrator Activity view: sessions playing now with a stop action,
+- [x] Administrator Activity view: server sessions with a stop action, plays
+  including direct play,
   playback history with bounded retention, per-account totals and the state
   of scheduled work (API and browser tests; see VALIDATION).
 - [ ] Configurable task schedules, notifications (email, push, webhooks) and

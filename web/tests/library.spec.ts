@@ -1807,7 +1807,7 @@ test('an administrator sees what is playing and stops it from Activity',async({p
  try{
   await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
   await page.getByRole('button',{name:'Activity',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'Playing now'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Server sessions'})).toBeVisible();
   const title=`Example S01E01 · ${item.title}`;
   const stop=page.getByRole('button',{name:`Stop ${title} for ${username}`,exact:true});
   await expect(stop).toBeVisible();

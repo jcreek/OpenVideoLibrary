@@ -3102,40 +3102,69 @@ cost of opening a smart collection beyond that of the equivalent
 ## Administrator activity: sessions, playback history and scheduled work — 2026-12-19
 
 `GET /admin/activity` (administrators only; others get 403) returns:
-- **sessions:** every playback session, with its account, title (a channel
-  for Live TV), mode, start, last request, encoder state and accelerator;
-- **history:** the 100 most recently started sessions;
-- **totals:** sessions started per account over the last 30 days;
-- **tasks:** the library scan (running, interval, last finish), the Live TV
-  refresh (interval and each tuner's last refresh and error) and the
-  per-minute expiry and cleanup.
+- **sessions:** every session the server runs (remux, transcode and Live
+  TV), with its account, title (a channel for Live TV), mode, start, last
+  request, encoder state and accelerator. Direct play sends the file as it
+  is and has no server session, so it is not listed; the UI says so;
+- **history:** the 100 most recent plays;
+- **totals:** plays per account over the last 30 days, reused for up to 60
+  seconds;
+- **tasks:** the library scan (running, interval, and when the last full
+  scan finished; watched reconciles are not counted), the Live TV refresh
+  (interval and each tuner's last refresh and error) and the per-minute
+  expiry and cleanup.
+
+A play is a title an account started, by any mode including direct play.
+Starting the same title again within 10 minutes, as a seek or a track
+change does in remux and transcode, is the same play. Each play adds one row
+to `ovl_playback_history`: account, item or channel ID, a title snapshot,
+mode, whether it is live, and the start time. Plays are recorded by a
+tracked background task: playback start never waits for the database, so a
+request dropped during start cannot leave a registered session behind (the
+review found this in the first version, where start awaited the record). A
+recording failure is logged and never affects playback. The per-minute
+maintenance removes rows older than 90 days and all but the newest 100,000.
+Only administrators can read the history; accounts cannot see their own.
+Titles stay in the history after an account loses access to them. The table
+is additive and its rows go with their account. `user_version` stays 2.
 
 `DELETE /admin/sessions/{id}` stops any session, cancels its FFmpeg process
-and answers once the process has been reaped, like the owner's own stop. An
-unknown session gets 404. The stop is logged with the administrator's ID.
+and answers once the process has been reaped. If cleanup takes over 30
+seconds it answers 504; the stop has still been requested. An unknown
+session gets 404. The stop is logged with the administrator's ID.
 
-Each started session, library or Live TV, adds one row to
-`ovl_playback_history`: account, item or channel ID, a title snapshot, mode,
-whether it is live, and the start time. Recording happens after the session
-is registered; a failure is logged and never stops playback. The per-minute
-maintenance removes rows older than 90 days and all but the newest 100,000.
-Only administrators can read the history; accounts cannot see their own. The
-table is additive and its rows go with their account. `user_version` stays 2.
+The web UI has an Activity section for administrators, without the library
+filters. It reloads every 15 seconds and ignores responses that a newer load
+has replaced. It stops polling when left, or after a 403 when the account is
+no longer an administrator. Each session has a "Stop <title> for <account>"
+button, disabled while its stop is in progress.
 
-The web UI has an Activity section for administrators. It reloads every 15
-seconds, ignores responses that a newer load has replaced, and stops polling
-when left. Each session has a "Stop <title> for <account>" button.
+Cost, measured on an Apple M4 with Python's SQLite 3.54, not the server's
+bundled SQLite, and not on the N100:
+- the two retention deletes at the 100,000-row cap with nothing to remove:
+  median 0.39 ms (0.36–0.41 ms over 20 runs). The row cap walks the primary
+  key with an `OFFSET`, so its cost grows with the cap;
+- the reviewer measured the totals query over 100,000 rows across 30 days
+  and 50 accounts: median 20.8 ms (19.8–22.6 ms over 20 runs). It holds the
+  single database thread for that long, so it is cached for 60 seconds.
+  The N100 is likely several times slower.
 
 Tests:
 - `administrators_see_and_stop_sessions_and_history_is_bounded`:
   - non-administrators get 403 for the dashboard and the stop, and
     unauthenticated requests 401, with the session left running;
-  - the session, its history entry, the 30-day total and the task list are
-    reported, including the last scan's finish time;
+  - a restart within 10 minutes is merged, an earlier start is a new play,
+    and each account's plays are separate;
+  - a play 31 days old is in the history but not the totals, and totals are
+    ordered by plays, then name;
+  - recording returns at once while the database thread is held, and the
+    play lands once it is released;
+  - the session, the history, the totals and the task list are reported,
+    including the last scan's finish time;
   - the stop removes the session after its task has reaped it, and a second
     stop gets 404;
   - retention removes a row older than 90 days and keeps exactly the newest
-    100,000 of 100,011 rows.
+    100,000 of 100,011 rows (the same newest and oldest IDs).
 - `a_live_channel_plays_and_access_removal_ends_the_session` (ignored; needs
   FFmpeg) checks that a real live session appears with its channel name and
   mode, and in the history.
@@ -3144,9 +3173,7 @@ Tests:
   history entry, and stopping it from the page ends it (its playlist then
   answers 404). It passes in Chromium, Firefox and Playwright WebKit.
 
-Retention cost: with 100,000 rows and nothing to remove, the two retention
-deletes took a median of 0.39 ms (0.36–0.41 ms over 20 runs) on an Apple
-M4 with Python's SQLite 3.54, not the server's bundled SQLite. That is the
-per-minute steady state at the cap. The row cap walks the primary key with
-an `OFFSET`, so its cost grows with the cap. Not measured on the N100. Not implemented: configurable schedules, notifications, report export,
-and history for each account to see its own.
+Not tested: that the maintenance loop calls the retention (it runs inside
+the existing per-minute database call). Not implemented: configurable
+schedules, notifications, report export, and history for each account to
+see its own.

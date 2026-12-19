@@ -9733,7 +9733,58 @@ async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
         .lock()
         .await
         .insert(stream_id.clone(), stream.clone());
-    ovl_server::activity::record(&app, &stream).await;
+    let now = stream.started;
+    let repeat = ovl_server::activity::REPEAT_WINDOW;
+    ovl_server::activity::record(&app, 1, id, false, "remux", now).await;
+    // A restart of the same title soon after (a seek) is the same play; an
+    // earlier one is another. Another account's plays are its own.
+    ovl_server::activity::record(&app, 1, id, false, "transcode", now + 60).await;
+    ovl_server::activity::record(&app, 1, id, false, "remux", now - 2 * repeat).await;
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    for _ in 0..3 {
+        ovl_server::activity::record(&app, viewer_id, id, false, "direct", now - 3 * repeat).await;
+    }
+    // Outside the 30-day totals, inside the 90-day history.
+    ovl_server::activity::record(&app, viewer_id, id, false, "direct", now - 31 * 86400).await;
+    // Recording never waits for a busy database: it returns at once and the
+    // play lands once the database is free.
+    let (hold, release) = std::sync::mpsc::channel::<()>();
+    let db = app.clone();
+    let busy = tokio::spawn(async move {
+        db.db
+            .call(move |_| {
+                let _ = release.recv();
+                Ok(())
+            })
+            .await
+    });
+    ovl_server::activity::record_play(&app, viewer_id, id, false, "direct");
+    hold.send(()).unwrap();
+    busy.await.unwrap().unwrap();
+    let plays = async || {
+        app.db
+            .call(|c| {
+                Ok(
+                    c.query_row("SELECT count(*) FROM ovl_playback_history", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap()
+    };
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while plays().await < 5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the background play is recorded");
+    assert_eq!(plays().await, 5, "repeats within the window are merged");
     app.tasks.spawn({
         let app = app.clone();
         let stream_id = stream_id.clone();
@@ -9790,12 +9841,28 @@ async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
         )
     );
     assert_eq!(current["title"], "Example S01E01 · Example");
-    assert_eq!(v["history"][0]["title"], "Example S01E01 · Example");
-    assert_eq!(v["history"][0]["user"], "admin");
+    let history: Vec<(String, String)> = v["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            (
+                h["user"].as_str().unwrap().into(),
+                h["mode"].as_str().unwrap().into(),
+            )
+        })
+        .collect();
+    assert_eq!(history.len(), 5, "{history:?}");
+    assert_eq!(history[0], ("viewer".into(), "direct".into()));
+    assert_eq!(history[4], ("admin".into(), "remux".into()));
+    assert_eq!(v["history"][4]["title"], "Example S01E01 · Example");
+    // Most plays first, ties by name; the 31-day-old play is not counted.
+    assert_eq!(v["totals"][0], json!({"user":"admin","plays":2,"last":now}));
     assert_eq!(
-        v["totals"][0],
-        json!({"user":"admin","plays":1,"last":current["started"]})
+        (&v["totals"][1]["user"], &v["totals"][1]["plays"]),
+        (&json!("viewer"), &json!(2))
     );
+    assert_eq!(v["totals"].as_array().unwrap().len(), 2);
     let tasks: Vec<&str> = v["tasks"]
         .as_array()
         .unwrap()
@@ -9841,21 +9908,31 @@ async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
         })
         .await
         .unwrap();
-    let (count, old, newest) = app
+    let (before, count, old, newest, oldest) = app
         .db
         .call(|c| {
+            let before: i64 =
+                c.query_row("SELECT max(id) FROM ovl_playback_history", [], |r| r.get(0))?;
             ovl_server::activity::prune(c)?;
             Ok(c.query_row(
-                "SELECT count(*),sum(title='old'),max(id)=(SELECT max(id) FROM ovl_playback_history) FROM ovl_playback_history",
-                [],
-                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)),
+                "SELECT ?,count(*),sum(title='old'),max(id),min(id) FROM ovl_playback_history",
+                [before],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                        r.get::<_, i64>(4)?,
+                    ))
+                },
             )?)
         })
         .await
         .unwrap();
-    assert_eq!(
-        (count, old, newest),
-        (ovl_server::activity::HISTORY_ROWS, 0, true)
-    );
+    let cap = ovl_server::activity::HISTORY_ROWS;
+    assert_eq!((count, old), (cap, 0));
+    // Exactly the newest rows survive.
+    assert_eq!((newest, oldest), (before, before - cap + 1));
     app.shutdown().await;
 }
