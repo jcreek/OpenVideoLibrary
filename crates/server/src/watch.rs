@@ -172,17 +172,20 @@ fn classify(event: &Event) -> Change {
     }
 }
 
-/// The path to rescan for a changed file. A sidecar NFO changes its media
-/// file's title and rating, so its directory is rescanned.
-fn sidecar_owner(path: PathBuf) -> PathBuf {
+/// The paths to rescan for a changed file. A sidecar NFO sets its media
+/// file's rating, so each media file it could belong to is rescanned. Paths
+/// that do not exist are skipped by the partial scan, so nothing is read here.
+fn rescan_paths(path: PathBuf) -> Vec<PathBuf> {
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("nfo"))
-        && let Some(parent) = path.parent()
     {
-        return parent.to_owned();
+        return crate::scan::VIDEO_EXTENSIONS
+            .iter()
+            .map(|ext| path.with_extension(ext))
+            .collect();
     }
-    path
+    vec![path]
 }
 
 /// The wait before retrying a root after `failures` consecutive failures.
@@ -307,7 +310,7 @@ pub fn start(app: Arc<App>) {
                                     pending.entry(id).or_default().everything(now);
                                 }
                             },
-                            Change::Path => for path in event.paths.into_iter().map(sidecar_owner) {
+                            Change::Path => for path in event.paths.into_iter().flat_map(rescan_paths) {
                                 if let Some((id, w)) = owner(&watched, &path) {
                                     let entry = pending.entry(id).or_default();
                                     if path == w.root { entry.everything(now) } else { entry.add(path, now) }
@@ -562,14 +565,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_changed_nfo_rescans_its_directory() {
-        assert_eq!(
-            super::sidecar_owner("/lib/a/Film.NFO".into()),
-            PathBuf::from("/lib/a")
+    fn a_changed_nfo_rescans_its_media_siblings() {
+        let paths = super::rescan_paths("/lib/a/Film.NFO".into());
+        assert!(paths.contains(&PathBuf::from("/lib/a/Film.mkv")));
+        assert!(paths.contains(&PathBuf::from("/lib/a/Film.mp4")));
+        assert!(
+            paths
+                .iter()
+                .all(|p| p.parent() == Some(std::path::Path::new("/lib/a")))
         );
         assert_eq!(
-            super::sidecar_owner("/lib/a/Film.mkv".into()),
-            PathBuf::from("/lib/a/Film.mkv")
+            super::rescan_paths("/lib/a/Film.mkv".into()),
+            vec![PathBuf::from("/lib/a/Film.mkv")]
         );
     }
     #[test]

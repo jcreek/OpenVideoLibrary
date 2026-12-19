@@ -2639,25 +2639,36 @@ and case are accepted, and of `US:R / GB:18` the first label is used.
 A label that is present but unrecognised is stored with no age. It is hidden
 from every viewer with a limit, whatever their unrated setting, because it is
 never assumed safe. A title with no label at all follows the viewer's "hide
-unrated" setting. Labels with control characters are refused (400) or, from
-an NFO, ignored.
+unrated" setting. Labels with control characters are refused (400); from an
+NFO they are treated as unusable (below). An MPA reason ("Rated R for
+violence") is read by its rating. A label over 32 characters is stored
+truncated, with its age read from the full text.
 
 A manual rating is never replaced by an NFO's. The NFO's label is kept beside
 it, so clearing the manual rating applies the NFO's at once, and the
 response reports the resulting rating and its source. The metadata form
-shows only a manual rating as the field's value, with the NFO's as a
-placeholder, and sends the rating only when the field changed. A title-only
+shows only a manual rating as the field's value. When the NFO supplies the
+rating it is shown as the placeholder; under a manual rating the NFO's label
+is not shown. The form sends the rating only when the field changed. A title-only
 edit therefore no longer turns an NFO rating into a manual one.
 
 An NFO with no `<mpaa>`, an empty one, or no NFO at all removes the NFO's
-rating. An NFO that cannot be used keeps the last rating instead of failing
-open. That covers an unreadable file, a symlink, an oversized file, broken
-XML, an unresolvable entity and a label that cannot be stored. A rating that
-still fails to store is logged and skipped, never a reason to stop the scan.
-The first of several `<mpaa>` elements is used, and a repeat no longer
-breaks the title and plot import. The filesystem watcher rescans the
-directory of a changed `.nfo`, so rating edits apply without waiting for the
-next interval scan.
+rating. An NFO that cannot be used never fails open. That covers an
+unreadable or non-UTF-8 file, a symlink, an oversized file, an empty or
+truncated file (elements left open), broken XML, an unresolvable entity and a
+label with control characters. Such an NFO keeps an item's existing rating.
+An item with no rating yet is stored as `Unrecognised` with no age, which
+hides it from every limited viewer until a usable NFO or a manual rating
+replaces it.
+
+A rating that a constraint refuses is logged and skipped, never a reason to
+stop the scan. Other database errors still fail that file, as before. The
+first of several `<mpaa>` elements is used, and a repeat no longer breaks
+the title and plot import of a new item. A changed `.nfo` makes the
+filesystem watcher rescan the media files beside it, so rating edits apply
+without waiting for the next interval scan. Scans never rewrite a known
+item's title or plot. Databases created by the first ratings build gain the
+NFO label columns at startup.
 
 An administrator sets a viewer's limit with `PUT /users/{id}/parental`. It is
 a maximum age, optionally hiding unrated titles, or either one alone. A limit
@@ -2675,8 +2686,8 @@ Both tables are additive `ovl_` tables, so the v2 schema and backups are
 unchanged. `scripts/backup.py` copies them with the rest of the database.
 Rollback caveat: an older binary run against this data ignores
 `ovl_parental`, so limited viewers become unrestricted until this version is
-restored. Reapply limits before handing devices back to limited viewers after
-any rollback.
+restored. The stored limits survive, so verify them after any rollback
+rather than assuming they were enforced.
 
 A segment re-check that finds the item hidden (a parental limit or a revoked
 grant) cancels the session, so FFmpeg stops and the slot is freed rather than

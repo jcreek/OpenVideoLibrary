@@ -8760,3 +8760,141 @@ async fn nfo_ratings_follow_the_nfo_but_never_replace_a_manual_rating() {
     assert_eq!(age, None);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn new_titles_with_unusable_nfo_ratings_are_hidden_from_limited_viewers() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("new");
+    std::fs::create_dir_all(&media).unwrap();
+    for (name, nfo) in [
+        (
+            "Reasoned",
+            "<movie><mpaa>Rated PG-13 for intense sequences of action violence</mpaa></movie>"
+                .to_owned(),
+        ),
+        ("Nul", "<movie><mpaa>\0R</mpaa></movie>".to_owned()),
+        ("Cut", "<movie><title>Cut</title><mpaa>R".to_owned()),
+        ("Empty", String::new()),
+        (
+            "Repeated",
+            "<movie><title>Repeated Title</title><mpaa>R</mpaa><mpaa>G</mpaa></movie>".to_owned(),
+        ),
+        ("Plain", "<movie><title>Plain</title></movie>".to_owned()),
+    ] {
+        std::fs::write(media.join(format!("{name}.mkv")), b"film").unwrap();
+        std::fs::write(media.join(format!("{name}.nfo")), nfo).unwrap();
+    }
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"New","Path":media,"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let library = v["id"].as_i64().unwrap();
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let rating = |title: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap_or_else(|| panic!("{title}: {items}"))["official_rating"]
+            .clone()
+    };
+    assert_eq!(rating("Reasoned"), "Rated PG-13 for intense sequence");
+    for title in ["Nul", "Cut", "Empty"] {
+        assert_eq!(rating(title), "Unrecognised", "{title}");
+    }
+    assert_eq!(rating("Repeated Title"), "R");
+    assert_eq!(rating("Plain"), Value::Null);
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"teen","Password":"test-password-123","Libraries":[library]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let teen = account(&router, "teen").await;
+    let teen_id = request(&router, "GET", "/api/v1/me", Some(&teen), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{teen_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, visible) = request(&router, "GET", "/api/v1/items", Some(&teen), None).await;
+    let mut titles: Vec<&str> = visible
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    titles.sort();
+    assert_eq!(titles, ["Plain", "Reasoned"]);
+    // A usable NFO later replaces the placeholder.
+    std::fs::write(media.join("Cut.nfo"), "<movie><mpaa>PG</mpaa></movie>").unwrap();
+    scan_and_wait(&app).await;
+    let (_, visible) = request(&router, "GET", "/api/v1/items", Some(&teen), None).await;
+    assert!(visible.to_string().contains("\"Cut\""), "{visible}");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_ratings_table_from_the_first_ratings_build_gains_the_nfo_columns() {
+    let root = TempDir::new().unwrap();
+    let data = root.path().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    // The first build's shape, with a stored rating.
+    {
+        let app = App::open(config(root.path())).unwrap();
+        app.shutdown().await;
+        drop(app);
+    }
+    {
+        let c = rusqlite::Connection::open(data.join("library.db")).unwrap();
+        c.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             DROP TABLE ovl_item_ratings;
+             CREATE TABLE ovl_item_ratings (
+              item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+              label TEXT NOT NULL CHECK(length(label) BETWEEN 1 AND 32),
+              age INTEGER CHECK(age BETWEEN 0 AND 21),
+              source TEXT NOT NULL CHECK(source IN ('nfo','manual')));
+             INSERT INTO items(id,title) VALUES(1,'Old');
+             INSERT INTO ovl_item_ratings VALUES(1,'R',17,'nfo');",
+        )
+        .unwrap();
+    }
+    let app = App::open(config(root.path())).unwrap();
+    let row: (String, Option<String>, i64) = app
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT label,nfo_label,(SELECT user_version FROM pragma_user_version) FROM ovl_item_ratings WHERE item_id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(row, ("R".to_owned(), None, 2));
+    app.shutdown().await;
+    drop(app);
+    // Opening again finds the columns and changes nothing.
+    let app = App::open(config(root.path())).unwrap();
+    app.shutdown().await;
+}

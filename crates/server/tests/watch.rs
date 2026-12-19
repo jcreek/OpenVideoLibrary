@@ -263,3 +263,36 @@ async fn a_directory_symlink_out_of_the_root_is_not_watched() {
     assert!(!indexed(&app, &media.join("linked/Outside.S01E01.mkv")).await);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn an_edited_nfo_alone_updates_the_rating() {
+    let root = TempDir::new().unwrap();
+    let (app, media) = watched_library(&root).await;
+    let film = media.join("Film.mkv");
+    std::fs::write(media.join("Film.nfo"), "<movie><mpaa>G</mpaa></movie>").unwrap();
+    std::fs::write(&film, b"film").unwrap();
+    let rating = async || -> Option<String> {
+        app.db
+            .call(|c| {
+                Ok(c.query_row(
+                    "SELECT r.label FROM ovl_item_ratings r JOIN media_files f ON f.item_id=r.item_id WHERE f.path LIKE '%Film.mkv'",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok())
+            })
+            .await
+            .unwrap()
+    };
+    wait_for("the first rating", async || {
+        rating().await.as_deref() == Some("G")
+    })
+    .await;
+    // Only the NFO changes; the media file is untouched.
+    std::fs::write(media.join("Film.nfo"), "<movie><mpaa>R</mpaa></movie>").unwrap();
+    wait_for("the edited rating", async || {
+        rating().await.as_deref() == Some("R")
+    })
+    .await;
+    app.shutdown().await;
+}

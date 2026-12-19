@@ -22,14 +22,22 @@ struct Found {
     size: i64,
     rating: NfoRating,
 }
+/// Video file extensions a library indexes.
+pub(crate) const VIDEO_EXTENSIONS: &[&str] = &["mkv", "mp4", "m4v", "avi", "mov", "ts", "webm"];
+/// Stored for an NFO whose rating cannot be read. It has no age, so every
+/// limited viewer is denied the title rather than it counting as unrated.
+const UNREADABLE_RATING: &str = "Unrecognised";
 /// What a sidecar NFO says about the official rating.
 #[derive(Debug, PartialEq, Eq)]
 enum NfoRating {
     /// No NFO, or one with no or an empty `<mpaa>`: an NFO rating is removed.
     Absent,
-    Label(String),
-    /// The NFO could not be read or parsed, or its label cannot be stored:
-    /// the existing rating is kept rather than failing open.
+    /// A label to store, with its age read from the full text (a label over
+    /// [`crate::ratings::MAX_LABEL`] characters is stored truncated).
+    Label(String, Option<i64>),
+    /// The NFO could not be read or parsed, or its label has control
+    /// characters: an existing rating is kept, and an item with none gets
+    /// [`UNREADABLE_RATING`] rather than failing open.
     Unknown,
 }
 /// The first `<mpaa>` element's text. Read separately from the title and
@@ -37,11 +45,24 @@ enum NfoRating {
 fn nfo_rating(data: &str) -> NfoRating {
     use quick_xml::{Reader, events::Event};
     let mut reader = Reader::from_str(data);
+    if data.trim().is_empty() {
+        // Empty, perhaps caught mid-write.
+        return NfoRating::Unknown;
+    }
     let mut inside = false;
+    let mut depth = 0usize;
     let mut label = String::new();
     loop {
         match reader.read_event() {
-            Ok(Event::Start(e)) if e.name().as_ref() == b"mpaa" => inside = true,
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                if e.name().as_ref() == b"mpaa" {
+                    inside = true;
+                }
+            }
+            Ok(Event::End(e)) if !(inside && e.name().as_ref() == b"mpaa") => {
+                depth = depth.saturating_sub(1)
+            }
             Ok(Event::Text(t)) if inside => match t.decode() {
                 Ok(text) => label.push_str(&text),
                 Err(_) => return NfoRating::Unknown,
@@ -71,12 +92,15 @@ fn nfo_rating(data: &str) -> NfoRating {
                 let label = label.trim();
                 return if label.is_empty() {
                     NfoRating::Absent
-                } else if crate::ratings::valid_label(label) {
-                    NfoRating::Label(label.to_owned())
-                } else {
+                } else if label.chars().any(char::is_control) {
                     NfoRating::Unknown
+                } else {
+                    let stored: String = label.chars().take(crate::ratings::MAX_LABEL).collect();
+                    NfoRating::Label(stored.trim_end().to_owned(), crate::ratings::age(label))
                 };
             }
+            // Elements left open: the file was cut short.
+            Ok(Event::Eof) if depth > 0 || inside => return NfoRating::Unknown,
             Ok(Event::Eof) => return NfoRating::Absent,
             Err(_) => return NfoRating::Unknown,
             _ => {}
@@ -201,7 +225,7 @@ fn discover(
         let extensions: &[&str] = if music {
             &["mp3", "m4a", "flac", "ogg", "opus", "wav"]
         } else {
-            &["mkv", "mp4", "m4v", "avi", "mov", "ts", "webm"]
+            VIDEO_EXTENSIONS
         };
         if !extensions.contains(&ext.as_str()) {
             continue;
@@ -332,14 +356,19 @@ pub(crate) async fn library(
                 let item=if let Some((item,mtime,size))=known{if mtime!=f.mtime||size!=f.size{tx.execute("UPDATE media_files SET mtime=?,size=? WHERE path=?",params![f.mtime,f.size,f.path])?;}item}
                 else {tx.execute("INSERT INTO items(title,series,season,episode,overview) VALUES(?,?,?,?,?)",params![f.title,f.series,f.season,f.episode,f.overview])?;let item=tx.last_insert_rowid();tx.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,?,?)",params![item,id,f.path,f.mtime,f.size])?;item};
                 // The NFO's rating follows the NFO; a manual rating is kept.
-                // A rating that cannot be written is logged, never a reason
-                // to stop the scan: SQLite undoes just that statement.
+                // A rating a constraint refuses is logged, never a reason to
+                // stop the scan: SQLite undoes just that statement. Any other
+                // error can end the transaction, so it still fails the file.
                 let written=match &f.rating {
-                    NfoRating::Label(label) => tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source,nfo_label,nfo_age) VALUES(?1,?2,?3,'nfo',?2,?3) ON CONFLICT(item_id) DO UPDATE SET nfo_label=excluded.nfo_label,nfo_age=excluded.nfo_age,label=CASE WHEN source='nfo' THEN excluded.label ELSE label END,age=CASE WHEN source='nfo' THEN excluded.age ELSE age END WHERE nfo_label IS NOT excluded.nfo_label OR nfo_age IS NOT excluded.nfo_age OR (source='nfo' AND (label<>excluded.label OR age IS NOT excluded.age))",params![item,label,crate::ratings::age(label)]).map(|_|()),
+                    NfoRating::Label(label,age) => tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source,nfo_label,nfo_age) VALUES(?1,?2,?3,'nfo',?2,?3) ON CONFLICT(item_id) DO UPDATE SET nfo_label=excluded.nfo_label,nfo_age=excluded.nfo_age,label=CASE WHEN source='nfo' THEN excluded.label ELSE label END,age=CASE WHEN source='nfo' THEN excluded.age ELSE age END WHERE nfo_label IS NOT excluded.nfo_label OR nfo_age IS NOT excluded.nfo_age OR (source='nfo' AND (label<>excluded.label OR age IS NOT excluded.age))",params![item,label,age]).map(|_|()),
                     NfoRating::Absent => tx.execute("DELETE FROM ovl_item_ratings WHERE item_id=? AND source='nfo'",[item]).and_then(|_|tx.execute("UPDATE ovl_item_ratings SET nfo_label=NULL,nfo_age=NULL WHERE item_id=? AND nfo_label IS NOT NULL",[item])).map(|_|()),
-                    NfoRating::Unknown => Ok(()),
+                    NfoRating::Unknown => tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source,nfo_label,nfo_age) VALUES(?1,?2,NULL,'nfo',?2,NULL) ON CONFLICT(item_id) DO NOTHING",params![item,UNREADABLE_RATING]).map(|_|()),
                 };
-                if let Err(error)=written { tracing::warn!(%error,path=%f.path,"NFO rating not stored; existing rating kept"); }
+                match written {
+                    Ok(()) => {}
+                    Err(rusqlite::Error::SqliteFailure(e,_)) if e.code==rusqlite::ErrorCode::ConstraintViolation => tracing::warn!(path=%f.path,"NFO rating not stored; existing rating kept"),
+                    Err(error) => return Err(error.into()),
+                }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,
                     Some(crate::music::Probe::Failed(delay)) => crate::music::save_failure(&tx, &f.path, f.mtime, f.size, now.saturating_add(delay.as_secs() as i64))?,
@@ -456,7 +485,7 @@ mod tests {
 
     #[test]
     fn nfo_ratings_fail_closed_on_bad_input() {
-        let label = |l: &str| NfoRating::Label(l.into());
+        let label = |l: &str| NfoRating::Label(l.into(), crate::ratings::age(l));
         assert_eq!(
             nfo_rating("<movie><mpaa>Rated R</mpaa></movie>"),
             label("Rated R")
@@ -487,9 +516,24 @@ mod tests {
             nfo_rating("<movie><mpaa>\0R</mpaa></movie>"),
             NfoRating::Unknown
         );
+        // A long label is stored truncated, with its age read from the whole.
+        assert_eq!(
+            nfo_rating(
+                "<movie><mpaa>Rated PG-13 for intense sequences of action violence</mpaa></movie>"
+            ),
+            NfoRating::Label("Rated PG-13 for intense sequence".into(), Some(13))
+        );
+        // Cut short, or empty: not a removal.
+        for cut in ["<movie><mpaa>R", "<movie><title>x", "", "  \n"] {
+            assert_eq!(nfo_rating(cut), NfoRating::Unknown, "{cut:?}");
+        }
+        assert_eq!(
+            nfo_rating("https://example.invalid/movie/1"),
+            NfoRating::Absent
+        );
         assert_eq!(
             nfo_rating(&format!("<movie><mpaa>{}</mpaa></movie>", "x".repeat(33))),
-            NfoRating::Unknown
+            NfoRating::Label("x".repeat(32), None)
         );
         assert_eq!(
             nfo_rating("<movie><mpaa>&unknown;</mpaa></movie>"),

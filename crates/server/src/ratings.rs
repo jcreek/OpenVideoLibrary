@@ -25,6 +25,11 @@ pub const MAX_LABEL: usize = 32;
 /// read as an age, as many national systems label by age.
 pub fn age(label: &str) -> Option<i64> {
     let label = label.split('/').next().unwrap_or("").trim();
+    // An MPA reason ("Rated R for violence") does not change the rating.
+    let label = match label.to_ascii_lowercase().find(" for ") {
+        Some(at) => &label[..at],
+        None => label,
+    };
     let strip_rated = |label: &str| -> String {
         let lower = label.to_ascii_lowercase();
         match lower.strip_prefix("rated") {
@@ -126,6 +131,8 @@ mod tests {
             ("", None),
             ("M/12", Some(15)),
             ("US:", None),
+            ("Rated R for violence", Some(17)),
+            ("Rated PG-13 for intense sequences", Some(13)),
         ] {
             assert_eq!(age(label), expected, "{label}");
         }
