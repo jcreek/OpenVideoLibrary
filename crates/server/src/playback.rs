@@ -106,6 +106,9 @@ pub struct Stream {
     pub item: i64,
     /// A live TV session: `item` is a channel and `library` is unused.
     pub live: bool,
+    /// When the session started, and the playback mode it was asked for.
+    pub started: i64,
+    pub mode: String,
     pub dir: PathBuf,
     pub cancel: CancellationToken,
     pub first_request: CancellationToken,
@@ -608,6 +611,8 @@ pub async fn start(
         library,
         item: item_id,
         live: false,
+        started: auth::now(),
+        mode: b.mode.clone(),
         dir,
         cancel: app.cancel.child_token(),
         first_request: CancellationToken::new(),
@@ -621,6 +626,7 @@ pub async fn start(
     });
     streams.insert(id.clone(), stream.clone());
     drop(streams);
+    crate::activity::record(&app, &stream).await;
     let (mode, mut start, keyframe) = (b.mode.clone(), b.start, b.keyframe);
     let origin = info
         .format
@@ -1822,6 +1828,8 @@ pub async fn start_live(
         library: 0,
         item: channel,
         live: true,
+        started: auth::now(),
+        mode: if transcode { "transcode" } else { "remux" }.into(),
         dir,
         cancel: app.cancel.child_token(),
         first_request: CancellationToken::new(),
@@ -1835,6 +1843,7 @@ pub async fn start_live(
     });
     streams.insert(id.clone(), stream.clone());
     drop(streams);
+    crate::activity::record(&app, &stream).await;
     let task_app = app.clone();
     let session = id.clone();
     let claimed = stream.clone();

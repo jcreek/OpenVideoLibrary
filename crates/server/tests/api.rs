@@ -2324,6 +2324,8 @@ async fn stopping_an_owned_unavailable_stream_still_cleans_up() {
         library: 1,
         item: id,
         live: false,
+        started: 0,
+        mode: "auto".into(),
         dir: dir.clone(),
         cancel: cancel.clone(),
         done,
@@ -2382,6 +2384,8 @@ async fn variant_playlists_are_held_until_clients_can_start() {
         library: 1,
         item: id,
         live: false,
+        started: 0,
+        mode: "auto".into(),
         dir: dir.clone(),
         cancel: cancel.clone(),
         done,
@@ -7773,6 +7777,8 @@ async fn register_session(app: &Arc<App>, id: &str) -> std::path::PathBuf {
         library: 1,
         item: 1,
         live: false,
+        started: 0,
+        mode: "auto".into(),
         dir: dir.clone(),
         cancel: app.cancel.child_token(),
         done,
@@ -8281,6 +8287,8 @@ async fn parental_limits_apply_to_every_item_endpoint_and_existing_sessions() {
             library,
             item: grown,
             live: false,
+            started: 0,
+            mode: "auto".into(),
             dir: dir.clone(),
             cancel: app.cancel.child_token(),
             done,
@@ -9682,5 +9690,172 @@ async fn a_smart_collection_can_follow_one_season_including_specials() {
     )
     .await;
     assert_eq!(status, 400);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let id = add_media(&app, root.path()).await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let stream_id = "b".repeat(64);
+    let (done_tx, done) = tokio::sync::watch::channel(false);
+    let cancel = app.cancel.child_token();
+    let stream = Arc::new(playback::Stream {
+        owner: 1,
+        library: 1,
+        item: id,
+        live: false,
+        started: auth::now(),
+        mode: "remux".into(),
+        dir: app.config.data.join("transcodes").join(&stream_id),
+        cancel: cancel.clone(),
+        done,
+        first_request: tokio_util::sync::CancellationToken::new(),
+        fmp4: false,
+        audio_only: false,
+        touched: std::sync::atomic::AtomicI64::new(auth::now()),
+        finished: std::sync::atomic::AtomicBool::new(false),
+        error: tokio::sync::Mutex::new(None),
+        accelerator: tokio::sync::Mutex::new(None),
+    });
+    app.streams
+        .lock()
+        .await
+        .insert(stream_id.clone(), stream.clone());
+    ovl_server::activity::record(&app, &stream).await;
+    app.tasks.spawn({
+        let app = app.clone();
+        let stream_id = stream_id.clone();
+        async move {
+            cancel.cancelled().await;
+            app.streams.lock().await.remove(&stream_id);
+            done_tx.send(true).unwrap();
+        }
+    });
+    // Administrators only.
+    let session = format!("/api/v1/admin/sessions/{stream_id}");
+    assert_eq!(
+        request(
+            &router,
+            "GET",
+            "/api/v1/admin/activity",
+            Some(&viewer),
+            None
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        request(&router, "DELETE", &session, Some(&viewer), None)
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/admin/activity", None, None)
+            .await
+            .0,
+        401
+    );
+    assert!(app.streams.lock().await.contains_key(&stream_id));
+    scan_and_wait(&app).await;
+    // The session, its history and the scheduled work.
+    let (status, v) = request(&router, "GET", "/api/v1/admin/activity", Some(&admin), None).await;
+    assert_eq!(status, 200, "{v}");
+    let current = &v["sessions"][0];
+    assert_eq!(
+        (
+            &current["id"],
+            &current["user"],
+            &current["mode"],
+            &current["live"]
+        ),
+        (
+            &json!(stream_id),
+            &json!("admin"),
+            &json!("remux"),
+            &json!(false)
+        )
+    );
+    assert_eq!(current["title"], "Example S01E01 · Example");
+    assert_eq!(v["history"][0]["title"], "Example S01E01 · Example");
+    assert_eq!(v["history"][0]["user"], "admin");
+    assert_eq!(
+        v["totals"][0],
+        json!({"user":"admin","plays":1,"last":current["started"]})
+    );
+    let tasks: Vec<&str> = v["tasks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(tasks, ["library-scan", "live-tv-refresh", "maintenance"]);
+    assert!(
+        v["tasks"][0]["last_finished"].is_i64(),
+        "the fixture scan finished"
+    );
+    // Stopping ends the session and waits for it to be reaped.
+    assert_eq!(
+        request(&router, "DELETE", &session, Some(&admin), None)
+            .await
+            .0,
+        200
+    );
+    assert!(!app.streams.lock().await.contains_key(&stream_id));
+    assert_eq!(
+        request(&router, "DELETE", &session, Some(&admin), None)
+            .await
+            .0,
+        404
+    );
+    // Retention: old rows go, and at most 100,000 rows are kept, newest first.
+    app.db
+        .call(|c| {
+            let tx = c.transaction()?;
+            tx.execute(
+                "INSERT INTO ovl_playback_history(user_id,title,live,mode,started) VALUES(1,'old',0,'auto',0)",
+                [],
+            )?;
+            let mut insert = tx.prepare(
+                "INSERT INTO ovl_playback_history(user_id,title,live,mode,started) VALUES(1,'bulk',0,'auto',?)",
+            )?;
+            for n in 0..ovl_server::activity::HISTORY_ROWS + 10 {
+                insert.execute([auth::now() - 1000 + n % 1000])?;
+            }
+            drop(insert);
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (count, old, newest) = app
+        .db
+        .call(|c| {
+            ovl_server::activity::prune(c)?;
+            Ok(c.query_row(
+                "SELECT count(*),sum(title='old'),max(id)=(SELECT max(id) FROM ovl_playback_history) FROM ovl_playback_history",
+                [],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        (count, old, newest),
+        (ovl_server::activity::HISTORY_ROWS, 0, true)
+    );
     app.shutdown().await;
 }

@@ -190,7 +190,11 @@ Audit the complete inventory against the pinned release before claiming parity.
   read-only with every account and smart collections from library filters,
   each run under the reader's access (API and browser tests; see
   VALIDATION). Sharing with chosen accounts is not implemented.
-- [ ] Expand scheduled tasks, administration, notifications and reporting.
+- [x] Administrator Activity view: sessions playing now with a stop action,
+  playback history with bounded retention, per-account totals and the state
+  of scheduled work (API and browser tests; see VALIDATION).
+- [ ] Configurable task schedules, notifications (email, push, webhooks) and
+  exportable reports. Notifications need an owner-chosen delivery channel.
 - [x] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback
   (M3U tuners, XMLTV guide, per-viewer access, live HLS sessions; local
   fixtures only, see VALIDATION).

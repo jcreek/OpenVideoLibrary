@@ -2369,6 +2369,83 @@
         }
       }
     },
+    "/api/v1/admin/activity": {
+      "get": {
+        "summary": "Current playback sessions, recent playback history, per-account totals and scheduled work (administrators)",
+        "operationId": "get__admin_activity",
+        "responses": {
+          "200": {
+            "description": "Activity",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Activity"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/sessions/{id}": {
+      "delete": {
+        "summary": "Stop any playback session and wait for its process to be reaped (administrators)",
+        "operationId": "delete__admin_sessions_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stopped",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Session not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/livetv/tuners/{id}/refresh": {
       "post": {
         "summary": "Reload a tuner's playlist and guide now (administrators). A source that fails keeps the last good copy.",
@@ -3261,6 +3338,225 @@
         },
         "required": [
           "error"
+        ],
+        "additionalProperties": false
+      },
+      "ActiveSession": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "integer"
+          },
+          "user": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "integer",
+            "description": "The library item, or for a live session the channel."
+          },
+          "title": {
+            "type": "string"
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "started": {
+            "type": "integer"
+          },
+          "last_request": {
+            "type": "integer"
+          },
+          "finished": {
+            "type": "boolean"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "accelerator": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "user_id",
+          "user",
+          "item_id",
+          "title",
+          "live",
+          "mode",
+          "started",
+          "last_request",
+          "finished",
+          "error",
+          "accelerator"
+        ],
+        "additionalProperties": false
+      },
+      "PlaybackEvent": {
+        "type": "object",
+        "properties": {
+          "started": {
+            "type": "integer"
+          },
+          "user": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "description": "The title when playback started."
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "mode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "started",
+          "user",
+          "title",
+          "live",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "PlaybackTotal": {
+        "type": "object",
+        "properties": {
+          "user": {
+            "type": "string"
+          },
+          "plays": {
+            "type": "integer"
+          },
+          "last": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "user",
+          "plays",
+          "last"
+        ],
+        "additionalProperties": false
+      },
+      "ScheduledTask": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "enum": [
+              "library-scan",
+              "live-tv-refresh",
+              "maintenance"
+            ]
+          },
+          "interval_seconds": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "boolean"
+          },
+          "last_finished": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "tuners": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "refreshed": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "refreshed",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "name",
+          "interval_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "Activity": {
+        "type": "object",
+        "properties": {
+          "sessions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActiveSession"
+            }
+          },
+          "history": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "The most recent started sessions, newest first. Rows older than retention_days, or beyond the newest 100,000, are removed.",
+            "items": {
+              "$ref": "#/components/schemas/PlaybackEvent"
+            }
+          },
+          "totals": {
+            "type": "array",
+            "maxItems": 100,
+            "description": "Sessions started per account in the last totals_days days.",
+            "items": {
+              "$ref": "#/components/schemas/PlaybackTotal"
+            }
+          },
+          "totals_days": {
+            "type": "integer"
+          },
+          "retention_days": {
+            "type": "integer"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScheduledTask"
+            }
+          }
+        },
+        "required": [
+          "sessions",
+          "history",
+          "totals",
+          "totals_days",
+          "retention_days",
+          "tasks"
         ],
         "additionalProperties": false
       },

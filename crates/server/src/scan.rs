@@ -470,6 +470,8 @@ pub async fn start(app: Arc<App>) -> Result<()> {
                 full_library(&app, id, root, music).await;
             }
         }
+        app.last_scan
+            .store(auth::now(), std::sync::atomic::Ordering::Relaxed);
         tracing::info!(
             elapsed_ms = started.elapsed().as_millis() as u64,
             finished_at = auth::now(),

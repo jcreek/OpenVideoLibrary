@@ -1,3 +1,4 @@
+pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod db;
@@ -118,6 +119,8 @@ pub struct App {
     pub watch_reconciles: std::sync::atomic::AtomicUsize,
     #[doc(hidden)]
     pub watch_full_scans: std::sync::atomic::AtomicUsize,
+    /// When the last library scan finished, for the administrator dashboard.
+    pub last_scan: std::sync::atomic::AtomicI64,
     /// One Live TV tuner refresh at a time.
     pub livetv_refresh: Semaphore,
     _lock: File,
@@ -199,6 +202,7 @@ impl App {
             watch_reconciles: std::sync::atomic::AtomicUsize::new(0),
             watch_full_scans: std::sync::atomic::AtomicUsize::new(0),
             livetv_refresh: Semaphore::new(1),
+            last_scan: std::sync::atomic::AtomicI64::new(0),
             _lock: lock,
         }))
     }
@@ -220,7 +224,7 @@ impl App {
                 _=app.cancel.cancelled()=>break,
                 _=maintenance.tick()=>{
                     if scan_wanted { scan_wanted=scan::start(app.clone()).await.is_err(); }
-                    let _=app.db.call(|c| {c.execute("DELETE FROM sessions WHERE expires<=?",[auth::now()])?;c.execute("DELETE FROM ovl_progress_order WHERE updated<=?",[auth::now()-86400])?;Ok(())}).await;
+                    let _=app.db.call(|c| {c.execute("DELETE FROM sessions WHERE expires<=?",[auth::now()])?;c.execute("DELETE FROM ovl_progress_order WHERE updated<=?",[auth::now()-86400])?;activity::prune(c)?;Ok(())}).await;
                     // Its own task, so a slow sweep holds neither scans nor shutdown.
                     let sweeper=app.clone();
                     app.tasks.spawn(async move { tokio::select! {

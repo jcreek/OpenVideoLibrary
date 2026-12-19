@@ -1,0 +1,40 @@
+<script lang="ts">
+import {onDestroy,onMount} from 'svelte';
+import type {Activity} from './api.generated';
+type Api=(url:string,method?:string,body?:unknown)=>Promise<any>;
+let {api,guard}:{api:Api,guard:(f:()=>Promise<void>)=>Promise<void>}=$props();
+let activity=$state<Activity|null>(null),status=$state('');
+const when=(t:number|null|undefined)=>t?new Date(t*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):'never';
+const every=(seconds:number)=>seconds%3600===0?`every ${seconds/3600} h`:seconds%60===0?`every ${seconds/60} min`:`every ${seconds} s`;
+const labels:Record<string,string>={'library-scan':'Library scan','live-tv-refresh':'Live TV guide refresh','maintenance':'Expiry and cleanup'};
+// A newer load supersedes an older one still in flight.
+let generation=0;
+async function load(){const mine=++generation;const next=await api('admin/activity');if(mine===generation)activity=next;}
+async function stopSession(id:string,title:string){await api('admin/sessions/'+id,'DELETE');status=`Stopped ${title}.`;await load();}
+let timer:ReturnType<typeof setInterval>|undefined;
+onMount(()=>{guard(load);timer=setInterval(()=>{void load().catch(()=>{});},15000);});
+onDestroy(()=>{clearInterval(timer);generation++;});
+</script>
+
+<section>
+<div class="heading"><h2>Activity</h2><button onclick={()=>guard(load)}>Refresh activity</button></div>
+{#if status}<p role="status">{status}</p>{/if}
+{#if activity}
+ <h3>Playing now</h3>
+ {#if activity.sessions.length}<table><thead><tr><th scope="col">Account</th><th scope="col">Title</th><th scope="col">Mode</th><th scope="col">Started</th><th scope="col">Last request</th><th scope="col">State</th><th scope="col"><span class="hidden">Actions</span></th></tr></thead><tbody>
+  {#each activity.sessions as s (s.id)}<tr><td>{s.user}</td><td>{s.title}{s.live?' (Live TV)':''}</td><td>{s.mode}{s.accelerator?' · '+s.accelerator:''}</td><td>{when(s.started)}</td><td>{when(s.last_request)}</td><td>{s.error?'Failed: '+s.error:s.finished?'Encoded':'Encoding'}</td><td><button onclick={()=>guard(()=>stopSession(s.id,s.title))}>Stop {s.title} for {s.user}</button></td></tr>{/each}
+ </tbody></table>{:else}<p>Nothing is playing.</p>{/if}
+ <h3>Plays per account, last {activity.totals_days} days</h3>
+ {#if activity.totals.length}<ul>{#each activity.totals as t}<li>{t.user}: {t.plays} {t.plays===1?'play':'plays'}, last {when(t.last)}</li>{/each}</ul>{:else}<p>No plays yet.</p>{/if}
+ <h3>Recent plays</h3>
+ {#if activity.history.length}<ol class="history">{#each activity.history as h}<li><b>{h.title}</b>{h.live?' (Live TV)':''} · {h.user} · {h.mode} · {when(h.started)}</li>{/each}</ol>{:else}<p>No plays yet.</p>{/if}
+ <p class="note">History is kept for {activity.retention_days} days, up to 100,000 plays.</p>
+ <h3>Scheduled work</h3>
+ <ul>{#each activity.tasks as t}<li><b>{labels[t.name]??t.name}</b>, {every(t.interval_seconds)}{#if t.running} · running now{/if}{#if t.name==='library-scan'} · last finished {when(t.last_finished)}{/if}
+  {#if t.tuners?.length}<ul>{#each t.tuners as tuner}<li>{tuner.name}: refreshed {when(tuner.refreshed)}{#if tuner.error} <span role="alert">({tuner.error})</span>{/if}</li>{/each}</ul>{/if}</li>{/each}</ul>
+{/if}
+</section>
+
+<style>
+.heading{display:flex;justify-content:space-between;align-items:center;gap:20px}table{width:100%;border-collapse:collapse;margin-bottom:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid #293741;vertical-align:top}.history{padding-left:20px}.history li{margin:4px 0}.note{color:#91a6b4;font-size:13px}.hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>

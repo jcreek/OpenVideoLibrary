@@ -22,6 +22,16 @@ CREATE TABLE IF NOT EXISTS ovl_smart_lists (
  list_id INTEGER PRIMARY KEY REFERENCES ovl_lists(id) ON DELETE CASCADE,
  rule TEXT NOT NULL CHECK(json_valid(rule) AND length(rule)<=4096)
 );
+-- Playback history for administrators: one row per started session, with a
+-- title snapshot. Pruned after 90 days and beyond 100,000 rows.
+CREATE TABLE IF NOT EXISTS ovl_playback_history (
+ id INTEGER PRIMARY KEY,
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ item_id INTEGER, channel_id INTEGER,
+ title TEXT NOT NULL, live INTEGER NOT NULL, mode TEXT NOT NULL,
+ started INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ovl_playback_history_started ON ovl_playback_history(started);
 -- Keep the legacy movie/TV CHECK constraint and library IDs intact.
 CREATE TABLE IF NOT EXISTS ovl_music_libraries (
  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE

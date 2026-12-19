@@ -39,6 +39,11 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/users/{id}/password", post(password))
         .route("/users/{id}/parental", put(parental))
         .route("/users/{id}/livetv", put(crate::livetv::set_access))
+        .route("/admin/activity", get(crate::activity::activity))
+        .route(
+            "/admin/sessions/{id}",
+            axum::routing::delete(crate::activity::stop_session),
+        )
         .route(
             "/livetv/tuners",
             get(crate::livetv::tuners).post(crate::livetv::add_tuner),

@@ -3098,3 +3098,55 @@ Not implemented: sharing with chosen accounts or groups, sorting or rating
 rules, and more than 200 titles in a smart collection. Not measured: the
 cost of opening a smart collection beyond that of the equivalent
 `GET /items` page plus up to 200 per-item checks.
+
+## Administrator activity: sessions, playback history and scheduled work — 2026-12-19
+
+`GET /admin/activity` (administrators only; others get 403) returns:
+- **sessions:** every playback session, with its account, title (a channel
+  for Live TV), mode, start, last request, encoder state and accelerator;
+- **history:** the 100 most recently started sessions;
+- **totals:** sessions started per account over the last 30 days;
+- **tasks:** the library scan (running, interval, last finish), the Live TV
+  refresh (interval and each tuner's last refresh and error) and the
+  per-minute expiry and cleanup.
+
+`DELETE /admin/sessions/{id}` stops any session, cancels its FFmpeg process
+and answers once the process has been reaped, like the owner's own stop. An
+unknown session gets 404. The stop is logged with the administrator's ID.
+
+Each started session, library or Live TV, adds one row to
+`ovl_playback_history`: account, item or channel ID, a title snapshot, mode,
+whether it is live, and the start time. Recording happens after the session
+is registered; a failure is logged and never stops playback. The per-minute
+maintenance removes rows older than 90 days and all but the newest 100,000.
+Only administrators can read the history; accounts cannot see their own. The
+table is additive and its rows go with their account. `user_version` stays 2.
+
+The web UI has an Activity section for administrators. It reloads every 15
+seconds, ignores responses that a newer load has replaced, and stops polling
+when left. Each session has a "Stop <title> for <account>" button.
+
+Tests:
+- `administrators_see_and_stop_sessions_and_history_is_bounded`:
+  - non-administrators get 403 for the dashboard and the stop, and
+    unauthenticated requests 401, with the session left running;
+  - the session, its history entry, the 30-day total and the task list are
+    reported, including the last scan's finish time;
+  - the stop removes the session after its task has reaped it, and a second
+    stop gets 404;
+  - retention removes a row older than 90 days and keeps exactly the newest
+    100,000 of 100,011 rows.
+- `a_live_channel_plays_and_access_removal_ends_the_session` (ignored; needs
+  FFmpeg) checks that a real live session appears with its channel name and
+  mode, and in the history.
+- Browser test "an administrator sees what is playing and stops it from
+  Activity": a remux session started through the API is shown with its
+  history entry, and stopping it from the page ends it (its playlist then
+  answers 404). It passes in Chromium, Firefox and Playwright WebKit.
+
+Retention cost: with 100,000 rows and nothing to remove, the two retention
+deletes took a median of 0.39 ms (0.36–0.41 ms over 20 runs) on an Apple
+M4 with Python's SQLite 3.54, not the server's bundled SQLite. That is the
+per-minute steady state at the cap. The row cap walks the primary key with
+an `OFFSET`, so its cost grows with the cap. Not measured on the N100. Not implemented: configurable schedules, notifications, report export,
+and history for each account to see its own.

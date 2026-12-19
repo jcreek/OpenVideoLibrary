@@ -830,6 +830,21 @@ async fn a_live_channel_plays_and_access_removal_ends_the_session() {
         assert_eq!(bytes[0], 0x47, "{mode}: an MPEG-TS segment");
         // Someone else cannot use the session.
         assert_eq!(get("v0.m3u8", &admin).await.0, 404);
+        // Administrators see the live session and its history entry.
+        let (_, activity) =
+            request(&router, "GET", "/api/v1/admin/activity", Some(&admin), None).await;
+        let listed = activity["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["id"] == json!(id))
+            .cloned()
+            .unwrap_or_else(|| panic!("{mode}: {activity}"));
+        assert_eq!(
+            (&listed["live"], &listed["mode"], &listed["title"]),
+            (&json!(true), &json!(mode), &json!("News One"))
+        );
+        assert_eq!(activity["history"][0]["title"], "News One");
         // 48 s at 4 s a segment is twelve segments; the rolling window keeps
         // six listed and deletes older files, so the workspace stays bounded.
         let dir = app.config.data.join("transcodes").join(&id);

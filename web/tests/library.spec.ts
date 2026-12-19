@@ -1791,3 +1791,33 @@ test('a smart collection saved from library filters is shared with another accou
   if(existing&&!existing.libraries.includes(episode.library_id))await page.request.put('/api/v1/users/'+existing.id+'/access',{headers,data:{Libraries:existing.libraries}});
  }
 });
+
+test('an administrator sees what is playing and stops it from Activity',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const find=async()=>(await (await page.request.get('/api/v1/items')).json()).find((i:{series:string,season:number,episode:number})=>i.series==='Example'&&i.season===1&&i.episode===1);
+ if(!await find())expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Activity TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const item=await find();expect(item).toBeDefined();
+ const started=await page.request.post('/api/v1/items/'+item.id+'/playback',{headers,data:{Mode:'remux'}});
+ expect(started.status()).toBe(201);
+ const session=(await started.json()).id;
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Playing now'})).toBeVisible();
+  const title=`Example S01E01 · ${item.title}`;
+  const stop=page.getByRole('button',{name:`Stop ${title} for ${username}`,exact:true});
+  await expect(stop).toBeVisible();
+  await expect(page.locator('.history li').filter({hasText:title}).first()).toBeVisible();
+  await stop.click();
+  await expect(page.getByRole('status')).toHaveText(`Stopped ${title}.`);
+  await expect(stop).toHaveCount(0);
+  // The stopped session no longer serves its playlist.
+  expect((await page.request.get('/api/v1/playback/'+session+'/index.m3u8')).status()).toBe(404);
+ }finally{
+  await page.request.delete('/api/v1/playback/'+session,{headers});
+ }
+});
