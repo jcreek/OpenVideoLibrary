@@ -2921,6 +2921,25 @@ Database cost: the reviewer measured, on an Apple M4 with Python's SQLite
 took 15–17 ms. A refresh of a guide that large holds the single database
 thread for that long, delaying other requests. Batching is not implemented.
 
+Verification of the Live TV and favourites changes:
+- Locally (Apple M4, macOS): fmt, clippy, workspace tests and the web check
+  pass on every commit through fd60351. The ignored generated-media tests
+  (`OVL_ACCELERATOR=cpu`, 23 tests) pass on 03b7fa8 and 4e6d090.
+- The full Playwright suite on 4e6d090 builds: 98 passed and 1 skipped
+  (Chromium as Chrome, Firefox and Playwright WebKit). On 03b7fa8 two
+  cleanup tests failed in every engine. The cause was the new favourites test
+  saving a playback mode to the shared test account, which later tests
+  inherited. Sign-in in the tests now resets preferences.
+- N100 over SSH on 4e6d090: environment, driver override, format, clippy,
+  integration, software media, physical SDR and physical HDR all pass. The
+  record is in `docs/validation-n100-livetv.json`, redacted. Later commits
+  change only error handling, the web player and tests, and were not rerun
+  there.
+- Independent adversarial reviews: Live TV over four rounds, and
+  favourites over four rounds. Neither found a blocking issue. Every
+  important and minor finding was fixed, with tests where possible, except
+  where noted in each section.
+
 Not covered or not implemented:
 - real IPTV sources, HDHomeRun or other tuners, and long sessions;
 - remux needs H.264 video (the UI says so), and FFmpeg uses the first video
