@@ -364,8 +364,17 @@ hold returns when the player's own reload would have come, so a slow
 encoder should start no later than without the hold; this is unmeasured
 for slow encoders and real Apple clients. Three short segments (forced
 cuts or a variable GOP) can still total less than three target durations.
-The master playlist, finished or stopped sessions and requests without
-that header (hls.js) are never held.
+Requests without that header (hls.js and other MSE players) are held until
+two segments or `#EXT-X-ENDLIST`, for at most 1 s from the request. hls.js
+starts on one fragment but reloads only a target duration later, so a single
+listed fragment ran out and stalled playback. The hold suits fast remux. It
+gives no benefit when the first segment takes more than 1 s (slow software
+transcodes, tone mapping, burn-in, slow storage): that playlist is served
+at once with one segment, as before. When the first segment arrives within
+1 s but the second does not, startup is delayed up to the 1 s bound. The
+"no later than without the hold" reasoning above applies only to native
+players, whose own reload would have waited. The master playlist and finished or
+stopped sessions are never held.
 
 The web player also calls `play()` once at `canplay` for each playback
 start. The `autoplay` attribute waits for `HAVE_ENOUGH_DATA`; after an fMP4

@@ -1458,7 +1458,10 @@ test('remux of a still-growing playlist starts at the beginning',async({page,bro
 // Autoplay waits for HAVE_ENOUGH_DATA. After an fMP4 remux seek, hls.js holds
 // one fragment of an unfinished playlist until its reload a target duration
 // later; Firefox stayed at HAVE_FUTURE_DATA, where play() may already start.
-test('HLS playback starts once it can play, without waiting for more data',async({page})=>{
+test('HLS playback starts once it can play, without waiting for more data',async({page,browserName})=>{
+ // WebKit remux uses native HLS. Forced onto hls.js here, WebKit intermittently
+ // plays without advancing after a seek (the known hls.js stall in VALIDATION).
+ test.skip(browserName==='webkit','known intermittent WebKit hls.js seek stall; remux uses native HLS there');
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
  await signIn(page);
@@ -1477,11 +1480,20 @@ test('HLS playback starts once it can play, without waiting for more data',async
  const item=(await (await page.request.get('/api/v1/items?library='+libraryID)).json())[0];
  expect((await page.request.put('/api/v1/items/'+item.id+'/progress',{headers,data:{Position:0,Watched:false}})).status()).toBe(200);
  const endpoint='/api/v1/items/'+item.id+'/playback';
- // Native WebKit HLS has its own start rule; this case covers the MSE player.
- await page.addInitScript(()=>Object.defineProperty(Navigator.prototype,'vendor',{get:()=>'Google Inc.'}));
  await page.route('**'+endpoint,route=>{
   const r=route.request();if(r.method()!=='POST'||r.postDataJSON().Mode!=='remux')return route.fallback();
   const body=r.postDataJSON();body.Capabilities.hls_transports=['fmp4'];return route.continue({postData:JSON.stringify(body)});
+ });
+ // The server hold now lists two fragments up front. Recreate the state
+ // that stalled: the first playlist after the seek names one fragment and
+ // is unfinished. Later reloads pass through.
+ let trimNext=false,trimmed=0;
+ await page.route('**/api/v1/playback/*/v0.m3u8',async route=>{
+  const response=await route.fetch(),text=await response.text();
+  if(!trimNext)return route.fulfill({response,body:text});
+  trimNext=false;trimmed++;
+  const lines=text.split('\n'),first=lines.findIndex(l=>l.startsWith('#EXTINF'));
+  await route.fulfill({response,body:lines.slice(0,first+2).join('\n')+'\n'});
  });
  const sessions:string[]=[];
  page.on('response',async r=>{if(r.request().method()==='POST'&&new URL(r.url()).pathname===endpoint&&r.status()===201)sessions.push((await r.json()).id);});
@@ -1499,6 +1511,7 @@ test('HLS playback starts once it can play, without waiting for more data',async
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentSrc.startsWith('blob:'))).toBe(true);
   // Seeking to 31 s copies video from the 30 s keyframe.
   const seeked=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST'&&r.request().postDataJSON().Start===31);
+  trimNext=true;
   await page.getByLabel(/Jump to/).fill('31');
   const session=await (await seeked).json();
   expect(session.start).toBeCloseTo(30,0);
@@ -1506,6 +1519,7 @@ test('HLS playback starts once it can play, without waiting for more data',async
   // No test-side play(): the player must start on its own, before hls.js
   // reloads the playlist one 4 s target duration later.
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement,lead:number)=>({playing:!v.paused,advanced:v.currentTime>lead+0.5}),lead),{timeout:3500}).toEqual({playing:true,advanced:true});
+  expect(trimmed).toBe(1);
   await page.getByRole('button',{name:'Close player',exact:true}).click();
  }finally{
   await page.unrouteAll({behavior:'ignoreErrors'});

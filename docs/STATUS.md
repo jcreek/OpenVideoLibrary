@@ -231,7 +231,11 @@ remux, including the default MPEG-TS transport. This is Playwright WebKit
 evidence on macOS, not Safari, iOS or device evidence. A bounded hold of the
 first native variant playlist cut local WebKit native remux startup and seek
 from about 4.2–4.8 s to 0.27–1.05 s (medians, generated fixture, loopback).
-Slow-encoder and Safari/iOS startup are unmeasured.
+Slow-encoder and Safari/iOS startup are unmeasured. An explicit `play()` at
+`canplay` and a 1 s two-segment hold for hls.js removed the fMP4 hls.js
+startup delay (about 4.3 s in Firefox and WebKit) and its follow-on stalls for
+fast local remux of a generated file over loopback; slow encoders, where the
+hold gives no benefit or up to 1 s extra startup, are unmeasured.
 
 Video transcodes can explicitly select software H.264 Constrained Baseline.
 Generated SDR and HDR-to-SDR fixtures verify the actual profile. Output level

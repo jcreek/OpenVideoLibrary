@@ -1517,16 +1517,23 @@ const NATIVE_START_SEGMENTS: usize = 3;
 const NATIVE_PLAYLIST_HOLD: Duration = Duration::from_secs(SEGMENT_SECONDS);
 /// HLS target segment duration, in seconds.
 const SEGMENT_SECONDS: u64 = 4;
-/// Whether a native Apple HLS player can start this variant playlist now.
-fn native_start_ready(playlist: &str) -> bool {
-    let mut segments = 0;
+/// Segments an unfinished variant playlist should list before hls.js and
+/// other MSE players get it. hls.js starts on one fragment but reloads only
+/// a target duration later, so a single listed fragment can run out first.
+const MSE_START_SEGMENTS: usize = 2;
+/// Longest hold for those clients. hls.js starts on whatever it receives, so
+/// a slow encoder costs at most this much before its first fragment.
+const MSE_PLAYLIST_HOLD: Duration = Duration::from_secs(1);
+/// Whether a variant playlist lists `segments` fragments or is finished.
+fn playlist_ready(playlist: &str, segments: usize) -> bool {
+    let mut listed = 0;
     for line in playlist.lines().map(str::trim) {
         if line == "#EXT-X-ENDLIST" {
             return true;
         }
-        segments += usize::from(line.starts_with("#EXTINF:"));
+        listed += usize::from(line.starts_with("#EXTINF:"));
     }
-    segments >= NATIVE_START_SEGMENTS
+    listed >= segments
 }
 /// Whether a session playlist is complete: the master once every variant it
 /// lists has `#EXT-X-ENDLIST`, a variant once it has the tag itself.
@@ -1621,13 +1628,18 @@ pub async fn segment(
         .map(|variant| st.dir.join(format!("{variant}.m3u8")));
     let path = st.dir.join(&name);
     let deadline = Instant::now() + Duration::from_secs(20);
-    // Only Apple's native media stack sends this header (hls.js does not).
-    // Hold its first variant playlist briefly so it can start without
-    // waiting a full reload interval; other clients start on one segment.
-    let native_hold = (name != "index.m3u8"
-        && name.ends_with(".m3u8")
-        && req.headers().contains_key("x-playback-session-id"))
-    .then(|| Instant::now() + NATIVE_PLAYLIST_HOLD);
+    // Hold an unfinished variant playlist briefly so the client can start
+    // without waiting a full reload interval. Only Apple's native media
+    // stack sends this header (hls.js does not); it needs three segments.
+    // MSE players such as hls.js start on one, so they wait less and only
+    // for a second fragment to avoid running out before their reload.
+    let hold = (name != "index.m3u8" && name.ends_with(".m3u8")).then(|| {
+        if req.headers().contains_key("x-playback-session-id") {
+            (Instant::now() + NATIVE_PLAYLIST_HOLD, NATIVE_START_SEGMENTS)
+        } else {
+            (Instant::now() + MSE_PLAYLIST_HOLD, MSE_START_SEGMENTS)
+        }
+    });
     loop {
         // Recheck grants while waiting for a segment, not just at admission.
         let (_, library) = media::item(&app, u, st.item).await?;
@@ -1655,10 +1667,12 @@ pub async fn segment(
             Some(playlist) => tokio::fs::metadata(playlist).await.is_ok(),
             None => true,
         };
-        let held = match native_hold {
-            Some(until) if !finished && Instant::now() < until => !tokio::fs::read_to_string(&path)
-                .await
-                .is_ok_and(|text| native_start_ready(&text)),
+        let held = match hold {
+            Some((until, segments)) if !finished && Instant::now() < until => {
+                !tokio::fs::read_to_string(&path)
+                    .await
+                    .is_ok_and(|text| playlist_ready(&text, segments))
+            }
             _ => false,
         };
         if !held && init_ready && tokio::fs::metadata(&path).await.is_ok() {
@@ -1734,10 +1748,10 @@ mod level_tests {
 
 #[cfg(test)]
 mod playlist_tests {
-    use super::{native_start_ready, playlist_complete};
+    use super::{MSE_START_SEGMENTS, NATIVE_START_SEGMENTS, playlist_complete, playlist_ready};
 
     #[test]
-    fn native_players_start_on_three_segments_or_a_finished_playlist() {
+    fn playlists_are_ready_on_enough_segments_or_when_finished() {
         let segments = |n: usize| {
             let mut text =
                 "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXT-X-PLAYLIST-TYPE:EVENT\n".to_owned();
@@ -1746,15 +1760,18 @@ mod playlist_tests {
             }
             text
         };
-        assert!(!native_start_ready(""));
-        assert!(!native_start_ready(&segments(1)));
-        assert!(!native_start_ready(&segments(2)));
-        assert!(native_start_ready(&segments(3)));
+        let native = |text: &str| playlist_ready(text, NATIVE_START_SEGMENTS);
+        let mse = |text: &str| playlist_ready(text, MSE_START_SEGMENTS);
+        assert!(!native("") && !mse(""));
+        assert!(!native(&segments(1)) && !mse(&segments(1)));
+        assert!(!native(&segments(2)) && mse(&segments(2)));
+        assert!(native(&segments(3)) && mse(&segments(3)));
         // A short title finishes with fewer segments; ENDLIST makes it playable.
-        assert!(native_start_ready(&(segments(1) + "#EXT-X-ENDLIST\n")));
+        assert!(native(&(segments(1) + "#EXT-X-ENDLIST\n")));
+        assert!(mse(&(segments(1) + "#EXT-X-ENDLIST\n")));
         // CRLF and surrounding spaces do not hide tags.
-        assert!(native_start_ready(&segments(3).replace('\n', "\r\n")));
-        assert!(native_start_ready("#EXTM3U\r\n #EXT-X-ENDLIST \r\n"));
+        assert!(native(&segments(3).replace('\n', "\r\n")));
+        assert!(native("#EXTM3U\r\n #EXT-X-ENDLIST \r\n"));
     }
 
     #[tokio::test]

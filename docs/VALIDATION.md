@@ -2448,3 +2448,55 @@ completion, and a prompt 404 when the session stops mid-hold. With the hold disa
 loopback measurements with a generated file; N100, SMB, real media and
 Safari or iOS startup are not measured.
 
+## hls.js fMP4 startup: explicit play and a short playlist hold — 2026-12-19
+
+The same scratch harness and fixture measured hls.js fMP4 remux, which took
+about 4.3 s in Firefox and WebKit after reaching `canplay` in about 250 ms.
+Per-event timelines showed two causes. First, the `autoplay` attribute waits
+for `HAVE_ENOUGH_DATA`; after a seek, Firefox held one buffered fragment at
+`HAVE_FUTURE_DATA`, paused, until hls.js reloaded the playlist a target
+duration (4 s) later. Second, the first playlist listed one fragment, and
+hls.js does not reload sooner, so playback that did start ran out of buffer
+and fired `waiting` until that reload (about 1 s in a Chromium seek).
+
+Commit `1c35622` calls `play()` once at
+`canplay` for each playback start. Its browser case, an hls.js fMP4 remux
+seek that must advance within 3.5 s, failed 3/3 in Firefox and 1/3 in
+WebKit without the fix and passed 9/9 with it, before the hold below. With
+the hold, the server listed two fragments and Firefox passed without the
+fix, so the case now trims the first playlist after the seek to one
+unfinished fragment. Without the fix it then failed 3/3 in Firefox (Chromium
+passes either way); with it, Chromium and Firefox passed 10/10. It is skipped
+on WebKit, where forced hls.js intermittently played without advancing
+(1 of 6) even with the fix: the known hls.js stall, not this change. In the harness, Firefox seek
+went from 4630 to 640 ms and WebKit start from 4264 to 278 ms (medians of 5).
+
+The server then holds variant playlists for clients without
+`X-Playback-Session-Id` until two segments or ENDLIST, for at most 1 s.
+Both columns below include the `play()` fix; each cell is the median
+click-to-target time in ms, then total stall time across 5 runs.
+
+| Engine / transport / phase | Without hold | With hold |
+|---|---|---|
+| Chromium fMP4 start | 258, 7890 ms in 4 runs | 386, none |
+| Chromium fMP4 seek | 626, 4947 ms in 5 runs | 720, none |
+| Firefox fMP4 start | 270, 7784 ms in 4 runs | 390, none |
+| Firefox fMP4 seek | 650, 4871 ms in 5 runs | 722, none |
+| WebKit fMP4 start | 276, 6550 ms in 4 runs | 386, none |
+| WebKit fMP4 seek | 781 (2/5 ok), 1402 ms in 2 runs | 917 (3/5 ok), none |
+| MPEG-TS, all engines | unchanged within 20 ms, no stalls | same |
+
+The hold trades about 100–130 ms of fMP4 startup for removing the stalls.
+The WebKit seek row is inconclusive: its medians cover only the 2 and 3 of 5
+runs that reached the target.
+WebKit hls.js seeks that never reach the target (no `waiting` events) are
+the separate intermittent hls.js stall noted earlier and remain open for
+desktop WebKit transcodes. `variant_playlists_are_held_until_clients_can_start`
+covers both client types, including a finished one-segment playlist, a
+completed encode and a playlist first published after the 1 s bound (served
+at once with one segment); with the MSE threshold set back to one segment it
+fails. Independent review found no blocking issue. It flagged that the
+browser case no longer guarded the fix with the hold (fixed as above) and
+that the docs overstated the hold for slow encoders (now qualified). Local loopback with a generated file only; slow encoders, N100, SMB
+and real media are unmeasured.
+

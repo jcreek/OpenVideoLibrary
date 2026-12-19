@@ -2363,7 +2363,7 @@ async fn stopping_an_owned_unavailable_stream_still_cleans_up() {
 }
 
 #[tokio::test]
-async fn native_hls_playlist_is_held_until_it_can_start() {
+async fn variant_playlists_are_held_until_clients_can_start() {
     use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
     use std::time::Instant;
     let root = TempDir::new().unwrap();
@@ -2438,10 +2438,6 @@ async fn native_hls_playlist_is_held_until_it_can_start() {
     )
     .unwrap();
 
-    // hls.js and other clients start on the first segment: no hold.
-    let (status, segments, elapsed) = get("v0.m3u8", false).await;
-    assert_eq!((status, segments), (200, 1));
-    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
     // The master playlist is never held, even for a native player.
     let (status, _, elapsed) = get("index.m3u8", true).await;
     assert_eq!(status, 200);
@@ -2458,6 +2454,44 @@ async fn native_hls_playlist_is_held_until_it_can_start() {
             tokio::fs::rename(temporary, variant).await.unwrap();
         })
     };
+    // hls.js and other MSE clients wait only for a second fragment, and for
+    // at most one second, since they start on whatever they receive.
+    let writer = publish(300, playlist(2, false));
+    let (status, segments, elapsed) = get("v0.m3u8", false).await;
+    writer.await.unwrap();
+    assert_eq!((status, segments), (200, 2));
+    assert!(
+        elapsed >= Duration::from_millis(250) && elapsed < Duration::from_millis(900),
+        "{elapsed:?}"
+    );
+    let (status, segments, elapsed) = get("v0.m3u8", false).await;
+    assert_eq!((status, segments), (200, 2));
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    std::fs::write(&variant, playlist(1, false)).unwrap();
+    let (status, segments, elapsed) = get("v0.m3u8", false).await;
+    assert_eq!((status, segments), (200, 1));
+    assert!(
+        elapsed >= Duration::from_millis(950) && elapsed < Duration::from_millis(1900),
+        "{elapsed:?}"
+    );
+    // A finished short playlist (a brief music track) is served at once.
+    std::fs::write(&variant, playlist(1, true)).unwrap();
+    let (status, segments, elapsed) = get("v0.m3u8", false).await;
+    assert_eq!((status, segments), (200, 1));
+    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    // The bound runs from the request. A playlist first published after it,
+    // as by a slow transcode, is served at once with one segment.
+    std::fs::remove_file(&variant).unwrap();
+    let writer = publish(1300, playlist(1, false));
+    let (status, segments, elapsed) = get("v0.m3u8", false).await;
+    writer.await.unwrap();
+    assert_eq!((status, segments), (200, 1));
+    assert!(
+        elapsed >= Duration::from_millis(1250) && elapsed < Duration::from_millis(1900),
+        "{elapsed:?}"
+    );
+    // Two segments are not enough for a native player.
+    std::fs::write(&variant, playlist(2, false)).unwrap();
     let writer = publish(400, playlist(3, false));
     let (status, segments, elapsed) = get("v0.m3u8", true).await;
     writer.await.unwrap();
@@ -2496,9 +2530,11 @@ async fn native_hls_playlist_is_held_until_it_can_start() {
 
     // A completed encode is served at once, as is a stopped session's 404.
     stream.finished.store(true, Ordering::Release);
-    let (status, segments, elapsed) = get("v0.m3u8", true).await;
-    assert_eq!((status, segments), (200, 1));
-    assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    for native in [true, false] {
+        let (status, segments, elapsed) = get("v0.m3u8", native).await;
+        assert_eq!((status, segments), (200, 1), "native {native}");
+        assert!(elapsed < Duration::from_millis(500), "{elapsed:?}");
+    }
     stream.finished.store(false, Ordering::Release);
     let held = tokio::spawn(get("v0.m3u8", true));
     tokio::time::sleep(Duration::from_millis(200)).await;
