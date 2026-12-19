@@ -395,7 +395,7 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
                     );
                     break;
                 }
-                if let Err(error) = scan::library(
+                let result = scan::library(
                     &app,
                     id,
                     root.clone(),
@@ -403,11 +403,11 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
                     music,
                     &mut budget,
                 )
-                .await
+                .await;
+                if let Err(error) = result
+                    && !budget.exhausted()
                 {
-                    if !budget.exhausted() {
-                        tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; interval scans will retry");
-                    }
+                    tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; interval scans will retry");
                 }
                 if app.cancel.is_cancelled() {
                     return;
