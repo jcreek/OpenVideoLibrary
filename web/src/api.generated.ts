@@ -39,3 +39,5 @@ export type Channel = { "id": number; "tuner_id": number; "name": string; "numbe
 export type Programme = { "start": number; "stop": number; "title": string; "description": string };
 export type LivePlayback = { "Mode"?: "transcode" | "remux" };
 export type LiveTvAccess = { "Allowed": boolean };
+export type UserData = { "favorite": boolean; "stars": (number | null) };
+export type UserDataUpdate = { "Favorite"?: boolean; "Stars"?: (number | null) };

@@ -1688,3 +1688,43 @@ test('an administrator adds a tuner and watches a live channel with its guide',a
   for(const t of tuners.filter((t:{name:string})=>t.name===tunerName))await page.request.delete('/api/v1/livetv/tuners/'+t.id,{headers});
  }
 });
+
+test('favourites, my rating and playback preferences follow the account',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const find=async()=>(await (await page.request.get('/api/v1/items')).json()).find((i:{series:string,season:number,episode:number})=>i.series==='Example'&&i.season===1&&i.episode===1);
+ if(!await find())expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Favourites TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const item=await find();expect(item).toBeDefined();
+ // Start from a known state: another engine's run shares the account.
+ await page.request.put('/api/v1/items/'+item.id+'/user-data',{headers,data:{Favorite:false,Stars:null}});
+ await page.request.put('/api/v1/me/preferences',{headers,data:{}});
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).first().click();
+  await page.getByRole('button',{name:'Add to favourites',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Remove from favourites',exact:true})).toHaveAttribute('aria-pressed','true');
+  await page.getByLabel('My rating',{exact:true}).selectOption('4');
+  await expect.poll(async()=>(await (await page.request.get('/api/v1/items/'+item.id+'/user-data')).json()).stars).toBe(4);
+  await page.getByLabel('Playback',{exact:true}).selectOption('transcode');
+  await expect.poll(async()=>(await (await page.request.get('/api/v1/me/preferences')).json()).playbackMode).toBe('transcode');
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+  await page.getByLabel('Favourites only',{exact:true}).check();
+  const titles=page.locator('.card h2');
+  await expect(titles).toHaveText([item.title]);
+  // A fresh page restores the saved playback choice and the item's state.
+  await page.reload();await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).first().click();
+  await expect(page.getByLabel('Playback',{exact:true})).toHaveValue('transcode');
+  await expect(page.getByLabel('My rating',{exact:true})).toHaveValue('4');
+  await expect(page.getByRole('button',{name:'Remove from favourites',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+ }finally{
+  await page.request.put('/api/v1/items/'+item.id+'/user-data',{headers,data:{Favorite:false,Stars:null}});
+  await page.request.put('/api/v1/me/preferences',{headers,data:{}});
+ }
+});

@@ -81,3 +81,18 @@ CREATE INDEX IF NOT EXISTS ovl_programmes_window ON ovl_programmes(tuner_id,guid
 CREATE TABLE IF NOT EXISTS ovl_livetv_access (
  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE
 );
+-- Per-account favourites and star ratings (1 to 5). Additive.
+CREATE TABLE IF NOT EXISTS ovl_user_items (
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ favorite INTEGER NOT NULL DEFAULT 0 CHECK(favorite IN (0,1)),
+ stars INTEGER CHECK(stars BETWEEN 1 AND 5),
+ updated INTEGER NOT NULL,
+ PRIMARY KEY(user_id,item_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ovl_user_items_favorites ON ovl_user_items(user_id,item_id) WHERE favorite=1;
+-- Per-account client preferences: one bounded JSON object. Additive.
+CREATE TABLE IF NOT EXISTS ovl_preferences (
+ user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ data TEXT NOT NULL CHECK(length(data) <= 8192 AND json_valid(data) AND json_type(data)='object')
+);

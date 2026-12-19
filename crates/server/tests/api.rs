@@ -8932,3 +8932,318 @@ async fn a_ratings_table_from_the_first_ratings_build_gains_the_nfo_columns() {
     let app = App::open(config(root.path())).unwrap();
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn favourites_and_stars_are_per_account_and_follow_current_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("fav");
+    std::fs::create_dir_all(&media).unwrap();
+    for name in ["Alpha.mkv", "Beta.mkv", "Gamma.mkv"] {
+        std::fs::write(media.join(name), b"film").unwrap();
+    }
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Fav","Path":media,"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let library = v["id"].as_i64().unwrap();
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let id = |title: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (alpha, beta, gamma) = (id("Alpha"), id("Beta"), id("Gamma"));
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"fan","Password":"test-password-123","Libraries":[library]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let fan = account(&router, "fan").await;
+    let fan_id = request(&router, "GET", "/api/v1/me", Some(&fan), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let set = async |token: &str, item: i64, body: Value| {
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/items/{item}/user-data"),
+            Some(token),
+            Some(body),
+        )
+        .await
+    };
+    // Defaults, then updates that report the stored state.
+    let (status, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{alpha}/user-data"),
+        Some(&fan),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, v),
+        (StatusCode::OK, json!({"favorite":false,"stars":null}))
+    );
+    assert_eq!(
+        set(&fan, alpha, json!({"Favorite":true,"Stars":5})).await,
+        (StatusCode::OK, json!({"favorite":true,"stars":5}))
+    );
+    assert_eq!(
+        set(&fan, beta, json!({"Favorite":false,"Stars":2})).await.1,
+        json!({"favorite":false,"stars":2})
+    );
+    assert_eq!(
+        set(&fan, gamma, json!({"Favorite":true,"Stars":null}))
+            .await
+            .0,
+        200
+    );
+    for bad in [
+        json!({"Favorite":true,"Stars":0}),
+        json!({"Favorite":true,"Stars":6}),
+        json!({"Favorite":"yes"}),
+        json!({"Favorite":true,"Stars":3,"Extra":1}),
+    ] {
+        assert_eq!(set(&fan, alpha, bad.clone()).await.0, 400, "{bad}");
+    }
+    // Absent fields stay as they are; null clears stars.
+    assert_eq!(
+        set(&fan, beta, json!({"Favorite":true})).await.1,
+        json!({"favorite":true,"stars":2})
+    );
+    assert_eq!(
+        set(&fan, beta, json!({"Favorite":false})).await.1,
+        json!({"favorite":false,"stars":2})
+    );
+    assert_eq!(
+        set(&fan, beta, json!({"Stars":null,"Favorite":false}))
+            .await
+            .1,
+        json!({"favorite":false,"stars":null})
+    );
+    assert_eq!(
+        set(&fan, beta, json!({"Stars":2})).await.1,
+        json!({"favorite":false,"stars":2})
+    );
+    let mut favourites = listed(&router, "/api/v1/items?favorites=true", &fan).await;
+    favourites.sort();
+    let mut expected = vec![alpha, gamma];
+    expected.sort();
+    assert_eq!(favourites, expected);
+    // Searches and library filters combine with it.
+    assert_eq!(
+        listed(&router, "/api/v1/items?favorites=true&q=Alpha", &fan).await,
+        vec![alpha]
+    );
+    assert_eq!(
+        listed(
+            &router,
+            &format!("/api/v1/items?favorites=true&library={library}"),
+            &fan
+        )
+        .await
+        .len(),
+        2
+    );
+    // Another account's favourites are its own.
+    assert!(
+        listed(&router, "/api/v1/items?favorites=true", &admin)
+            .await
+            .is_empty()
+    );
+    let (_, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{alpha}/user-data"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(v, json!({"favorite":false,"stars":null}));
+    // A parental limit hides a favourite, and its data, like any item.
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')",
+                [gamma],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{fan_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        listed(&router, "/api/v1/items?favorites=true", &fan).await,
+        vec![alpha]
+    );
+    let (status, _) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{gamma}/user-data"),
+        Some(&fan),
+        None,
+    )
+    .await;
+    assert_eq!(status, 404);
+    assert_eq!(
+        set(&fan, gamma, json!({"Favorite":false,"Stars":null}))
+            .await
+            .0,
+        404
+    );
+    // Revoking the library grant hides everything.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{fan_id}/access"),
+        Some(&admin),
+        Some(json!({"Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert!(
+        listed(&router, "/api/v1/items?favorites=true", &fan)
+            .await
+            .is_empty()
+    );
+    assert_eq!(
+        set(&fan, alpha, json!({"Favorite":false,"Stars":null}))
+            .await
+            .0,
+        404
+    );
+    // Clearing both removes the row.
+    assert_eq!(
+        set(&admin, beta, json!({"Favorite":true,"Stars":1}))
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        set(&admin, beta, json!({"Favorite":false,"Stars":null}))
+            .await
+            .0,
+        200
+    );
+    let rows: i64 = app
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM ovl_user_items WHERE user_id=1",
+                [],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(rows, 0);
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn preferences_are_a_bounded_object_per_account() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let (status, v) = request(&router, "GET", "/api/v1/me/preferences", Some(&admin), None).await;
+    assert_eq!((status, v), (StatusCode::OK, json!({})));
+    let prefs = json!({"playbackMode":"transcode","adaptive":true,"nested":{"a":[1,2]}});
+    let (status, v) = request(
+        &router,
+        "PUT",
+        "/api/v1/me/preferences",
+        Some(&admin),
+        Some(prefs.clone()),
+    )
+    .await;
+    assert_eq!((status, v), (StatusCode::OK, prefs.clone()));
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me/preferences", Some(&admin), None)
+            .await
+            .1,
+        prefs
+    );
+    for bad in [json!([1]), json!("x"), json!(null)] {
+        assert_eq!(
+            request(
+                &router,
+                "PUT",
+                "/api/v1/me/preferences",
+                Some(&admin),
+                Some(bad.clone())
+            )
+            .await
+            .0,
+            400,
+            "{bad}"
+        );
+    }
+    let large = json!({"x":"y".repeat(9000)});
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            "/api/v1/me/preferences",
+            Some(&admin),
+            Some(large)
+        )
+        .await
+        .0,
+        413
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me/preferences", Some(&admin), None)
+            .await
+            .1,
+        prefs
+    );
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"other","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let other = account(&router, "other").await;
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me/preferences", Some(&other), None)
+            .await
+            .1,
+        json!({})
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me/preferences", None, None)
+            .await
+            .0,
+        401
+    );
+    app.shutdown().await;
+}

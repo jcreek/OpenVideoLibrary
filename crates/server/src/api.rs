@@ -32,6 +32,7 @@ pub fn routes(app: Arc<App>) -> Router {
             ),
         )
         .route("/logout", post(auth::logout))
+        .route("/me/preferences", get(preferences).put(set_preferences))
         .route("/libraries", get(libraries).post(add_library))
         .route("/users", get(users).post(add_user))
         .route("/users/{id}/access", put(grants))
@@ -61,6 +62,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/scan", get(scan_status).post(scan_start))
         .route("/items/{id}", axum::routing::patch(edit_item))
         .route("/items/{id}/progress", put(progress))
+        .route("/items/{id}/user-data", get(user_data).put(set_user_data))
         .route("/items/{id}/file", get(media::file))
         .route("/items/{id}/probe", get(media::probe))
         .route("/items/{id}/telemetry", post(telemetry))
@@ -465,7 +467,9 @@ pub fn item_query(
         .unwrap_or(0)
         .max(0);
     let continuing = q.get("continue").is_some_and(|v| v == "true");
+    let favorites = q.get("favorites").is_some_and(|v| v == "true");
     if !continuing
+        && !favorites
         && ["q", "series", "season"]
             .iter()
             .all(|key| q.get(*key).is_none_or(String::is_empty))
@@ -523,6 +527,11 @@ pub fn item_query(
     if continuing {
         sql.push_str(" AND p.position>0 AND p.watched=0");
     }
+    // After the search argument, so its cached-plan swap below is unaffected.
+    if favorites {
+        sql.push_str(" AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=i.id AND ui.favorite=1)");
+        args.push(u.id.into());
+    }
     sql.push_str(" AND ");
     sql.push_str(&crate::ratings::clause("i.id"));
     args.extend(u.rating_args().map(Sql::from));
@@ -545,6 +554,7 @@ pub fn item_query(
         .iter()
         .all(|key| q.get(*key).is_none_or(|v| v.is_empty()))
         && !continuing
+        && !favorites
     {
         if let Some(term) = q.get("q").filter(|v| !v.is_empty()) {
             crate::search::plan(c, &format!("\"{}\"*", term.replace('"', "\"\"")))?
@@ -566,6 +576,7 @@ pub fn item_query(
         .iter()
         .all(|key| q.get(*key).is_none_or(|v| v.is_empty()))
         && !continuing
+        && !favorites
         && (q.get("q").is_none_or(|v| v.is_empty()) || broad_search)
     {
         sql = sql.replace(
@@ -769,4 +780,141 @@ async fn telemetry(
     }
     tracing::info!(event=%b.event,duration_ms=b.duration_ms,mode=%b.mode,"client playback measurement (untrusted observation)");
     Ok(Json(json!({"ok":true})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct UserData {
+    /// Absent leaves it unchanged.
+    favorite: Option<bool>,
+    /// Absent leaves it unchanged; null clears it.
+    #[serde(default, deserialize_with = "present")]
+    stars: Option<Option<i64>>,
+}
+
+/// Distinguishes a field given as null from an absent one.
+fn present<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<Option<i64>>, D::Error> {
+    Option::<i64>::deserialize(d).map(Some)
+}
+
+fn read_user_data(c: &rusqlite::Connection, user: i64, item: i64) -> rusqlite::Result<Value> {
+    let row: Option<(bool, Option<i64>)> = c
+        .query_row(
+            "SELECT favorite,stars FROM ovl_user_items WHERE user_id=? AND item_id=?",
+            [user, item],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let (favorite, stars) = row.unwrap_or((false, None));
+    Ok(json!({"favorite": favorite, "stars": stars}))
+}
+
+/// The caller's favourite flag and star rating for an item they can see.
+async fn user_data(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    media::locate_item(&app, u, id, false).await?;
+    Ok(Json(
+        app.db
+            .call(move |c| Ok(read_user_data(c, u.id, id)?))
+            .await?,
+    ))
+}
+
+async fn set_user_data(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    let b: UserData = parse(&body)?;
+    if b.stars.flatten().is_some_and(|s| !(1..=5).contains(&s)) {
+        return Err(Error::new(400, "stars must be 1 to 5, or null"));
+    }
+    media::locate_item(&app, u, id, false).await?;
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                let tx = c.transaction()?;
+                let current = read_user_data(&tx, u.id, id)?;
+                let favorite = b.favorite.unwrap_or(current["favorite"] == true);
+                let stars = b.stars.unwrap_or(current["stars"].as_i64());
+                if !favorite && stars.is_none() {
+                    tx.execute(
+                        "DELETE FROM ovl_user_items WHERE user_id=? AND item_id=?",
+                        [u.id, id],
+                    )?;
+                } else {
+                    tx.execute(
+                        "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) VALUES(?,?,?,?,?)
+                         ON CONFLICT(user_id,item_id) DO UPDATE SET favorite=excluded.favorite,stars=excluded.stars,updated=excluded.updated",
+                        params![u.id, id, favorite, stars, auth::now()],
+                    )?;
+                }
+                let state = read_user_data(&tx, u.id, id)?;
+                tx.commit()?;
+                Ok(state)
+            })
+            .await?,
+    ))
+}
+
+/// Largest stored preferences object, in bytes of JSON.
+const MAX_PREFERENCES: usize = 8192;
+
+/// The caller's client preferences: a JSON object the server stores but does
+/// not interpret, `{}` until set.
+async fn preferences(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+) -> Result<Json<Value>> {
+    let data: Option<String> = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT data FROM ovl_preferences WHERE user_id=?",
+                [u.id],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .await?;
+    Ok(Json(match data {
+        Some(data) => serde_json::from_str(&data)
+            .map_err(|_| Error::new(500, "stored preferences unreadable"))?,
+        None => json!({}),
+    }))
+}
+
+async fn set_preferences(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    if body.len() > MAX_PREFERENCES {
+        return Err(Error::new(413, "preferences too large"));
+    }
+    let value: Value =
+        serde_json::from_slice(&body).map_err(|_| Error::new(400, "invalid JSON"))?;
+    if !value.is_object() {
+        return Err(Error::new(400, "preferences must be a JSON object"));
+    }
+    let data = value.to_string();
+    if data.len() > MAX_PREFERENCES {
+        return Err(Error::new(413, "preferences too large"));
+    }
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_preferences(user_id,data) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET data=excluded.data",
+                params![u.id, data],
+            )?;
+            Ok(())
+        })
+        .await?;
+    Ok(Json(value))
 }
