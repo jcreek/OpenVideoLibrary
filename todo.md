@@ -199,6 +199,9 @@ excluded. Rust is the chosen backend; retain Svelte and introduce no Go builds.
 
 ## External prerequisites
 
+[OWNER-ACTIONS](docs/OWNER-ACTIONS.md) lists each one with the smallest action
+that unblocks it.
+
 - [ ] Separate read-only N100 fixture mount and representative real media,
   including HDR content, for NAS/visual acceptance.
 - [ ] Additional dedicated Docker storage or an authorized builder for fresh
