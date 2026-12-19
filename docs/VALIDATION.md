@@ -2497,6 +2497,18 @@ completed encode and a playlist first published after the 1 s bound (served
 at once with one segment); with the MSE threshold set back to one segment it
 fails. Independent review found no blocking issue. It flagged that the
 browser case no longer guarded the fix with the hold (fixed as above) and
-that the docs overstated the hold for slow encoders (now qualified). Local loopback with a generated file only; slow encoders, N100, SMB
+that the docs overstated the hold for slow encoders (now qualified).
+
+It also found that `play()` at `canplay` overrode a pause made before
+`canplay`, and that listeners from starts that never reached `canplay`
+accumulated. A per-start AbortController now cancels the start on `pause`,
+on the next start and in `stopPlayer()`. The new browser case "a pause
+before playback can start is kept" delays the first fragment, plays and
+pauses before any data arrives, and requires the element to stay paused at
+the start: with the App.svelte of `1c35622` it failed in all three engines
+(2 runs each, `paused: false`); with the fix it passed 3/3 in each. The
+follow-up review found nothing blocking; its minor point (the trim could
+consume a late reload of the pre-seek session) is fixed by trimming only
+the new session's playlist. Local loopback with a generated file only; slow encoders, N100, SMB
 and real media are unmeasured.
 

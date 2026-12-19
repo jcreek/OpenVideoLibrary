@@ -380,7 +380,11 @@ The web player also calls `play()` once at `canplay` for each playback
 start. The `autoplay` attribute waits for `HAVE_ENOUGH_DATA`; after an fMP4
 remux seek, Firefox held one buffered fragment at `HAVE_FUTURE_DATA` until
 hls.js reloaded the playlist a target duration later. A rejected `play()`
-is the browser's autoplay policy and leaves playback paused, as before. A held request still rechecks
+is the browser's autoplay policy and leaves playback paused, as before. A
+`pause` event before `canplay` cancels it, as `pause()` cancels autoplay;
+the next start or stopping the player removes listeners that never fired.
+A `pause()` call on an element that is already paused fires no event, so
+it does not cancel this start. A held request still rechecks
 library access and ends when the session stops.
 
 Clients may request `generated_h264_profile: "constrained_baseline"` for

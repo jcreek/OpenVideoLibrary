@@ -1487,10 +1487,12 @@ test('HLS playback starts once it can play, without waiting for more data',async
  // The server hold now lists two fragments up front. Recreate the state
  // that stalled: the first playlist after the seek names one fragment and
  // is unfinished. Later reloads pass through.
- let trimNext=false,trimmed=0;
+ // Only the new session's playlist is trimmed: a late reload of the
+ // pre-seek session must not use up the one trim.
+ let trimNext=false,trimmed=0,before='';
  await page.route('**/api/v1/playback/*/v0.m3u8',async route=>{
   const response=await route.fetch(),text=await response.text();
-  if(!trimNext)return route.fulfill({response,body:text});
+  if(!trimNext||!before||route.request().url().includes(before))return route.fulfill({response,body:text});
   trimNext=false;trimmed++;
   const lines=text.split('\n'),first=lines.findIndex(l=>l.startsWith('#EXTINF'));
   await route.fulfill({response,body:lines.slice(0,first+2).join('\n')+'\n'});
@@ -1507,7 +1509,9 @@ test('HLS playback starts once it can play, without waiting for more data',async
   await page.getByLabel('Playback',{exact:true}).selectOption('remux');
   const created=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST');
   await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
-  expect((await (await created).json()).mode).toBe('remux');
+  const first=await (await created).json();
+  expect(first.mode).toBe('remux');
+  before=first.id;
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.currentSrc.startsWith('blob:'))).toBe(true);
   // Seeking to 31 s copies video from the 30 s keyframe.
   const seeked=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST'&&r.request().postDataJSON().Start===31);
@@ -1520,6 +1524,53 @@ test('HLS playback starts once it can play, without waiting for more data',async
   // reloads the playlist one 4 s target duration later.
   await expect.poll(()=>video.evaluate((v:HTMLVideoElement,lead:number)=>({playing:!v.paused,advanced:v.currentTime>lead+0.5}),lead),{timeout:3500}).toEqual({playing:true,advanced:true});
   expect(trimmed).toBe(1);
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
+ }finally{
+  await page.unrouteAll({behavior:'ignoreErrors'});
+  for(const id of sessions)await page.request.delete('/api/v1/playback/'+id,{headers}).catch(()=>{});
+ }
+});
+
+// play() at canplay must not undo a pause made while the stream was loading.
+test('a pause before playback can start is kept',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ // Other cases add libraries elsewhere; make sure the shared fixture folder is one.
+ const items=async()=>(await (await page.request.get('/api/v1/items')).json()).find((i:{series:string,season:number,episode:number})=>i.series==='Example'&&i.season===1&&i.episode===2);
+ if(!await items())expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Pause TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const item=await items();
+ expect(item).toBeDefined();
+ expect((await page.request.put('/api/v1/items/'+item.id+'/progress',{headers,data:{Position:0,Watched:false}})).status()).toBe(200);
+ const endpoint='/api/v1/items/'+item.id+'/playback';
+ // The first fragment is slow, so the pause lands before canplay.
+ let released=false;
+ await page.route(/\/api\/v1\/playback\/[^/]+\/v0-0\.(ts|m4s)$/,async route=>{await new Promise(r=>setTimeout(r,1500));released=true;await route.continue().catch(()=>{});});
+ const sessions:string[]=[];
+ page.on('response',async r=>{if(r.request().method()==='POST'&&new URL(r.url()).pathname===endpoint&&r.status()===201)sessions.push((await r.json()).id);});
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).click();
+  const video=page.locator('video');
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(1);
+  await video.evaluate((v:HTMLVideoElement)=>{v.pause();v.currentTime=0;});
+  await page.getByLabel('Playback',{exact:true}).selectOption('remux');
+  const created=page.waitForResponse(r=>new URL(r.url()).pathname===endpoint&&r.request().method()==='POST');
+  await page.getByRole('button',{name:'Apply playback settings',exact:true}).click();
+  const session=await (await created).json();
+  expect(session.mode).toBe('remux');
+  // hls.js attaches a blob: source; native WebKit HLS loads the playlist URL.
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement,id:string)=>v.currentSrc.startsWith('blob:')||v.currentSrc.includes(id),session.id)).toBe(true);
+  expect(await video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeLessThan(3);
+  // As a user would: start, then pause, before any media data has arrived.
+  await video.evaluate((v:HTMLVideoElement)=>{void v.play().catch(()=>{});v.pause();});
+  await expect.poll(()=>released).toBe(true);
+  await expect.poll(()=>video.evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(3);
+  await page.waitForTimeout(1000);
+  expect(await video.evaluate((v:HTMLVideoElement)=>({paused:v.paused,time:v.currentTime<0.2}))).toEqual({paused:true,time:true});
   await page.getByRole('button',{name:'Close player',exact:true}).click();
  }finally{
   await page.unrouteAll({behavior:'ignoreErrors'});
