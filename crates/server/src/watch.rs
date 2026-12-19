@@ -24,7 +24,11 @@
 //!
 //! Watching is best effort. A root that cannot be watched (unavailable, or out
 //! of kernel watches) is logged and retried with exponential backoff, and
-//! interval scans still run. Network filesystems may not report remote
+//! interval scans still run. A recursive watch whose setup takes longer than
+//! its bound counts as failed even if it later completes, so a very large
+//! tree on slow storage may never count as watched. Events are not drained
+//! while watches are being placed, so a burst during a long setup can
+//! overflow the queue and cause full scans. Network filesystems may not report remote
 //! changes, and mounts nested inside a root are not re-watched when they
 //! change.
 
@@ -301,6 +305,26 @@ pub fn start(app: Arc<App>) {
                         // placing a watch) do not mean changes were lost, so
                         // they are logged, at most once a minute, not scanned.
                         Err(error) => {
+                            // Out of kernel watches while adding a new
+                            // directory: that subtree is unwatched, so the
+                            // library is re-watched with backoff and fully
+                            // scanned once the watch is placed again.
+                            if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
+                                for path in &error.paths {
+                                    if let Some((id, _)) = owner(&watched, path)
+                                        && let Some(w) = watched.get_mut(&id)
+                                        && w.identity.is_some()
+                                    {
+                                        w.identity = None;
+                                        w.failures = 1;
+                                        w.retry_at = now + backoff(1);
+                                    }
+                                }
+                                app.watched_roots.store(
+                                    watched.values().filter(|w| w.identity.is_some()).count(),
+                                    Ordering::Release,
+                                );
+                            }
                             if logged.is_none_or(|at| at.elapsed() >= ERROR_LOG) {
                                 logged = Some(now);
                                 tracing::warn!(%error, "filesystem watch error");
@@ -364,6 +388,13 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
         } else {
             let mut budget = scan::Budget::new();
             for path in &change.paths {
+                if budget.exhausted() {
+                    tracing::warn!(
+                        library = id,
+                        "watched changes exceed one scan's budget; interval scans will finish them"
+                    );
+                    break;
+                }
                 if let Err(error) = scan::library(
                     &app,
                     id,
@@ -374,7 +405,9 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
                 )
                 .await
                 {
-                    tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; interval scans will retry");
+                    if !budget.exhausted() {
+                        tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; interval scans will retry");
+                    }
                 }
                 if app.cancel.is_cancelled() {
                     return;
@@ -422,12 +455,17 @@ async fn sync_roots(
         {
             let busy = busy.clone();
             move || {
+                struct Release(Arc<AtomicBool>);
+                impl Drop for Release {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::Release);
+                    }
+                }
                 if busy.swap(true, Ordering::AcqRel) {
                     return Err(std::io::Error::other("earlier watch work still running"));
                 }
-                let ids = roots.iter().map(|root| identity(root)).collect::<Vec<_>>();
-                busy.store(false, Ordering::Release);
-                Ok(ids)
+                let _release = Release(busy);
+                Ok(roots.iter().map(|root| identity(root)).collect::<Vec<_>>())
             }
         },
     )
@@ -435,7 +473,15 @@ async fn sync_roots(
     {
         Ok(Ok(identities)) => identities,
         Ok(Err(error)) => {
-            tracing::debug!(%error, "library roots not rechecked");
+            // While a stalled call holds watch work, new libraries and changed
+            // roots are not picked up. Existing watches keep working.
+            static SKIPPED: Mutex<Option<Instant>> = Mutex::new(None);
+            if let Ok(mut last) = SKIPPED.lock()
+                && last.is_none_or(|at| at.elapsed() >= Duration::from_secs(600))
+            {
+                *last = Some(Instant::now());
+                tracing::warn!(%error, "library roots not rechecked; a filesystem call is stalled");
+            }
             return;
         }
         Err(error) => {

@@ -60,6 +60,10 @@ pub(crate) struct Budget {
     metadata_deadline: Instant,
 }
 impl Budget {
+    /// Whether no walking work is left.
+    pub(crate) fn exhausted(&self) -> bool {
+        self.visits == 0 || Instant::now() > self.deadline
+    }
     pub(crate) fn new() -> Self {
         let now = Instant::now();
         Self {
@@ -271,9 +275,16 @@ pub(crate) async fn library(
         cancel.cancel();
     }
     drop(rx);
-    let (seen, visited) = producer
+    let walked = producer
         .await
-        .map_err(|_| Error::new(500, "scan worker failed"))??;
+        .map_err(|_| Error::new(500, "scan worker failed"))?;
+    if walked
+        .as_ref()
+        .is_err_and(|error| error.1 == "scan work budget exceeded")
+    {
+        budget.visits = 0;
+    }
+    let (seen, visited) = walked?;
     budget.visits = budget.visits.saturating_sub(visited);
     result?;
     if full && seen == 0 {
