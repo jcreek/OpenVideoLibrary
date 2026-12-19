@@ -3081,6 +3081,19 @@ Tests:
   shared, read-only, with its titles. It passes in Chromium, Firefox and
   Playwright WebKit.
 
+Verification on 6a11cd3 (the review fixes):
+- Locally (Apple M4, macOS): fmt, clippy, workspace tests and the web check
+  pass. The full Playwright suite passes: 101 passed and 1 skipped
+  (Chromium as Chrome, Firefox and Playwright WebKit). The ignored
+  generated-media tests (`OVL_ACCELERATOR=cpu`, 23 tests) pass.
+- N100 over SSH: environment, driver override, format, clippy, integration,
+  software media, physical SDR and physical HDR all pass. The record is in
+  `docs/validation-n100-collections.json`, redacted. The later season, search
+  and accessibility fixes (913bd0f, 7b311ad) were checked locally only.
+- Independent adversarial review over three rounds. The first found two
+  important leaks (hidden-title counts and the rule shown to readers), fixed
+  in 6a11cd3 with tests. No finding remains open.
+
 Not implemented: sharing with chosen accounts or groups, sorting or rating
 rules, and more than 200 titles in a smart collection. Not measured: the
 cost of opening a smart collection beyond that of the equivalent
