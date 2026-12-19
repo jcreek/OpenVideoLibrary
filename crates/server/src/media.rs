@@ -1317,6 +1317,21 @@ mod bounded_blocking_tests {
 
 #[cfg(test)]
 mod redact_tests {
+    #[tokio::test]
+    async fn trimmed_process_output_starts_at_a_whole_line() {
+        // An address straddling the 8 KiB cut must not survive without its
+        // scheme.
+        let mut text = "x".repeat(8192 - 20);
+        text.push_str(" http://host/user/secret/1.ts\nlast line\n");
+        text.insert_str(0, &"y".repeat(100));
+        let tail = super::tail_read(text.as_bytes()).await.unwrap();
+        let tail = String::from_utf8(tail).unwrap();
+        assert_eq!(tail, "last line\n");
+        assert!(!super::redact_urls(&tail).contains("secret"));
+        // Short output is kept whole.
+        assert_eq!(super::tail_read(&b"short\n"[..]).await.unwrap(), b"short\n");
+    }
+
     #[test]
     fn process_output_never_logs_stream_addresses() {
         assert_eq!(
