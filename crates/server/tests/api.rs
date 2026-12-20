@@ -12373,3 +12373,154 @@ async fn episodes_take_their_series_genres_from_tvshow_nfo() {
     assert_eq!(titles("genre=Special").await, ["Show 2"]);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn artist_images_come_from_the_artists_own_folder_under_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let music = std::fs::canonicalize(root.path()).unwrap().join("music");
+    // Artist/Album/track with Artist/artist.jpg; Solo/track with only
+    // folder.jpg; a compilation folder not named as its artist; a symlinked
+    // image; a rated artist.
+    for dir in [
+        "Band/First",
+        "Solo",
+        "Compilations/Mix",
+        "Linked/Album",
+        "Rated/Album",
+    ] {
+        std::fs::create_dir_all(music.join(dir)).unwrap();
+    }
+    std::fs::write(music.join("Band/artist.jpg"), b"band-image").unwrap();
+    std::fs::write(music.join("Band/folder.jpg"), b"band-folder").unwrap();
+    std::fs::write(music.join("Solo/folder.jpg"), b"solo-folder").unwrap();
+    std::fs::write(music.join("Compilations/folder.jpg"), b"compilation").unwrap();
+    std::fs::write(music.join("Rated/artist.jpg"), b"rated-image").unwrap();
+    std::fs::write(root.path().join("outside.jpg"), b"outside").unwrap();
+    std::os::unix::fs::symlink(
+        root.path().join("outside.jpg"),
+        music.join("Linked/artist.jpg"),
+    )
+    .unwrap();
+    std::fs::write(music.join("artist.jpg"), b"root-image").unwrap();
+    let tracks = [
+        ("Band/First/01.mp3", "Band"),
+        ("Solo/01.mp3", "Solo"),
+        ("Compilations/Mix/01.mp3", "Guest"),
+        ("Linked/Album/01.mp3", "Linked"),
+        ("Rated/Album/01.mp3", "Rated"),
+        ("Loose.mp3", "music"),
+    ];
+    let music_path = music.to_string_lossy().into_owned();
+    let paths: Vec<(String, String)> = tracks
+        .iter()
+        .map(|(p, a)| {
+            (
+                music.join(p).to_string_lossy().into_owned(),
+                (*a).to_owned(),
+            )
+        })
+        .collect();
+    app.db
+        .call(move |c| {
+            c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(40,'Music',?,'movie')", [&music_path])?;
+            c.execute("INSERT INTO ovl_music_libraries(library_id) VALUES(40)", [])?;
+            for (path, artist) in &paths {
+                c.execute("INSERT INTO items(title) VALUES('t')", [])?;
+                let item = c.last_insert_rowid();
+                c.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,40,?,1,1)", rusqlite::params![item, path])?;
+                let file = c.last_insert_rowid();
+                c.execute(
+                    "INSERT INTO ovl_music_tags(file_id,mtime,size,title,artist,album,disc,track) VALUES(?,1,1,'t',?,'a',1,1)",
+                    rusqlite::params![file, artist],
+                )?;
+                if artist == "Rated" {
+                    c.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')", [item])?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let image = async |token: &str, query: &str| {
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/music/artists/image?{query}"),
+            Some(token),
+            None,
+        )
+        .await
+    };
+    assert_eq!(
+        image(&admin, "library=40&artist=Band").await,
+        (StatusCode::OK, json!({"text":"band-image"}))
+    );
+    // The artist is the tag exactly; only the folder ignores case.
+    assert_eq!(
+        image(&admin, "library=40&artist=band").await.0,
+        404,
+        "tags are matched exactly"
+    );
+    assert_eq!(
+        image(&admin, "library=40&artist=Solo").await,
+        (StatusCode::OK, json!({"text":"solo-folder"}))
+    );
+    // Not the artist's folder, a symlink, or the library's own folder.
+    assert_eq!(image(&admin, "library=40&artist=Guest").await.0, 404);
+    assert_eq!(image(&admin, "library=40&artist=Linked").await.0, 404);
+    assert_eq!(image(&admin, "library=40&artist=music").await.0, 404);
+    assert_eq!(image(&admin, "library=40&artist=Nobody").await.0, 404);
+    for query in [
+        "library=40&artist=",
+        "library=x&artist=Band",
+        "artist=Band",
+        "library=40&artist=Band&extra=1",
+    ] {
+        assert_eq!(image(&admin, query).await.0, 400, "{query}");
+    }
+    // Readers: no grant, then a grant with a parental limit.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"listener","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let listener = account(&router, "listener").await;
+    assert_eq!(image(&listener, "library=40&artist=Band").await.0, 404);
+    let id = request(&router, "GET", "/api/v1/me", Some(&listener), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    for (path, body) in [
+        (
+            format!("/api/v1/users/{id}/access"),
+            json!({"Libraries":[40]}),
+        ),
+        (
+            format!("/api/v1/users/{id}/parental"),
+            json!({"MaxAge":13,"BlockUnrated":false}),
+        ),
+    ] {
+        assert_eq!(
+            request(&router, "PUT", &path, Some(&admin), Some(body))
+                .await
+                .0,
+            200
+        );
+    }
+    assert_eq!(
+        image(&listener, "library=40&artist=Band").await,
+        (StatusCode::OK, json!({"text":"band-image"}))
+    );
+    assert_eq!(image(&listener, "library=40&artist=Rated").await.0, 404);
+    assert_eq!(
+        image(&admin, "library=40&artist=Rated").await.1,
+        json!({"text":"rated-image"})
+    );
+    app.shutdown().await;
+}

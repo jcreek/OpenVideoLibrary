@@ -899,7 +899,7 @@ pub(crate) fn open_registered_file(_: &std::path::Path) -> std::io::Result<std::
     Err(std::io::Error::other("anchored media opens require Unix"))
 }
 
-async fn serve_artwork(app: &App, path: PathBuf, req: Request) -> Result<Response> {
+pub(crate) async fn serve_artwork(app: &App, path: PathBuf, req: Request) -> Result<Response> {
     let mime = match path.extension().and_then(|v| v.to_str()) {
         Some("jpg") => "image/jpeg",
         Some("png") => "image/png",

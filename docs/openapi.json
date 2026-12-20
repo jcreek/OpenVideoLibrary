@@ -2367,6 +2367,86 @@
         }
       }
     },
+    "/api/v1/music/artists/image": {
+      "get": {
+        "operationId": "get__music_artists_image",
+        "summary": "Serve an artist's image from the artist's own folder",
+        "description": "Looks in the folder of the artist's tracks the caller may play (library grant and parental limit), or that folder's parent, when it is named as the artist (ignoring case) and inside the library's folder but not that folder: artist.jpg/png/webp, then folder.jpg/png/webp. Symbolic links are not followed. At most 50 tracks and 4 folders are considered.",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "artist",
+            "in": "query",
+            "required": true,
+            "description": "The artist tag exactly, 1 to 800 bytes.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 800
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No track of this artist the caller may play, or no image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/music/artists": {
       "get": {
         "operationId": "get__music_artists",

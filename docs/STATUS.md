@@ -224,7 +224,8 @@ use the same bounded display and timing parser. Ordinary probe responses
 continue to omit lyric text.
 
 Music scans now build a bounded tag index for artist and album browsing, with
-album artist grouping, disc/track ordering and current grant checks.
+album artist grouping, disc/track ordering and current grant checks. Artist
+cards show `artist.jpg` (or `folder.jpg`) from the artist's own folder.
 
 Clients can optionally report an audio sample-rate ceiling for automatic
 direct-play negotiation and AAC output. The web client leaves it unset.

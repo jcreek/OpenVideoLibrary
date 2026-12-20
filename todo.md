@@ -177,6 +177,8 @@ Audit the complete inventory against the pinned release before claiming parity.
 
 - [ ] Finish music artwork/lyrics/formats and real-device audio acceptance;
   extend the existing album/artist browsing, direct audio and AAC HLS slices.
+  Done (20 December): artist images from the artist's own folder (evidence
+  in VALIDATION).
 - [ ] Inventory and implement books, comics, photos, music videos and other
   supported library types with their own clients and acceptance scenarios.
 - [x] Offer a film's versions and extras from its folder in movie libraries

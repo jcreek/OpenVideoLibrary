@@ -9,7 +9,7 @@ use axum::{
     Extension, Json,
     extract::{Query, State},
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -279,6 +279,114 @@ pub async fn artists(
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(json!(rows))
     }).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtistImageQuery {
+    library: i64,
+    artist: String,
+}
+
+/// Image names looked for in an artist's folder, in order.
+const ARTIST_IMAGES: &[&str] = &[
+    "artist.jpg",
+    "artist.png",
+    "artist.webp",
+    "folder.jpg",
+    "folder.png",
+    "folder.webp",
+];
+
+/// The folders an artist's image may be in: for each of the artist's
+/// tracks, its folder or that folder's parent, if named as the artist
+/// (ignoring case) and inside the library's folder but not that folder.
+pub fn artist_folders(
+    root: &std::path::Path,
+    artist: &str,
+    tracks: &[String],
+) -> Vec<std::path::PathBuf> {
+    let mut folders: Vec<std::path::PathBuf> = Vec::new();
+    for track in tracks {
+        let Some(album) = std::path::Path::new(track).parent() else {
+            continue;
+        };
+        for folder in [Some(album), album.parent()].into_iter().flatten() {
+            let named = folder
+                .file_name()
+                .is_some_and(|n| n.to_string_lossy().to_lowercase() == artist.to_lowercase());
+            if named
+                && folder != root
+                && folder.starts_with(root)
+                && !folders.iter().any(|f| f == folder)
+            {
+                folders.push(folder.to_path_buf());
+            }
+        }
+        if folders.len() >= 4 {
+            break;
+        }
+    }
+    folders
+}
+
+/// `GET /music/artists/image`: an image from the artist's own folder
+/// (`Artist/artist.jpg`, or its `folder.jpg`), found from the tracks the
+/// caller may play, under the same grant and parental checks.
+pub async fn artist_image(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Query(q): Query<ArtistImageQuery>,
+    req: axum::extract::Request,
+) -> Result<axum::response::Response> {
+    if q.artist.is_empty() || q.artist.len() > 800 {
+        return Err(Error::new(400, "invalid music artist"));
+    }
+    let artist = q.artist.clone();
+    let (root, tracks) = app
+        .db
+        .call(move |c| {
+            let root: Option<String> = c
+                .query_row(
+                    "SELECT l.path FROM libraries l JOIN ovl_music_libraries m ON m.library_id=l.id WHERE l.id=?",
+                    [q.library],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            let sql = format!(
+                "SELECT f.path {CURRENT} WHERE {FRESH} AND {grant} AND f.library_id=? AND t.artist=?
+                 ORDER BY f.path LIMIT 50",
+                grant = grant()
+            );
+            let [limit, unknown, unrated, _] = u.rating_args();
+            let tracks = c
+                .prepare(&sql)?
+                .query_map(
+                    params![u.admin, u.id, limit, unknown, unrated, limit, q.library, q.artist],
+                    |r| r.get::<_, String>(0),
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((root, tracks))
+        })
+        .await?;
+    // No visible track: the artist is not found, whatever is on disk.
+    let (Some(root), false) = (root, tracks.is_empty()) else {
+        return Err(Error::new(404, "music artist not found"));
+    };
+    for folder in artist_folders(std::path::Path::new(&root), &artist, &tracks) {
+        for name in ARTIST_IMAGES {
+            let path = folder.join(name);
+            if let Ok(real) = tokio::fs::canonicalize(&path).await
+                && real == path
+                && let Ok(m) = tokio::fs::metadata(&real).await
+                && m.is_file()
+                && m.len() < 20 << 20
+            {
+                return media::serve_artwork(&app, real, req).await;
+            }
+        }
+    }
+    Err(Error::new(404, "no artist image"))
 }
 
 #[derive(Deserialize)]

@@ -92,6 +92,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/genres", get(genres))
         .route("/music/albums", get(crate::music::albums))
         .route("/music/artists", get(crate::music::artists))
+        .route("/music/artists/image", get(crate::music::artist_image))
         .route("/music/tracks", get(crate::music::tracks))
         .route("/scan", get(scan_status).post(scan_start))
         .route("/items/{id}", axum::routing::patch(edit_item))

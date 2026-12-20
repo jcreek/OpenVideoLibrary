@@ -1123,6 +1123,9 @@ test('music library tags and decoded audio queue playback',async({page,browserNa
  await expect(page.getByRole('button',{name:/MUSIC ▶ First track/})).toBeVisible();
  await page.getByRole('button',{name:'Back to albums',exact:true}).click();
  await page.getByRole('button',{name:'Music artists',exact:true}).click();
+ // The fixture's tracks sit in the library's own folder, so the artist has no
+ // folder and no image: the card drops the image rather than show it broken.
+ await expect(page.getByRole('button',{name:/ARTIST Fixture Artist 1 albums · 2 tracks/}).locator('img')).toHaveCount(0);
  await page.getByRole('button',{name:/ARTIST Fixture Artist 1 albums · 2 tracks/}).click();
  await expect(page.locator('h1')).toHaveText('Fixture Artist');
  await expect(page.getByRole('button',{name:/ALBUM Fixture Album Fixture Artist · 2 tracks/})).toBeVisible();

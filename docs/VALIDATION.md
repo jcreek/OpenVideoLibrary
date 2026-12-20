@@ -4352,3 +4352,35 @@ format sections above:
 - Not run: container image rebuild with `tzdata`, HTTP or N100 measurement
   of the discovery queries, real-device audio.
 
+## Music artist images — 2026-12-20
+
+`GET /api/v1/music/artists/image?library=&artist=` serves an image from the
+artist's own folder, as Jellyfin reads one for music:
+- The folders come from the artist's tracks that the caller may play, read
+  with the same grant and parental checks as the track list: at most 50
+  tracks, in path order.
+- For each track, its folder and that folder's parent are used, when named
+  as the artist (ignoring case) and inside the library's folder. The
+  library's own folder is never used, so a flat library has no artist
+  images. A compilation folder not named as its artist is not used. At most
+  4 folders are tried.
+- In each folder, `artist.jpg`, `artist.png`, `artist.webp`, then
+  `folder.jpg`, `folder.png`, `folder.webp` are tried. A path that resolves
+  elsewhere (a symbolic link) is skipped. The file is then opened through
+  the anchored, no-follow open used for artwork, at most 20 MiB.
+- An artist with no track the caller may play is 404, whatever is on disk.
+- The web artists view shows the image on each artist card and drops it when
+  there is none.
+
+Tests:
+- `artist_images_come_from_the_artists_own_folder_under_access` (API) covers:
+  - `Artist/Album/track` with `artist.jpg` preferred over `folder.jpg`;
+  - tracks directly in the artist's folder using its `folder.jpg`;
+  - a compilation folder, a symlinked image, the library's own folder and an
+    unknown artist, each 404;
+  - 400 for bad parameters;
+  - a reader without the library (404), then with it (200);
+  - a parental limit hiding a rated artist's image.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "music library tags and
+  decoded audio queue playback", checks that an artist whose tracks sit in the
+  library's own folder shows no broken image.
