@@ -3951,6 +3951,21 @@ element count, so an `<actor>`'s or a set's nested elements do not:
     even when cached; extra file checks
     outside the scan's visit budget (bounded by the folders walked; NAS cost
     not measured).
+  - Verification:
+    - Locally (Apple M4, macOS) on df6f6e2, everything passed: fmt, clippy,
+      the workspace tests, the Python regressions (40), the ignored
+      generated-media tests (26), the web check and build, and Playwright
+      (119 passed, 1 skipped).
+    - Later commits: cfd579d (exact-name watcher match) reran only the
+      watcher unit and integration tests. c0f819c changed only a test.
+    - N100 over SSH on df6f6e2: integration failed. One watcher test,
+      `a_directory_symlink_out_of_the_root_is_not_watched`, read its
+      reconcile-count baseline before the count for its own marker file
+      rose. It then took that rise for a change outside the root; its check
+      that the outside file was not indexed passed. The test now waits for
+      the count to settle (c0f819c).
+    - N100 on c0f819c: all eight checks pass. The redacted record is in
+      `docs/validation-n100-tvshow.json`.
 
 `GET /api/v1/items` and smart collection rules take `genre` and
 `year_from`/`year_to` (`Genre`, `YearFrom`, `YearTo` in a rule):
