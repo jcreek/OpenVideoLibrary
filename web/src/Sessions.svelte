@@ -11,10 +11,11 @@ async function signOutOthers(){const done=await api('me/sessions/sign-out-others
 </script>
 
 <details ontoggle={(e)=>{if(e.currentTarget.open)guard(load);}}><summary>Signed-in devices</summary>
-{#if status}<p role="status">{status}</p>{/if}
+<p role="status">{status}</p>
 {#if signIns}
  <ul class="sessions">{#each signIns.sessions as s (s.id)}<li><b>{named(s.device)}</b>{s.current?' (this device)':''} · signed in {when(s.created)} · until {when(s.expires)}
   {#if !s.current} <button onclick={()=>guard(()=>signOut(s.id,s.device))} aria-label="Sign out {named(s.device)}, signed in {when(s.created)}">Sign out</button>{/if}</li>{/each}</ul>
+ {#if signIns.unlisted}<p class="note">{signIns.unlisted} more not listed.</p>{/if}
  {#if signIns.earlier}<p class="note">{signIns.earlier===1?'1 earlier session':`${signIns.earlier} earlier sessions`} from before devices were recorded.</p>{/if}
  {#if signIns.sessions.length>1||signIns.earlier}<button onclick={()=>guard(signOutOthers)}>Sign out all other sessions</button>{/if}
  <p class="note">The device name is what the browser reports. Each sign-in lasts a day.</p>

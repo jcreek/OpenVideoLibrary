@@ -10605,3 +10605,84 @@ async fn accounts_see_and_sign_out_their_own_sessions() {
         .unwrap();
     assert_eq!(orphans, 0);
 }
+
+#[tokio::test]
+async fn session_listing_edges_and_signing_yourself_out_everywhere() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    // No User-Agent: an empty label.
+    let bare = account(&router, "admin").await;
+    // Cookie authentication marks the current session too.
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/me/sessions")
+                .header("Cookie", format!("ovl_session={bare}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let list: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    let current: Vec<&Value> = list["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|s| s["current"] == true)
+        .collect();
+    assert_eq!(current.len(), 1, "{list}");
+    assert_eq!(current[0]["device"], "");
+    assert_eq!(list["unlisted"], 0);
+    // Beyond 200 recorded sign-ins the rest are counted, not listed.
+    app.db
+        .call(|c| {
+            let tx = c.transaction()?;
+            for n in 0..205 {
+                tx.execute(
+                    "INSERT INTO sessions VALUES(?,1,?)",
+                    rusqlite::params![format!("bulk{n}"), ovl_server::auth::now() + 3600],
+                )?;
+                tx.execute(
+                    "INSERT INTO ovl_session_info VALUES(?,?,0,'Bulk')",
+                    rusqlite::params![format!("bulk{n}"), format!("{n:032}")],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, list) = request(&router, "GET", "/api/v1/me/sessions", Some(&bare), None).await;
+    let total = 205 + 2; // the setup and helper sign-ins
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 200);
+    assert_eq!(list["unlisted"], total - 200);
+    // An administrator signing themselves out everywhere ends this request's
+    // session as well.
+    let (status, body) = request(
+        &router,
+        "DELETE",
+        "/api/v1/users/1/sessions",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, body["signed_out"].clone()),
+        (StatusCode::OK, json!(total))
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&admin), None)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&bare), None)
+            .await
+            .0,
+        401
+    );
+}

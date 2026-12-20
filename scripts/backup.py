@@ -49,7 +49,7 @@ def restore(source,destination):
         with sqlite3.connect(destination/'library.db') as db:
             db.execute('DELETE FROM sessions')
             # Sign-in details of the removed sessions, when the table exists.
-            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ovl_session_info'").fetchone():db.execute('DELETE FROM ovl_session_info')
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ovl_session_info'").fetchone():db.execute('DELETE FROM ovl_session_info')
             db.commit();validate(db)
     except BaseException:
         shutil.rmtree(destination);raise

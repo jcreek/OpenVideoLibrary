@@ -51,7 +51,12 @@ pub async fn mine(
                     params![u.id, now],
                     |r| r.get(0),
                 )?;
-                Ok(json!({"sessions": sessions, "earlier": earlier}))
+                let recorded: i64 = c.query_row(
+                    "SELECT count(*) FROM sessions s JOIN ovl_session_info i ON i.token=s.token WHERE s.user_id=? AND s.expires>?",
+                    params![u.id, now],
+                    |r| r.get(0),
+                )?;
+                Ok(json!({"sessions": sessions, "earlier": earlier, "unlisted": (recorded - LISTED).max(0)}))
             })
             .await?,
     ))

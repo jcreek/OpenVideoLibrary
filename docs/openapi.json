@@ -3923,16 +3923,22 @@
             "items": {
               "$ref": "#/components/schemas/SignIn"
             },
+            "maxItems": 200,
             "description": "Newest first, at most 200."
           },
           "earlier": {
             "type": "integer",
             "description": "Live sessions signed in before sign-in details were kept; they have no ID and end with \"sign out other sessions\" or on expiry."
+          },
+          "unlisted": {
+            "type": "integer",
+            "description": "Live recorded sign-ins beyond the 200 listed."
           }
         },
         "required": [
           "sessions",
-          "earlier"
+          "earlier",
+          "unlisted"
         ],
         "additionalProperties": false
       },

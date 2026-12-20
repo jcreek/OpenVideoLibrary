@@ -3348,8 +3348,12 @@ kept: it would need a database write on authenticated requests, which was
 not measured and is left out.
 
 - `GET /me/sessions`: the caller's live sign-ins, newest first, at most 200,
-  marking the one making the request; sessions from before this change have
-  no details and are only counted (`earlier`).
+  marking the one making the request (by Bearer token or cookie, as
+  authentication resolves it); sessions from before this change have no
+  details and are only counted (`earlier`), and recorded sign-ins beyond the
+  200 listed are counted as `unlisted`. These queries filter `sessions` by
+  account without an index, so each scans the live sessions (bounded by
+  sign-ins within a day); not measured.
 - `DELETE /me/sessions/{id}`: signs out one of the caller's own sessions; it
   ends at once. Another account's ID gets 404.
 - `POST /me/sessions/sign-out-others`: removes every other session of the
@@ -3359,7 +3363,10 @@ not measured and is left out.
   Used on your own account it ends the request's own session too.
 
 The web UI has a "Signed-in devices" panel for every account, and "Sign
-<account> out everywhere" in the administrator's account editor. The device
+<account> out everywhere" in the administrator's account editor, with no
+confirmation step; used on your own account, the page signs out at once.
+The restore script finds the table through `sqlite_master`, so it works with
+SQLite older than 3.33. The device
 label is whatever the browser reports, and the UI says so.
 
 Tests:
@@ -3373,6 +3380,11 @@ Tests:
   account's sessions, viewers get 403 and unknown accounts 404; details of
   a logged-out session and of sessions deleted with keys off are not
   listed, and maintenance removes them.
+- `session_listing_edges_and_signing_yourself_out_everywhere`: a sign-in
+  without a User-Agent has an empty label; cookie authentication marks the
+  current session; 207 recorded sign-ins list 200 and count 7 as unlisted;
+  an administrator signing themselves out everywhere removes all 207, and
+  the request's own token then gets 401.
 - `live_backup_restore_preserves_lists_and_revokes_sessions` now also checks
   that a restored database has no sign-in details, and the Python restore
   tests pass.
