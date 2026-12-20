@@ -4460,8 +4460,9 @@ Enhanced LRC puts a `<mm:ss.xx>` stamp before each word. These stamps are no
 longer shown as text. Each lyric line now carries the word timings in an
 optional `words` list, whose texts joined are the line's text:
 - Text before a line's first word stamp belongs to the first word.
-- A stamp with nothing after it (marking where the last word ends) adds no
-  word.
+- A stamp followed by nothing or only spaces (marking where a word ends,
+  as many tools write it) adds no word. Its spaces go to the word before.
+- At most 1024 word stamps are read from one line, one at a time.
 - A line with word stamps but no line stamp takes its time from the first
   word.
 - A line repeated at several line stamps keeps its text but no word timings,
@@ -4478,7 +4479,24 @@ Tests:
   - words, the lead-in text and the end stamp;
   - a line of words only, and a repeated line;
   - the offset, plain-text input and the 512-character cap;
-  - a line of stamps alone.
+  - a line of stamps alone;
+  - stamps at each word's end (`Hello<00:01.40> <00:01.50>world`, read as
+    "Hello world");
+  - the 1024-stamp limit.
 - Playwright (Chromium as Chrome, Firefox, WebKit), "music library tags and
   decoded audio queue playback": after seeking to 1 s, an enhanced line reads
   "Word by word" with no stamp shown, and only "Word" is marked as sung.
+
+Review: no blocking findings. Fixed:
+- Important: with a stamp at each word's end, the spaces between words were
+  dropped ("Helloworld"). These spaces now stay with the word before, and
+  this case is tested.
+- Minor: every word stamp of a line was collected before the 512-character
+  cap applied. Stamps are now read lazily, at most 1024 per line.
+
+Recorded, not fixed:
+- In `.lrc` files and embedded tags, a line with `<m:ss>` text and no line
+  stamp now becomes a timed line, by design.
+- No API test checks the JSON shape over HTTP. The unit test and the
+  generated types cover it.
+- The browser test does not check the underline style.

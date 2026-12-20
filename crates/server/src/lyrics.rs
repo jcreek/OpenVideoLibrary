@@ -50,46 +50,54 @@ fn stamp_ms(c: &regex::Captures) -> u64 {
     min * 60_000 + sec * 1000 + fraction
 }
 
+/// Word stamps read from one line at most; the rest of the line is cut.
+const MAX_WORD_STAMPS: usize = 1024;
+
 /// Splits an enhanced LRC line into its words and plain text, at most 512
 /// characters of text; `None` when it has no word stamps. Text before the
-/// first stamp belongs to the first word, and a stamp with no text after it
-/// (marking the end of the last word) adds no word.
+/// first stamp belongs to the first word. A stamp followed only by spaces
+/// (a word's end, as many tools write it) gives those spaces to the word
+/// before it, and adds no word of its own.
 fn words(text: &str) -> Option<(Vec<LyricWord>, String)> {
-    let first = WORD_STAMP.captures(text)?;
+    let mut stamps = WORD_STAMP
+        .captures_iter(text)
+        .take(MAX_WORD_STAMPS)
+        .peekable();
+    let lead_end = stamps.peek()?.get(0).unwrap().start();
     let mut words: Vec<LyricWord> = Vec::new();
-    let mut plain = String::new();
     let mut chars = 0;
-    let lead = &text[..first.get(0).unwrap().start()];
-    let stamps: Vec<_> = WORD_STAMP.captures_iter(text).collect();
-    for (i, c) in stamps.iter().enumerate() {
+    let mut first = true;
+    while let Some(c) = stamps.next() {
+        if chars >= 512 {
+            break;
+        }
         let end = stamps
-            .get(i + 1)
+            .peek()
             .map_or(text.len(), |n| n.get(0).unwrap().start());
         let mut word = String::new();
-        if i == 0 {
-            word.push_str(lead);
+        if first {
+            word.push_str(&text[..lead_end]);
+            first = false;
         }
         word.push_str(&text[c.get(0).unwrap().end()..end]);
         let word: String = word.chars().take(512 - chars).collect();
         chars += word.chars().count();
         if !word.trim().is_empty() {
-            plain.push_str(&word);
             words.push(LyricWord {
-                time_ms: stamp_ms(c),
+                time_ms: stamp_ms(&c),
                 text: word,
             });
-        }
-        if chars >= 512 {
-            break;
+        } else if let Some(last) = words.last_mut() {
+            last.text.push_str(&word);
         }
     }
-    let plain = plain.trim().to_owned();
     if let Some(last) = words.last_mut() {
         last.text = last.text.trim_end().to_owned();
     }
     if let Some(first) = words.first_mut() {
         first.text = first.text.trim_start().to_owned();
     }
+    let plain = words.iter().map(|w| w.text.as_str()).collect::<String>();
     Some((words, plain))
 }
 
@@ -422,6 +430,24 @@ mod tests {
                 .sum::<usize>(),
             512
         );
+        // A stamp at each word's end leaves the space with the word before.
+        let ends = parse(
+            "[00:01]<00:01.00>Hello<00:01.40> <00:01.50>world<00:02.00>",
+            true,
+        )
+        .unwrap();
+        assert_eq!(ends.lines[0].text, "Hello world");
+        assert_eq!(
+            ends.lines[0]
+                .words
+                .iter()
+                .map(|w| (w.time_ms, w.text.as_str()))
+                .collect::<Vec<_>>(),
+            vec![(1000, "Hello "), (1500, "world")]
+        );
+        // At most 1024 word stamps are read from a line.
+        let many = format!("[00:01]{}<00:09>late", "<00:01> ".repeat(2000));
+        assert!(parse(&many, true).unwrap().lines.is_empty());
         // Stamps alone are no line.
         assert!(
             parse("[00:01]<00:01><00:02>", true)
