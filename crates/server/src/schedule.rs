@@ -97,7 +97,7 @@ impl Schedules {
     fn bounds(&self, name: &str) -> Option<(u64, u64)> {
         match name {
             // A configured default beyond a month stays allowed.
-            LIBRARY_SCAN => Some((60, MONTH.max(self.scan_default))),
+            LIBRARY_SCAN => Some((60, MONTH.max(self.scan_default.min(i64::MAX as u64)))),
             LIVE_TV_REFRESH => Some((3600, MONTH)),
             _ => None,
         }

@@ -10306,3 +10306,48 @@ fn rfc3339(seconds: u64) -> String {
     humantime::format_rfc3339_seconds(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
         .to_string()
 }
+
+#[tokio::test]
+async fn an_export_cut_short_fails_instead_of_ending_cleanly() {
+    for cause in ["shutdown", "database"] {
+        let root = TempDir::new().unwrap();
+        let (app, router, admin) = setup(&root).await;
+        app.db
+            .call(|c| {
+                let tx = c.transaction()?;
+                for n in 0..6_000_i64 {
+                    tx.execute(
+                        "INSERT INTO ovl_playback_history(user_id,title,live,mode,started,last_seen) VALUES(1,'bulk',0,'remux',?1,?1)",
+                        [1_700_000_000 + n],
+                    )?;
+                }
+                tx.commit()?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/v1/admin/activity/history.csv")
+                    .header("Authorization", format!("Bearer {admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let mut body = response.into_body();
+        let header = body.frame().await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(&header[..], b"started_utc,account,title,mode,live\r\n");
+        match cause {
+            "shutdown" => app.cancel.cancel(),
+            _ => app.db.shutdown().await.unwrap(),
+        }
+        assert!(
+            body.collect().await.is_err(),
+            "{cause}: a cut-off export must not end cleanly"
+        );
+    }
+}

@@ -3255,10 +3255,18 @@ are quoted with quotes doubled, and a field starting with `=`, `+`, `-`, `@`,
 tab or carriage return gets a leading apostrophe so spreadsheets read it as
 text. Full-width or space-prefixed formula characters are not altered. Each
 chunk is read and formatted in one database call, so neither the database
-thread nor the request executor holds the whole history, and only one chunk
-is in memory at a time. A busy database queue gets one retry after 200 ms;
-a second failure ends the body early, and the log says so. One export runs
-at a time, until its body ends or the client disconnects; another gets 429.
+thread nor the request executor holds the whole history. At most about two
+chunks are in server memory (the one being sent and the next); the worst
+case is roughly 20 MB per chunk with 500 four-byte characters in both text
+fields, and the database thread's time per chunk is not measured. A busy
+database queue gets one retry after 200 ms. A second failure, or the server
+stopping, aborts the body with an error rather than ending it, so a client
+never mistakes a cut-off export for a complete one (both tested). One export
+runs at a time, until its body ends or the client disconnects; another gets
+429. A client that stops reading keeps the slot, and can hold graceful
+shutdown open, until its connection fails, as with media responses. The
+browser builds the downloaded file in memory, up to the retained history's
+size.
 Rows recorded or pruned during an export are left out, never repeated. The
 Activity view fetches the file and saves it, or shows the error if the
 request fails.
@@ -3292,6 +3300,9 @@ Tests:
   doubled quote and a comma; a 2,000-character title cut to 500; the content
   type and attachment name; 429 while an unread response holds the slot, and
   200 once it is dropped.
+- `an_export_cut_short_fails_instead_of_ending_cleanly`: after the header,
+  stopping the server and shutting the database each make reading the rest
+  of the body fail.
 - Browser test "an administrator changes a schedule and downloads the play
   history" (Chromium as Chrome, Firefox, Playwright WebKit): saves 90
   minutes for the Live TV refresh, checks the browser refuses 30, returns to

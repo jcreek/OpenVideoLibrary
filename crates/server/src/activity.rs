@@ -300,8 +300,11 @@ pub async fn export_history(
     };
     let rows = futures_util::stream::unfold(state, |mut state| async move {
         let before = state.before?;
+        // Stopping aborts the body rather than ending it, so a client never
+        // mistakes a cut-off export for a complete one.
         if state.app.cancel.is_cancelled() {
-            return None;
+            state.before = None;
+            return Some((Err(std::io::Error::other("server stopping")), state));
         }
         // One retry when the database queue is full, then the export ends.
         let mut result = state
