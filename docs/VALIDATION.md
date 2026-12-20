@@ -4005,3 +4005,25 @@ does not match its extension.
 Not done: embedded WAV lyrics and artwork, artist images, enhanced (word)
 lyric timing, and real-device audio acceptance.
 
+Verification of the discovery filters, daily schedule times and music
+format sections above:
+- Locally (Apple M4, macOS) on e8c86d0: fmt, clippy, workspace tests,
+  Python regressions (40), the ignored generated-media tests
+  (`OVL_ACCELERATOR=cpu`, 25 passed, including the real-clock daily scan
+  test), the web check and build, and the full Playwright suite (119
+  passed, 1 skipped; Chromium as Chrome, Firefox, Playwright WebKit).
+- N100 over SSH on e8c86d0: environment, driver override, format, clippy,
+  integration, software media, physical SDR and physical HDR all pass;
+  redacted record in `docs/validation-n100-discovery.json`.
+- 6b64f94 (no lyrics for refused content) changed only the lyrics error
+  path after those runs; its new test, the generated-media music tests,
+  library unit tests, fmt and clippy were rerun locally and pass. The full
+  suites and N100 were not rerun for it.
+- Independent adversarial reviews, each with follow-ups: discovery (two
+  rounds of fixes: library plans and the census, then the search cliff),
+  schedules (the skipped daily scan, catch-up policy, zone data), music
+  (lyrics demuxer, refused content). No blocking or important findings
+  remain open; recorded gaps are listed in each section.
+- Not run: container image rebuild with `tzdata`, HTTP or N100 measurement
+  of the discovery queries, real-device audio.
+
