@@ -208,7 +208,10 @@ Audit the complete inventory against the pinned release before claiming parity.
   applied without a restart, and play history exported as CSV (API and
   browser tests; see VALIDATION).
 - [ ] Notifications (email, push, webhooks), which need an owner-chosen
-  delivery channel; schedules by time of day or per library; other reports.
+  delivery channel; schedules per library; other reports. Done (20
+  December): the library scan and Live TV refresh can run daily at a time
+  of day in the server's time zone instead of by interval (evidence in
+  VALIDATION).
 - [x] Implement Live TV/IPTV tuners, XMLTV/guide ingestion and playback
   (M3U tuners, XMLTV guide, per-viewer access, live HLS sessions; local
   fixtures only, see VALIDATION).

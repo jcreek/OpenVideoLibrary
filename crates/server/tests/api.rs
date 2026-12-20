@@ -11427,3 +11427,209 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
     }
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn administrators_set_a_daily_time_that_survives_a_restart() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let url = "/api/v1/admin/schedules/library-scan";
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            url,
+            Some(&viewer),
+            Some(json!({"daily_at":"03:00"}))
+        )
+        .await
+        .0,
+        403
+    );
+    for body in [
+        json!({"daily_at":"24:00"}),
+        json!({"daily_at":"3:00"}),
+        json!({"daily_at":"03:60"}),
+        json!({"daily_at":"0300"}),
+        json!({"daily_at":""}),
+        json!({"daily_at":300}),
+        json!({"daily_at":"03:00","extra":1}),
+        json!({"daily_at":"03:00","interval_seconds":59}),
+        json!({}),
+    ] {
+        assert_eq!(
+            request(&router, "PUT", url, Some(&admin), Some(body.clone()))
+                .await
+                .0,
+            400,
+            "{body}"
+        );
+    }
+    // A refused change stores nothing.
+    let activity = |router: Router, admin: String| async move {
+        request(&router, "GET", "/api/v1/admin/activity", Some(&admin), None)
+            .await
+            .1
+    };
+    let before = activity(router.clone(), admin.clone()).await;
+    assert_eq!(before["tasks"][0]["daily_at"], Value::Null);
+    assert_eq!(before["tasks"][0]["next_run"], Value::Null);
+    assert!(before["utc_offset_seconds"].is_i64());
+    // Set, with the interval left as it was.
+    let (status, body) = request(
+        &router,
+        "PUT",
+        url,
+        Some(&admin),
+        Some(json!({"daily_at":"03:30"})),
+    )
+    .await;
+    assert_eq!(
+        (
+            status,
+            body["daily_at"].clone(),
+            body["interval_seconds"].clone()
+        ),
+        (StatusCode::OK, json!("03:30"), json!(3600))
+    );
+    let (status, body) = request(
+        &router,
+        "PUT",
+        "/api/v1/admin/schedules/live-tv-refresh",
+        Some(&admin),
+        Some(json!({"daily_at":"23:59","interval_seconds":7200})),
+    )
+    .await;
+    assert_eq!(
+        (
+            status,
+            body["daily_at"].clone(),
+            body["interval_seconds"].clone()
+        ),
+        (StatusCode::OK, json!("23:59"), json!(7200))
+    );
+    let now = ovl_server::auth::now();
+    let after = activity(router.clone(), admin.clone()).await;
+    let next = after["tasks"][0]["next_run"].as_i64().unwrap();
+    assert!(next > now && next <= now + 90_000, "{next} {now}");
+    let local: String = rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row(
+            "SELECT strftime('%H:%M',?,'unixepoch','localtime')",
+            [next],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(local, "03:30");
+    assert!(after["tasks"][1]["next_run"].is_i64());
+    // Survives a restart; clearing returns to the interval and keeps it.
+    app.shutdown().await;
+    drop(router);
+    drop(app);
+    let app = App::open(config(root.path())).unwrap();
+    let router = app.router();
+    let admin = account(&router, "admin").await;
+    let restarted = activity(router.clone(), admin.clone()).await;
+    assert_eq!(restarted["tasks"][0]["daily_at"], "03:30");
+    assert_eq!(restarted["tasks"][1]["daily_at"], "23:59");
+    assert_eq!(restarted["tasks"][1]["interval_seconds"], 7200);
+    let (status, body) = request(
+        &router,
+        "PUT",
+        url,
+        Some(&admin),
+        Some(json!({"daily_at":null})),
+    )
+    .await;
+    assert_eq!(
+        (
+            status,
+            body["daily_at"].clone(),
+            body["interval_seconds"].clone()
+        ),
+        (StatusCode::OK, Value::Null, json!(3600))
+    );
+    let cleared = activity(router.clone(), admin.clone()).await;
+    assert_eq!(cleared["tasks"][0]["next_run"], Value::Null);
+    // Both cleared together.
+    let (status, body) = request(
+        &router,
+        "PUT",
+        "/api/v1/admin/schedules/live-tv-refresh",
+        Some(&admin),
+        Some(json!({"interval_seconds":null,"daily_at":null})),
+    )
+    .await;
+    assert_eq!(
+        (
+            status,
+            body["daily_at"].clone(),
+            body["interval_seconds"].clone()
+        ),
+        (StatusCode::OK, Value::Null, json!(12 * 3600))
+    );
+    assert_eq!(cleared["tasks"][1]["daily_at"], "23:59");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+#[ignore = "waits up to two minutes of the real clock for a daily scan time"]
+async fn a_daily_scan_time_starts_the_scan_at_that_minute() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    add_media(&app, root.path()).await;
+    app.background();
+    let local = |at: i64| -> (String, i64) {
+        rusqlite::Connection::open_in_memory()
+            .unwrap()
+            .query_row(
+                "SELECT strftime('%H:%M',?1,'unixepoch','localtime'),CAST(strftime('%S',?1,'unixepoch','localtime') AS INTEGER)",
+                [at],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    };
+    // Not in the last seconds of a minute, so "the next minute" is clear.
+    while local(ovl_server::auth::now()).1 > 50 {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let next_minute = local(ovl_server::auth::now() + 60).0;
+    let (status, body) = request(
+        &router,
+        "PUT",
+        "/api/v1/admin/schedules/library-scan",
+        Some(&admin),
+        Some(json!({"daily_at":next_minute})),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        app.last_scan.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "no scan before the daily time"
+    );
+    tokio::time::timeout(Duration::from_secs(80), async {
+        while app.last_scan.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the daily time did not start a scan");
+    let finished = app.last_scan.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        local(finished).0,
+        next_minute,
+        "the scan ran at the daily time"
+    );
+    app.shutdown().await;
+}

@@ -48,6 +48,16 @@ async function download(){
  const link=document.createElement('a');link.href=url;link.download='play-history.csv';document.body.append(link);link.click();link.remove();
  setTimeout(()=>URL.revokeObjectURL(url),60000);
 }
+// Daily time edits, per task, until saved.
+let times=$state<Record<string,string>>({});
+// The server's zone, as the times are in it, not the browser's.
+const zone=(offset:number)=>{const sign=offset<0?'−':'+',a=Math.abs(offset);return `UTC${sign}${String(Math.floor(a/3600)).padStart(2,'0')}:${String(Math.floor(a%3600/60)).padStart(2,'0')}`;};
+async function setDaily(t:ScheduledTask,at:string|null){
+ const next=await api('admin/schedules/'+t.name,'PUT',{daily_at:at});
+ delete times[t.name];
+ status=next.daily_at?`${labels[t.name]??t.name} now runs daily at ${next.daily_at} server time.`:`${labels[t.name]??t.name} now runs ${every(next.interval_seconds)}.`;
+ await load();
+}
 async function setInterval_(t:ScheduledTask,seconds:number|null){
  const next=await api('admin/schedules/'+t.name,'PUT',{interval_seconds:seconds});
  delete minutes[t.name];
@@ -75,12 +85,17 @@ onDestroy(()=>{clearInterval(timer);generation++;});
  {#if activity.history.length}<ol class="history">{#each activity.history as h}<li><b>{named(h.title)}</b>{h.live?' (Live TV)':''} · {h.user} · {h.mode} · {when(h.started)}</li>{/each}</ol>{:else}<p>No plays yet.</p>{/if}
  <p class="note">History is kept for {activity.retention_days} days, up to 100,000 plays.</p>
  <h3>Scheduled work</h3>
- <ul>{#each activity.tasks as t}<li><b>{labels[t.name]??t.name}</b>, {every(t.interval_seconds)}{#if t.running} · running now{/if}{#if t.name==='library-scan'} · last full scan finished {when(t.last_finished)}{/if}
+ <ul>{#each activity.tasks as t}<li><b>{labels[t.name]??t.name}</b>, {#if t.daily_at}daily at {t.daily_at} server time ({zone(activity.utc_offset_seconds)}), next {when(t.next_run??null)}{:else}{every(t.interval_seconds)}{/if}{#if t.running} · running now{/if}{#if t.name==='library-scan'} · last full scan finished {when(t.last_finished)}{/if}
   {#if t.default_seconds!==undefined}
    <form class="schedule" onsubmit={(e)=>{e.preventDefault();const value=Number(shown(t));guard(()=>setInterval_(t,Math.round(value*60)));}}>
     <label>Interval for {labels[t.name]??t.name}, in minutes <input type="number" required min={(t.min_seconds??60)/60} max={(t.max_seconds??2592000)/60} step="any" value={shown(t)} oninput={(e)=>minutes[t.name]=e.currentTarget.value}></label>
     <button aria-label="Save interval for {labels[t.name]??t.name}">Save</button>
     {#if t.overridden}<button type="button" onclick={()=>guard(()=>setInterval_(t,null))}>Use default ({every(t.default_seconds)})</button>{/if}
+   </form>
+   <form class="schedule" onsubmit={(e)=>{e.preventDefault();const at=times[t.name]??t.daily_at??'';if(at)guard(()=>setDaily(t,at));}}>
+    <label>Daily time for {labels[t.name]??t.name}, server time ({zone(activity.utc_offset_seconds)}) <input type="time" required value={times[t.name]??t.daily_at??''} oninput={(e)=>times[t.name]=e.currentTarget.value}></label>
+    <button aria-label="Run {labels[t.name]??t.name} daily at this time">Save</button>
+    {#if t.daily_at}<button type="button" onclick={()=>guard(()=>setDaily(t,null))}>Use the interval instead</button>{/if}
    </form>
   {/if}
   {#if t.tuners?.length}<ul>{#each t.tuners as tuner}<li>{tuner.name}: refreshed {when(tuner.refreshed)}{#if tuner.error} ({tuner.error}){/if}</li>{/each}</ul>{/if}</li>{/each}</ul>

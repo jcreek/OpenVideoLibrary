@@ -4286,6 +4286,21 @@
           "overridden": {
             "type": "boolean",
             "description": "Whether an administrator set this interval, even one equal to the default (configurable tasks only)."
+          },
+          "daily_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "When set, the task runs daily at this time in the server's local time zone instead of by its interval (configurable tasks only)."
+          },
+          "next_run": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The next daily run as a Unix time, when daily_at is set; null otherwise (configurable tasks only)."
           }
         },
         "required": [
@@ -4304,12 +4319,19 @@
               "null"
             ],
             "minimum": 1,
-            "description": "Seconds between runs, within the task's min_seconds and max_seconds; null returns to the default."
+            "description": "Seconds between runs, within the task's min_seconds and max_seconds; null returns to the default. Absent: unchanged."
+          },
+          "daily_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$",
+            "description": "HH:MM in the server's local time zone to run daily instead of by the interval; null returns to the interval. Absent: unchanged. A time a clock change skips or repeats runs once, at about that time."
           }
         },
-        "required": [
-          "interval_seconds"
-        ],
+        "description": "At least one of interval_seconds and daily_at; an empty body is refused (400), so nothing is cleared by accident. Both are applied together or not at all.",
+        "minProperties": 1,
         "additionalProperties": false
       },
       "SignIn": {
@@ -4626,6 +4648,10 @@
           "retention_days": {
             "type": "integer"
           },
+          "utc_offset_seconds": {
+            "type": "integer",
+            "description": "The server's current offset from UTC, for reading daily times."
+          },
           "tasks": {
             "type": "array",
             "items": {
@@ -4643,6 +4669,7 @@
           "totals",
           "totals_days",
           "retention_days",
+          "utc_offset_seconds",
           "tasks",
           "totals_cached_seconds"
         ],

@@ -1915,6 +1915,18 @@ test('an administrator changes a schedule and downloads the play history',async(
   await page.getByRole('button',{name:'Use default (every 12 h)'}).click();
   await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs every 12 h.');
   await expect(interval).toHaveValue('720');
+  // A daily time in the server's zone replaces the interval until cleared.
+  const daily=page.getByLabel(/^Daily time for Live TV guide refresh, server time \(UTC[+−]\d\d:\d\d\)/);
+  await daily.fill('04:15');
+  await page.getByRole('button',{name:'Run Live TV guide refresh daily at this time',exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs daily at 04:15 server time.');
+  await expect(page.locator('li').filter({hasText:/^Live TV guide refresh, daily at 04:15 server time \(UTC[+−]\d\d:\d\d\), next /})).toBeVisible();
+  const stored=(await (await page.request.get('/api/v1/admin/activity')).json()).tasks.find((t:{name:string})=>t.name==='live-tv-refresh');
+  expect(stored.daily_at).toBe('04:15');
+  expect(stored.next_run).toBeGreaterThan(Date.now()/1000);
+  await page.getByRole('button',{name:'Use the interval instead',exact:true}).click();
+  await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs every 12 h.');
+  expect((await (await page.request.get('/api/v1/admin/activity')).json()).tasks.find((t:{name:string})=>t.name==='live-tv-refresh').daily_at).toBeNull();
   const download=page.waitForEvent('download');
   await page.getByRole('button',{name:'Download play history (CSV)'}).click();
   const file=await download;
@@ -1922,7 +1934,7 @@ test('an administrator changes a schedule and downloads the play history',async(
   const text=readFileSync(await file.path(),'utf8');
   expect(text.split('\r\n')[0]).toBe('started_utc,account,title,mode,live');
  }finally{
-  await page.request.put(schedule,{headers,data:{interval_seconds:null}});
+  await page.request.put(schedule,{headers,data:{interval_seconds:null,daily_at:null}});
  }
 });
 

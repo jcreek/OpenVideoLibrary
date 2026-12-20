@@ -49,8 +49,9 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   transcode, Live TV; direct play has none), with a stop action; plays per
   account over 30 days, including direct play; recent plays (kept 90 days,
   at most 100,000); and the state of the library scan, Live TV refresh and
-  cleanup. Administrators set the scan and refresh intervals there (applied
-  at once, kept across restarts) and download the play history as CSV.
+  cleanup. Administrators set the scan and refresh intervals there, or a
+  daily time in the server's time zone instead (applied at once, kept across
+  restarts), and download the play history as CSV.
 - Signed-in devices: every account lists its sign-ins (browser, sign-in and
   expiry times) and signs one or all others out; administrators sign an
   account out everywhere.

@@ -704,7 +704,23 @@ pub fn start(app: Arc<App>) {
                 _ = changed.changed() => {}
             }
             wait = REFRESH_CHECK;
-            let due = auth::now() - app.schedules.livetv().as_secs() as i64;
+            // Daily: tuners not refreshed since the latest slot are due, and
+            // the loop wakes at the next one.
+            let due = match app.schedules.livetv_daily() {
+                Some(minute) => {
+                    let now = auth::now();
+                    let Ok((previous, next)) = app
+                        .db
+                        .call(move |c| Ok(crate::schedule::slots(c, minute, now)?))
+                        .await
+                    else {
+                        continue;
+                    };
+                    wait = wait.min(Duration::from_secs((next - now).max(1) as u64));
+                    previous
+                }
+                None => auth::now() - app.schedules.livetv().as_secs() as i64,
+            };
             let Ok(ids) = app
                 .db
                 .call(move |c| {

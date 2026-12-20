@@ -3882,3 +3882,56 @@ Notes:
   checks both plans (2,100 more titles pass the census bound) give the
   same titles, with two libraries, searches, newest first and grant
   removal. A mutation breaking the row-by-row watched check fails it.
+
+## Daily schedule times — 2026-12-20
+
+The library scan and the Live TV guide refresh can run daily at a time of
+day instead of by their interval: `PUT /api/v1/admin/schedules/{name}` takes
+`daily_at` ("HH:MM", or null to return to the interval) beside
+`interval_seconds`; either may be left out, but not both. Both are applied
+in one transaction, or neither. The time is in the server's local time zone,
+read through SQLite (the system zone, or `TZ`; container images run on UTC
+unless it is set). Activity reports each task's `daily_at`, its `next_run`
+and the server's `utc_offset_seconds`; the web Activity view sets and clears
+the time and shows it with the zone. Times are stored in a new additive
+table, `ovl_schedule_times`; a build without it runs every task by its
+interval.
+
+Behaviour:
+- Library scan: the next daily time is worked out from the wall clock each
+  minute (the maintenance tick), so clock and zone changes apply within a
+  minute. A slot runs once: the next is always after the last slot run,
+  even if the clock steps back. A scan already running when the time comes
+  is retried each minute, as for intervals. While a daily time is set the
+  interval scan does not run; clearing it returns to the interval, which
+  runs at once if overdue.
+- Live TV refresh: tuners not loaded since the latest daily time are
+  refreshed, checked hourly and woken at the next daily time.
+- A time a clock change skips or repeats (daylight saving) runs once, at
+  about that time.
+
+Tests:
+- `schedule::tests::daily_slots_fall_at_the_local_time_around_now`: for
+  several times and dates, the latest and next slots fall on either side of
+  now, at that local time, about a day apart. Run with the default zone and
+  with `TZ=Europe/London`, `TZ=America/St_Johns` (half-hour offset) and
+  `TZ=Pacific/Chatham` (45-minute offset): all pass.
+  `times_of_day_are_strict`: HH:MM only, 00:00 to 23:59.
+- `administrators_set_a_daily_time_that_survives_a_restart`: administrators
+  only; malformed times, extra fields, an empty body and a bad interval
+  beside a good time refused, storing nothing; setting keeps the interval;
+  `next_run` is at the local time and within a day; kept across a restart;
+  cleared alone or together with the interval.
+- `a_daily_refresh_time_refreshes_tuners_not_loaded_since_it`: a tuner
+  loaded after today's time is left (though a one-hour interval would
+  refresh it), and one loaded before it is refreshed when the change wakes
+  the check.
+- Ignored, real clock (`a_daily_scan_time_starts_the_scan_at_that_minute`):
+  with the daily time set to the next minute, no scan runs before it and the
+  scan runs within that minute (passed locally in 61 s).
+- The existing interval tests pass unchanged; Playwright "an administrator
+  changes a schedule and downloads the play history" sets and clears a daily
+  time in the Activity view (Chromium as Chrome, Firefox, Playwright WebKit).
+
+Not done: schedules per library, and weekly or other calendars.
+

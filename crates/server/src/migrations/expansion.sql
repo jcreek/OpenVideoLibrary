@@ -43,6 +43,12 @@ CREATE TABLE IF NOT EXISTS ovl_schedules (
  name TEXT PRIMARY KEY CHECK(length(name) BETWEEN 1 AND 64),
  interval_seconds INTEGER NOT NULL CHECK(interval_seconds>0)
 );
+-- A task run daily at a minute past local midnight instead of its interval.
+-- Additive: a server without this table runs every task by its interval.
+CREATE TABLE IF NOT EXISTS ovl_schedule_times (
+ name TEXT PRIMARY KEY CHECK(length(name) BETWEEN 1 AND 64),
+ minute INTEGER NOT NULL CHECK(minute BETWEEN 0 AND 1439)
+);
 -- What an account sees about each of its sign-ins. The public ID is random
 -- and never the token or its hash. There is no foreign key, so tools that
 -- delete sessions without enforcing keys (such as the restore script) still

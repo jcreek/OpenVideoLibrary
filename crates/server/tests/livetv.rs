@@ -2450,3 +2450,90 @@ async fn a_recordings_table_from_before_folders_were_noted_is_upgraded() {
     assert_eq!((title.as_str(), folder), ("Kept", None));
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_daily_refresh_time_refreshes_tuners_not_loaded_since_it() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin, _, _) = setup(&root).await;
+    let (playlist, guide) = fixtures(&root.path().join("tv"), "http://127.0.0.1:9/news.ts");
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Antenna","Playlist":playlist,"Guide":guide})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let now = ovl_server::auth::now();
+    // The daily time two hours ago, in the server's local time.
+    let daily: String = rusqlite::Connection::open_in_memory()
+        .unwrap()
+        .query_row(
+            "SELECT strftime('%H:%M',?,'unixepoch','localtime')",
+            [now - 2 * 3600],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let set_refreshed = |at: i64| {
+        let app = app.clone();
+        async move {
+            app.db
+                .call(move |c| {
+                    c.execute("UPDATE ovl_tuners SET refreshed=?", [at])?;
+                    Ok(())
+                })
+                .await
+                .unwrap()
+        }
+    };
+    let refreshed = |app: Arc<App>| async move {
+        app.db
+            .call(|c| {
+                Ok(c.query_row("SELECT refreshed FROM ovl_tuners", [], |r| {
+                    r.get::<_, i64>(0)
+                })?)
+            })
+            .await
+            .unwrap()
+    };
+    // Loaded an hour ago, after today's time: not due, even though a
+    // one-hour interval would make it so.
+    let recent = now - 3600;
+    set_refreshed(recent).await;
+    let schedule = |body: Value| {
+        let router = router.clone();
+        let admin = admin.clone();
+        async move {
+            request(
+                &router,
+                "PUT",
+                "/api/v1/admin/schedules/live-tv-refresh",
+                Some(&admin),
+                Some(body),
+            )
+            .await
+        }
+    };
+    let (status, v) = schedule(json!({"daily_at":daily,"interval_seconds":3600})).await;
+    assert_eq!(status, 200, "{v}");
+    tokio::time::pause();
+    app.background();
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(refreshed(app.clone()).await, recent);
+    // Loaded three hours ago, before it: refreshed when the check wakes.
+    let old = now - 3 * 3600;
+    set_refreshed(old).await;
+    let (status, _) = schedule(json!({"daily_at":daily})).await;
+    assert_eq!(status, 200);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while refreshed(app.clone()).await == old {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("a tuner loaded before the daily time was not refreshed");
+    app.shutdown().await;
+}

@@ -264,7 +264,24 @@ impl App {
             // An interval scan that found another scan running (such as a
             // watched reconcile) is retried each minute, not skipped.
             let mut scan_wanted=false;
-            loop { let due=last_scan+app.schedules.scan(); tokio::select! {
+            // The daily slot last run, so a slot runs once even if the
+            // clock steps back.
+            let mut ran_slot=i64::MIN;
+            loop {
+                // A daily time is looked up again each minute (the maintenance
+                // tick ends the wait), so clock and time-zone changes apply.
+                let (due,slot)=match app.schedules.scan_daily() {
+                    Some(minute)=>{
+                        let now=auth::now();
+                        let after=now.max(ran_slot);
+                        match app.db.call(move|c| Ok(schedule::slots(c,minute,after)?)).await {
+                            Ok((_,next))=>(tokio::time::Instant::now()+Duration::from_secs((next-now).max(0) as u64),Some(next)),
+                            Err(_)=>(tokio::time::Instant::now()+Duration::from_secs(3600),None),
+                        }
+                    }
+                    None=>(last_scan+app.schedules.scan(),None),
+                };
+                tokio::select! {
                 _=app.cancel.cancelled()=>break,
                 _=changed.changed()=>{},
                 _=maintenance.tick()=>{
@@ -277,7 +294,11 @@ impl App {
                         result=sweeper.sweep_orphans(ABANDONED_DOWNLOAD_AGE)=>if let Err(error)=result { tracing::warn!(reason=%error.1,"leftover cleanup failed"); },
                     }});
                 },
-                _=tokio::time::sleep_until(due)=>{ last_scan=tokio::time::Instant::now(); scan_wanted=scan::start(app.clone()).await.is_err(); }
+                _=tokio::time::sleep_until(due)=>{
+                    if app.schedules.scan_daily().is_some()&&slot.is_none() { continue; }
+                    if let Some(slot)=slot { ran_slot=slot; }
+                    last_scan=tokio::time::Instant::now(); scan_wanted=scan::start(app.clone()).await.is_err();
+                }
             }}
         });
     }

@@ -188,12 +188,31 @@ pub async fn activity(
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             livetv_task["tuners"] = tuners.into();
+            // When a daily time is set, the next run it gives.
+            let now = auth::now();
+            for task in [&mut scan_task, &mut livetv_task] {
+                let next = match task["daily_at"].as_str() {
+                    Some(at) => {
+                        let minute = at[..2].parse::<i64>().unwrap_or(0) * 60
+                            + at[3..].parse::<i64>().unwrap_or(0);
+                        Some(crate::schedule::slots(c, minute, now)?.1)
+                    }
+                    None => None,
+                };
+                task["next_run"] = next.into();
+            }
+            let offset: i64 = c.query_row(
+                "SELECT unixepoch(datetime(?1,'unixepoch','localtime'))-?1",
+                [now],
+                |r| r.get(0),
+            )?;
             Ok(json!({
                 "sessions": current,
                 "history": history,
                 "totals": totals,
                 "totals_days": TOTALS_DAYS,
                 "retention_days": HISTORY_DAYS,
+                "utc_offset_seconds": offset,
                 "tasks": [
                     scan_task,
                     livetv_task,
