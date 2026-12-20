@@ -3510,12 +3510,14 @@ favourites, access and rating checks, and the scanner is unchanged.
   stray file, a loose file in a flat folder, a file directly in the library's
   own folder and any item in a TV library get empty lists.
 - The lookup is a range on the path index over the folder's files at most one
-  folder deep, under the caller's library access and rating limit, read at
-  most 2,000 rows. Deeper files are excluded in the query, so they cannot use
-  up the cap; a single folder with more than 2,000 versions and extras would
-  be cut short in path order. An item the caller cannot see is 404, as
+  folder deep, under the caller's library access and rating limit, returning
+  at most 2,000 rows. Deeper files are excluded in the query, so they cannot
+  use up the cap, but they are still read: the work grows with every file
+  under that one film folder, not with the library. A single folder with more
+  than 2,000 versions and extras would be cut short in path order. An item the caller cannot see is 404, as
   elsewhere.
-- Measured on an Apple M4 with 200,000 files in one library (21 runs of the
+- Measured on an Apple M4 with 200,000 files in one library, two per film
+  folder (21 runs of the
   prepared query, warm cache, a temporary test not kept in the tree): median
   0.002 ms with the path range, 10.8 ms (10.7 to 11.4) for the first version,
   whose `f.library_id=?` term made SQLite read every file of the library by
