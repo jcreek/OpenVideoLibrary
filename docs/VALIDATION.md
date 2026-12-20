@@ -4085,6 +4085,23 @@ Independent review: no blocking findings. Disposition:
   scan until the page reloads or the library changes; a fractional year in a
   year box is refused (400).
 
+Verification of the genre and year filters:
+- Locally (Apple M4, macOS) on 6099a42: fmt, clippy, workspace tests,
+  Python regressions (40), the ignored generated-media tests
+  (`OVL_ACCELERATOR=cpu`, 26 passed), the web check and build, and the full
+  Playwright suite (119 passed, 1 skipped; Chromium as Chrome, Firefox,
+  Playwright WebKit).
+- The run on cc353e5 failed one test in all three browsers: the film
+  versions test, which named the card without the year the card now shows.
+  Its expectation was updated in 6099a42.
+- N100 over SSH on 6099a42 (and on cc353e5): environment, driver override,
+  format, clippy, integration, software media, physical SDR and physical
+  HDR all pass. The redacted record is in
+  `docs/validation-n100-genres.json`.
+- 6a81692 changed only documentation and a code comment after those runs.
+- Not run: HTTP or N100 measurement of the genre queries, and the
+  extrapolated worst cases above.
+
 ## Daily schedule times — 2026-12-20
 
 The library scan and the Live TV guide refresh can run daily at a time of
