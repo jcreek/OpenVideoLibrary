@@ -874,8 +874,10 @@ pub const GENRES_BY_TITLE_SQL: &str = "SELECT g.genre FROM media_files f JOIN ov
 /// or "names"). Reading the reachable titles' genres costs a read of each
 /// of their genre rows; walking the names costs a read of every row of each
 /// name no reachable title has. A reader who may open at most half the
-/// files starts from those titles, others walk the names, so either reads
-/// at most about half of all genre rows.
+/// files starts from those titles, others walk the names. With similar
+/// genres per title and a parental limit hiding few titles, either reads
+/// about half of all genre rows at most; the parental limit is not counted,
+/// so a reach it mostly hides can read up to every genre row.
 pub fn genre_names(
     c: &rusqlite::Connection,
     u: User,

@@ -3939,12 +3939,24 @@ visible title. Walking names costs a read of every row of each name the
 reader cannot see; reading the reachable titles' genres costs a read of
 each of their rows. So a reader who may open at most half the files (two
 counts over covering indexes, about 1 ms at 100,000 files) is answered from
-those titles, and others walk the names. Either way at most about half of
-all genre rows are read. Before this choice, walking names cost 98–1,070 ms
-for a small library or a reader granted only one. Reading titles for the
-whole of 100,000 titles cost 90 ms at three genres a title and 620 ms at
-twenty, so half the server is about 45–310 ms. That is the list's worst
-case, measured only at its ends.
+those titles, and others walk the names. The bound depends on two things:
+how evenly genres are spread across titles, and how many titles a parental
+limit hides.
+- With similar genres per title and few titles hidden by a parental limit,
+  either plan reads at most about half of all genre rows.
+- The choice counts files, not genre rows. So if titles outside the reach
+  carry many more genres than those inside, the name walk reads more than
+  half.
+- The parental limit is not in the counts. A reader who can reach most
+  libraries, with a limit that hides most titles, is walked by name and can
+  read up to every genre row.
+
+Before this choice, walking names cost 98–1,070 ms for a small library or a
+reader granted only one. Reading titles for the whole of 100,000 titles cost
+90 ms at three genres a title and 620 ms at twenty. So half the server is
+roughly 45–310 ms. The parental case can approach 90–620 ms or more, since
+the walk also checks each visible name twice. These worst cases are
+extrapolated from the measured ends, not measured.
 
 Measured with the in-memory profiler
 (`cargo run --locked --release --example profile_queries -- 100000
@@ -3975,9 +3987,9 @@ This is SQL only, not HTTP and not the N100.
 | The genre list, the small library or the reader granted only it | 2.0–2.3; 12.3–13.1 at twenty genres a title |
 
 When the reader can reach most files, each genre they cannot see costs a
-full read of that genre's rows. In the restricted profile most genres are
-hidden by the parental limit, which gives 63 ms. The parental limit is not
-in the counts, so a reach made mostly of titles it hides is walked by name. The slowest filters are a sparse filter with a search
+full read of that genre's rows. In the restricted profile, nine titles in
+ten are hidden by the parental limit and most genres have no visible title,
+which gives 63 ms at three genres a title. The slowest filters are a sparse filter with a search
 that matches every title (up to about 34 ms). This is the same shape and
 bound as the stars-with-search case above. The profiler times the production
 SQL (`api::item_query`, `api::GENRES_SQL`) and records each plan.
@@ -4062,6 +4074,11 @@ Independent review: no blocking findings. Disposition:
     server does.
   - Recorded, not fixed: the two plans may show different visible spellings
     of a name.
+- Fourth follow-up: no blocking findings. The plan choice and counts were
+  verified. Two important findings were about the docs: the "at most half"
+  bound ignored the parental limit and uneven genres per title. They are
+  restated above, with the parental worst case marked as extrapolated, not
+  measured.
 - Recorded: case is folded for ASCII only; the list picks any visible
   title's spelling; `tvshow.nfo` is not read; a list saved with these fields
   is unreadable after a rollback; the genre list is not refreshed after a
