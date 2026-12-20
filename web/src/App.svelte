@@ -99,7 +99,7 @@ let userDataReady=false,userDataBusy=false,userDataSeq=0;
 function setUserData(change:{Favorite?:boolean,Stars?:number|null}){
  const item=selected;if(!item||userDataBusy)return;userDataBusy=true;const token=++userDataSeq;
  const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);userDataReady=true;}};
- void guard(async()=>{try{show(await api('items/'+item.id+'/user-data','PUT',change));}catch(e){await api('items/'+item.id+'/user-data').then(show,()=>{});throw e;}finally{if(token===userDataSeq)userDataBusy=false;}});
+ void guard(async()=>{try{show(await api('items/'+item.id+'/user-data','PUT',change));}catch(e){await api('items/'+item.id+'/user-data').then(show,()=>{});throw e;}finally{if(token===userDataSeq){userDataBusy=false;if(selected?.id===item.id)userDataReady=true;}}});
 }
 async function retryLoad(){await refresh();loadFailed=false;ready=true;}
 async function refresh(){const me=await api('me');admin=me.Admin;logged=true;liveTV=!!me.LiveTV;if((!liveTV&&section==='live')||(!admin&&section==='activity'))section='library';const [,loadedLibraries]=await Promise.all([loadPreferences(),api('libraries')]);libraries=loadedLibraries;shows=await api('series');savedLists=await api('lists');if(admin){users=await api('users');scanning=(await api('scan')).running;}await load();}

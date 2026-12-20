@@ -1813,7 +1813,7 @@ test('an administrator sees what is playing and stops it from Activity',async({p
   await expect(stop).toBeVisible();
   // Plays keep the title they started with, and earlier tests rename this
   // episode, so match on its stable series and episode.
-  await expect(page.locator('.history li').filter({hasText:'Example S01E01'}).first()).toBeVisible();
+  await expect(page.locator('.history li').filter({hasText:'Example S01E01'}).filter({hasText:` · ${username} · `}).first()).toBeVisible();
   await stop.click();
   await expect(page.getByRole('status')).toHaveText(`Stopped ${title}.`);
   await expect(stop).toHaveCount(0);
