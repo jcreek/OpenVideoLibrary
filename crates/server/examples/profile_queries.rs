@@ -182,16 +182,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ("small-library reader", small, None),
         ] {
             // The chosen plan, and the name walk alone for comparison.
-            for forced in [false, true] {
+            for forced in [None, Some(api::GENRES_SQL), Some(api::GENRES_BY_TITLE_SQL)] {
                 let mut timings = vec![];
                 let mut rows = 0;
                 let mut chosen = "names";
                 for _ in 0..7 {
                     let start = Instant::now();
-                    if forced {
+                    if let Some(sql) = forced {
                         let [limit, unknown, unrated, _] = user.rating_args();
                         rows = c
-                            .prepare_cached(api::GENRES_SQL)?
+                            .prepare_cached(sql)?
                             .query_map(
                                 params![
                                     library, user.admin, user.id, limit, unknown, unrated, limit
@@ -207,7 +207,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     timings.push(start.elapsed().as_secs_f64() * 1000.0);
                 }
-                results.push(json!({"variant":if forced {"genre-list-names-only"} else {"genre-list"},"reader":who,"library":library,"plan":chosen,"milliseconds":timings,"rows":rows}));
+                results.push(json!({"variant":match forced { None => "genre-list", Some(sql) if sql == api::GENRES_SQL => "genre-list-names-only", Some(_) => "genre-list-titles-only" },"reader":who,"library":library,"plan":chosen,"milliseconds":timings,"rows":rows}));
             }
         }
         for filters in [

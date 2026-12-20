@@ -3935,11 +3935,16 @@ the library and title plans stay. When a genre or a year range has under
 2,000 titles (a census stopping at the bound) and there is no search, the
 query starts from that genre's or range's rows instead. The genre list walks
 the genre index one name at a time. For each name it looks for the first
-visible title. A reader who may open fewer than 5,000 files (a bounded
-census over the granted, or chosen, library) is answered from those
-titles' own genres instead. Walking names costs a read of every row of
-each name the reader cannot see. Before this choice, that cost 98–1,070 ms
-for a small library or a reader granted only one.
+visible title. Walking names costs a read of every row of each name the
+reader cannot see; reading the reachable titles' genres costs a read of
+each of their rows. So a reader who may open at most half the files (two
+counts over covering indexes, about 1 ms at 100,000 files) is answered from
+those titles, and others walk the names. Either way at most about half of
+all genre rows are read. Before this choice, walking names cost 98–1,070 ms
+for a small library or a reader granted only one. Reading titles for the
+whole of 100,000 titles cost 90 ms at three genres a title and 620 ms at
+twenty, so half the server is about 45–310 ms. That is the list's worst
+case, measured only at its ends.
 
 Measured with the in-memory profiler
 (`cargo run --locked --release --example profile_queries -- 100000
@@ -3966,14 +3971,13 @@ This is SQL only, not HTTP and not the N100.
 | A year range of eleven years | 1.3–1.5; 7.3–8.2 restricted |
 | One year (833 titles) | 0.9–1.4 |
 | One year with a broad search | 24–25 |
-| The genre list, all libraries or the large one | 0.5–1.0; 7.6–8.3 restricted at twenty genres a title; 39–64 restricted at three |
-| The genre list, the small library or the reader granted only it | 2.0–2.3; 12.4–12.7 at twenty genres a title |
+| The genre list, all libraries or the large one | 1.4–1.8; 8.7–9.2 restricted at twenty genres a title; 39–63 restricted at three |
+| The genre list, the small library or the reader granted only it | 2.0–2.3; 12.3–13.1 at twenty genres a title |
 
-Over a large reach, each genre the reader cannot see costs a full read of
-that genre's rows. In the restricted profile most genres are hidden by the
-parental limit, which gives 64 ms. A library made mostly of titles hidden by
-a parental limit, with many genres, is the list's remaining worst case: it
-costs one read of each hidden genre's rows. The slowest filters are a sparse filter with a search
+When the reader can reach most files, each genre they cannot see costs a
+full read of that genre's rows. In the restricted profile most genres are
+hidden by the parental limit, which gives 63 ms. The parental limit is not
+in the counts, so a reach made mostly of titles it hides is walked by name. The slowest filters are a sparse filter with a search
 that matches every title (up to about 34 ms). This is the same shape and
 bound as the stars-with-search case above. The profiler times the production
 SQL (`api::item_query`, `api::GENRES_SQL`) and records each plan.
@@ -4050,6 +4054,14 @@ Independent review: no blocking findings. Disposition:
   - Minor: an existing title with no stored year gets its file name's year.
   - Recorded, not fixed: for a visible name, the name walk runs its check
     twice.
+- Third follow-up: no blocking findings. Fixed:
+  - Important: a reach of 5,000 files or more, with most genres elsewhere,
+    still walked names. The plan now follows the reader's share of all
+    files, and the worst case above is stated.
+  - Minor: the web view compares genres ignoring ASCII case only, as the
+    server does.
+  - Recorded, not fixed: the two plans may show different visible spellings
+    of a name.
 - Recorded: case is folded for ASCII only; the list picks any visible
   title's spelling; `tvshow.nfo` is not read; a list saved with these fields
   is unreadable after a rollback; the genre list is not refreshed after a

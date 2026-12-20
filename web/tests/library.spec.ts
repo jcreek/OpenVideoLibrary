@@ -1997,7 +1997,7 @@ test('a film offers its other versions and its extras',async({page})=>{
  await page.goto('/');
  await page.getByLabel('Search',{exact:true}).fill('Sample');await page.getByLabel('Search',{exact:true}).press('Enter');
  const related=page.waitForResponse(r=>/\/api\/v1\/items\/\d+\/related$/.test(r.url()));
- await page.getByRole('button',{name:'FILM ▶ Sample Film (2020) Ready to play',exact:true}).click();
+ await page.getByRole('button',{name:'FILM ▶ Sample Film (2020) 2020 · Ready to play',exact:true}).click();
  expect((await (await related).json()).versions).toHaveLength(2);
  const version=page.getByLabel('Version',{exact:true});
  await expect(version.locator('option')).toHaveText(['Standard',"Director's Cut"]);

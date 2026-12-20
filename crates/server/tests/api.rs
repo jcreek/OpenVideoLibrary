@@ -12164,7 +12164,7 @@ async fn a_music_nfo_removed_clears_its_genres() {
 async fn both_genre_list_plans_name_the_same_visible_genres() {
     let root = TempDir::new().unwrap();
     let (app, _router, _admin) = setup(&root).await;
-    // Library 1: 5,000 files, past the bound where the list walks names.
+    // Library 1: 5,000 of 5,100 files, so the list walks names.
     // Library 2: not granted. Some titles in library 1 are rated R.
     let (titles, names) = app
         .db
@@ -12247,7 +12247,7 @@ async fn both_genre_list_plans_name_the_same_visible_genres() {
         expect(&["action", "adult", "comedy", "drama", "mixed", "secret"])
     );
     assert_eq!(titles[5].3, expect(&["secret"]));
-    // Large reach walks names; a small or no grant reads titles.
+    // Most of the files walks names; a small or no grant reads titles.
     assert_eq!(
         names,
         ["names", "names", "titles", "titles", "names", "titles"]

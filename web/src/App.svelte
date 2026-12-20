@@ -8,10 +8,12 @@ import type {Item,Library,Account,Series,MediaInfo,Lyrics,MusicAlbum,MusicArtist
 let ready=false,setup=false,logged=false,admin=false,name='',password='',error='',notice='',query='',library='',offset=0,continuing=false,favoritesOnly=false,favorite=false,stars='',section='library',seriesFilter='',season='',watchedFilter='',starsFilter='',sortOrder='',genreFilter='',yearFrom='',yearTo='';
 let genres:Genre[]=[];
 // A year box's value as a query value: empty when cleared.
+// The server compares genres ignoring ASCII case only.
+const asciiLower=(s:string)=>s.replace(/[A-Z]/g,c=>c.toLowerCase());
 // The genres of the chosen library (or all), for the Genre choice.
 async function loadGenres(){const chosen=library;const list:Genre[]=await api('genres'+(chosen?'?library='+encodeURIComponent(chosen):''));if(chosen!==library)return;genres=list;
  // A genre the new list lacks would filter out everything unseen; drop it.
- if(genreFilter&&!list.some(g=>g.genre.toLowerCase()===genreFilter.toLowerCase())){genreFilter='';offset=0;await load();}}
+ if(genreFilter&&!list.some(g=>asciiLower(g.genre)===asciiLower(genreFilter))){genreFilter='';offset=0;await load();}}
 const yearValue=(v:string|number|null|undefined)=>v==null||v===''?'':String(v);
 // How a range of years reads in a smart collection's name.
 const yearsLabel=(from:string,to:string)=>from&&to?(from===to?from:from+'–'+to):from?from+' on':to?'Up to '+to:'';
