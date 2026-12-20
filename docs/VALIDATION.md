@@ -3552,3 +3552,23 @@ Not done: versions of TV episodes, progress shared across versions, extras
 named by suffix (`Name-trailer.mkv`), edition metadata from NFO and a choice
 of default version.
 
+Verification:
+- Locally (Apple M4, macOS) on cd40b5b: fmt, clippy, workspace tests, Python
+  regressions (40), the ignored generated-media tests (`OVL_ACCELERATOR=cpu`,
+  23 passed), the web check and build, and the full Playwright suite (113
+  passed, 1 skipped; Chromium as Chrome, Firefox, Playwright WebKit). a3e79c6
+  changes only this section's wording.
+- N100 over SSH on 50a4e0b and again on a3e79c6: environment, driver
+  override, format, clippy, integration, software media, physical SDR and
+  physical HDR all pass. The a3e79c6 record is in
+  `docs/validation-n100-versions.json`, redacted.
+- Independent adversarial review over two rounds, with no blocking findings.
+  Fixed: the lookup read every file of the library through the library index
+  (now a path range, with a query-plan assertion and the measurement above);
+  a file directly in the library's folder was taken for a film folder; deep
+  files could use up the 2,000-row cap; a late answer could apply to another
+  item or account; switching version ended a playing queue; the picker
+  flickered and an extra had no way back. The follow-up's two wording points
+  (what the lookup reads, and the measured folder size) are corrected. No
+  findings remain open.
+
