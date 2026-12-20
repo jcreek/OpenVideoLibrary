@@ -782,6 +782,14 @@ test('player cleanup that never answers does not block the next title or signing
   sessions.push((await (await created).json()).id);
  };
  const opened=(id:number)=>page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/items/'+id+'/playback');
+ // Progress saves are real and share the 10 s client timeout the fake clock
+ // runs through, so each run waits for saves still in flight to answer.
+ let saving=0;
+ const isProgress=(r:{url():string,method():string})=>r.method()==='PUT'&&/\/progress$/.test(new URL(r.url()).pathname);
+ page.on('request',r=>{if(isProgress(r))saving++;});
+ const settled=(r:{url():string,method():string})=>{if(isProgress(r))saving--;};
+ page.on('requestfinished',settled);page.on('requestfailed',settled);
+ const runFor=async(ms:number)=>{await expect.poll(()=>saving).toBe(0);await page.clock.runFor(ms);};
  await page.clock.install();
  try {
   await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
@@ -792,13 +800,13 @@ test('player cleanup that never answers does not block the next title or signing
   // in remux mode like the first, so it also has a session for sign-out to delete.
   automatic=opened(items[1].id);await card(items[1].title).click();
   await expect.poll(()=>held.length).toBe(1);
-  await page.clock.runFor(10000);
+  await runFor(10000);
   const second=await automatic;expect(second.status()).toBe(201);sessions.push((await second.json()).id);
   await expect(page.locator('.player h2')).toHaveText(items[1].title);
   // Signing out also sends a DELETE that never answers; the sign-out finishes anyway.
   await page.getByRole('button',{name:'Sign out',exact:true}).click();
   await expect.poll(()=>held.length).toBe(2);
-  await page.clock.runFor(10000);
+  await runFor(10000);
   await expect(page.getByRole('heading',{name:'Welcome back.'})).toBeVisible();
   await expect(page.getByRole('alert')).toHaveCount(0);
  } finally {
