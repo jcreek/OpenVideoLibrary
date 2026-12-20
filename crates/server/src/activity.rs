@@ -140,7 +140,10 @@ pub async fn activity(
     }
     let scanning = app.scans.available_permits() == 0;
     let last_scan = app.last_scan.load(Ordering::Relaxed);
-    let scan_interval = app.config.scan_interval.as_secs();
+    let mut scan_task = app.schedules.describe(crate::schedule::LIBRARY_SCAN);
+    scan_task["running"] = scanning.into();
+    scan_task["last_finished"] = (last_scan > 0).then_some(last_scan).into();
+    let mut livetv_task = app.schedules.describe(crate::schedule::LIVE_TV_REFRESH);
     let cached = app
         .activity_totals
         .lock()
@@ -184,6 +187,7 @@ pub async fn activity(
                     Ok(json!({"name": r.get::<_, String>(0)?, "refreshed": r.get::<_, Option<i64>>(1)?, "error": r.get::<_, Option<String>>(2)?}))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
+            livetv_task["tuners"] = tuners.into();
             Ok(json!({
                 "sessions": current,
                 "history": history,
@@ -191,8 +195,8 @@ pub async fn activity(
                 "totals_days": TOTALS_DAYS,
                 "retention_days": HISTORY_DAYS,
                 "tasks": [
-                    {"name": "library-scan", "running": scanning, "interval_seconds": scan_interval, "last_finished": (last_scan > 0).then_some(last_scan)},
-                    {"name": "live-tv-refresh", "interval_seconds": crate::livetv::REFRESH_INTERVAL.as_secs(), "tuners": tuners},
+                    scan_task,
+                    livetv_task,
                     {"name": "maintenance", "interval_seconds": 60},
                 ],
             }))
@@ -204,6 +208,78 @@ pub async fn activity(
     }
     out["totals_cached_seconds"] = TOTALS_CACHE.as_secs().into();
     Ok(Json(out))
+}
+
+/// Rows read per database call while exporting, so an export never holds
+/// the database thread for the whole history.
+const EXPORT_CHUNK: i64 = 5000;
+
+/// One CSV field: quoted, and with a leading character a spreadsheet would
+/// read as a formula made literal.
+fn csv_field(out: &mut String, value: &str) {
+    out.push('"');
+    if value.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+        out.push('\'');
+    }
+    out.push_str(&value.replace('"', "\"\""));
+    out.push('"');
+}
+
+/// The retained play history as CSV, newest first, as an administrator.
+/// One export runs at a time; the history is bounded by its retention.
+pub async fn export_history(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+) -> Result<axum::response::Response> {
+    use axum::http::header;
+    use axum::response::IntoResponse;
+    auth::admin(u)?;
+    let _export = app
+        .history_export
+        .try_acquire()
+        .map_err(|_| Error::new(429, "an export is already running"))?;
+    let mut out = String::from("started_utc,account,title,mode,live\r\n");
+    let mut before = i64::MAX;
+    loop {
+        let rows = app
+            .db
+            .call(move |c| {
+                Ok(c.prepare("SELECT h.id,h.started,u.name,h.title,h.mode,h.live FROM ovl_playback_history h JOIN users u ON u.id=h.user_id WHERE h.id<? ORDER BY h.id DESC LIMIT ?")?
+                    .query_map(params![before, EXPORT_CHUNK], |r| {
+                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, bool>(5)?))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await?;
+        let Some(last) = rows.last() else { break };
+        before = last.0;
+        let full = rows.len() as i64 == EXPORT_CHUNK;
+        for (_, started, account, title, mode, live) in rows {
+            let when = std::time::UNIX_EPOCH
+                + std::time::Duration::from_secs(u64::try_from(started).unwrap_or(0));
+            out.push_str(&humantime::format_rfc3339_seconds(when).to_string());
+            for value in [account.as_str(), title.as_str(), mode.as_str()] {
+                out.push(',');
+                csv_field(&mut out, value);
+            }
+            out.push_str(if live { ",yes\r\n" } else { ",no\r\n" });
+        }
+        if !full {
+            break;
+        }
+    }
+    tracing::info!(by = u.id, "play history exported");
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"play-history.csv\"",
+            ),
+        ],
+        out,
+    )
+        .into_response())
 }
 
 /// Stops any session, as an administrator, and waits for its process to be

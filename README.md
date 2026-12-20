@@ -42,7 +42,7 @@ audio/subtitles, playback settings, personal collections/playlists and queues.
 | `OVL_HDR_ACCELERATOR` | unset (CPU) | Opt-in `vaapi` for guarded HDR10; CPU override wins |
 | `OVL_TRANSCODE_BYTES` | `4294967296` | Per-session workspace reservation/budget |
 | `OVL_MIN_FREE_BYTES` | `1073741824` | Free-space reserve |
-| `OVL_SCAN_INTERVAL` | `6h` | Reconciliation interval, minimum one minute |
+| `OVL_SCAN_INTERVAL` | `6h` | Default reconciliation interval, minimum one minute; an administrator can override it in Activity |
 | `OVL_WATCH` | `true` | Set `false` to stop watching library roots for changes |
 | `OVL_WATCH_DELAY` | `5s` | Quiet period before watched changes are reconciled (100 ms to 1 h) |
 | `OVL_TMDB_KEY` | unset | Optional explicit TMDB metadata matching |

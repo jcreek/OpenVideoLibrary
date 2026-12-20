@@ -2403,6 +2403,50 @@
         }
       }
     },
+    "/api/v1/admin/activity/history.csv": {
+      "get": {
+        "summary": "Export the retained play history as CSV, newest first (administrators). One export runs at a time.",
+        "operationId": "get__admin_activity_history_csv",
+        "responses": {
+          "200": {
+            "description": "Columns started_utc (RFC 3339), account, title, mode, live (yes or no), CRLF line endings. Text fields are quoted, and one starting with =, +, -, @, tab or carriage return is prefixed with an apostrophe so spreadsheets do not read it as a formula.",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "429": {
+            "description": "An export is already running",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database busy or stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/sessions/{id}": {
       "delete": {
         "summary": "Stop any playback session and wait for its process to be reaped (administrators)",
@@ -2465,6 +2509,87 @@
           },
           "504": {
             "description": "Stop requested, but the session was still being cleaned up after 30 seconds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/schedules/{name}": {
+      "put": {
+        "summary": "Set or clear the interval of a configurable scheduled task (administrators). Applies at once and survives restarts.",
+        "operationId": "put__admin_schedules_name",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "library-scan",
+                "live-tv-refresh"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleChange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The task's schedule now",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduledTask"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Interval outside the task's bounds",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No configurable task by that name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Malformed body or unknown field"
+          },
+          "503": {
+            "description": "Database busy or stopping",
             "content": {
               "application/json": {
                 "schema": {
@@ -3497,7 +3622,8 @@
             ]
           },
           "interval_seconds": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Seconds between runs now in effect."
           },
           "running": {
             "type": "boolean"
@@ -3536,10 +3662,40 @@
               ],
               "additionalProperties": false
             }
+          },
+          "default_seconds": {
+            "type": "integer",
+            "description": "The interval without an administrator's override (configurable tasks only)."
+          },
+          "min_seconds": {
+            "type": "integer",
+            "description": "Shortest interval an administrator may set (configurable tasks only)."
+          },
+          "max_seconds": {
+            "type": "integer",
+            "description": "Longest interval an administrator may set (configurable tasks only)."
           }
         },
         "required": [
           "name",
+          "interval_seconds"
+        ],
+        "additionalProperties": false,
+        "description": "Scheduled work. library-scan and live-tv-refresh are configurable; maintenance runs every minute."
+      },
+      "ScheduleChange": {
+        "type": "object",
+        "properties": {
+          "interval_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Seconds between runs, within the task's min_seconds and max_seconds; null returns to the default."
+          }
+        },
+        "required": [
           "interval_seconds"
         ],
         "additionalProperties": false

@@ -13,6 +13,7 @@ mod music;
 pub mod playback;
 pub mod ratings;
 pub mod scan;
+pub mod schedule;
 pub mod search;
 pub mod transport;
 pub mod watch;
@@ -126,6 +127,10 @@ pub struct App {
     pub last_scan: std::sync::atomic::AtomicI64,
     /// One Live TV tuner refresh at a time.
     pub livetv_refresh: Semaphore,
+    /// Intervals of the library scan and Live TV refresh.
+    pub schedules: schedule::Schedules,
+    /// One play-history export at a time.
+    pub history_export: Semaphore,
     _lock: File,
 }
 impl App {
@@ -173,6 +178,8 @@ impl App {
         lock.try_lock_exclusive()
             .map_err(|_| Error::new(409, "data directory already in use"))?;
         let db = Db::open(&config.data.join("library.db"))?;
+        let schedules =
+            schedule::Schedules::load(&config.data.join("library.db"), config.scan_interval);
         // No session exists yet, so every server-named workspace and artwork
         // download is a leftover. One that cannot be removed is logged and
         // retried by maintenance rather than preventing startup.
@@ -207,6 +214,8 @@ impl App {
             livetv_refresh: Semaphore::new(1),
             last_scan: std::sync::atomic::AtomicI64::new(0),
             activity_totals: std::sync::Mutex::new(None),
+            schedules,
+            history_export: Semaphore::new(1),
             _lock: lock,
         }))
     }
@@ -219,13 +228,17 @@ impl App {
         let app = self.clone();
         self.tasks.spawn(async move {
             let mut maintenance=tokio::time::interval(Duration::from_secs(60));
-            let mut scan=tokio::time::interval(app.config.scan_interval);
-            maintenance.tick().await; scan.tick().await;
+            maintenance.tick().await;
+            // The next interval scan is due one interval after the last one
+            // (or startup); a changed interval moves it at once.
+            let mut changed=app.schedules.subscribe();
+            let mut last_scan=tokio::time::Instant::now();
             // An interval scan that found another scan running (such as a
             // watched reconcile) is retried each minute, not skipped.
             let mut scan_wanted=false;
-            loop { tokio::select! {
+            loop { let due=last_scan+app.schedules.scan(); tokio::select! {
                 _=app.cancel.cancelled()=>break,
+                _=changed.changed()=>{},
                 _=maintenance.tick()=>{
                     if scan_wanted { scan_wanted=scan::start(app.clone()).await.is_err(); }
                     let _=app.db.call(|c| {c.execute("DELETE FROM sessions WHERE expires<=?",[auth::now()])?;c.execute("DELETE FROM ovl_progress_order WHERE updated<=?",[auth::now()-86400])?;activity::prune(c)?;Ok(())}).await;
@@ -236,7 +249,7 @@ impl App {
                         result=sweeper.sweep_orphans(ABANDONED_DOWNLOAD_AGE)=>if let Err(error)=result { tracing::warn!(reason=%error.1,"leftover cleanup failed"); },
                     }});
                 },
-                _=scan.tick()=>{ scan_wanted=scan::start(app.clone()).await.is_err(); }
+                _=tokio::time::sleep_until(due)=>{ last_scan=tokio::time::Instant::now(); scan_wanted=scan::start(app.clone()).await.is_err(); }
             }}
         });
     }

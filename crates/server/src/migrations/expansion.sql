@@ -37,6 +37,11 @@ CREATE INDEX IF NOT EXISTS ovl_playback_history_started ON ovl_playback_history(
 -- The repeat check on each start: one account's recent plays.
 CREATE INDEX IF NOT EXISTS ovl_playback_history_seen ON ovl_playback_history(user_id,last_seen);
 -- Keep the legacy movie/TV CHECK constraint and library IDs intact.
+-- Administrator-set intervals; a task without a row uses its default.
+CREATE TABLE IF NOT EXISTS ovl_schedules (
+ name TEXT PRIMARY KEY CHECK(name IN ('library-scan','live-tv-refresh')),
+ interval_seconds INTEGER NOT NULL CHECK(interval_seconds>0)
+);
 CREATE TABLE IF NOT EXISTS ovl_music_libraries (
  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE
 );

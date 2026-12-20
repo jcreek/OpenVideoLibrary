@@ -3214,6 +3214,60 @@ Verification:
   never had the table.
 
 Not tested: that the maintenance loop calls the retention (it runs inside
-the existing per-minute database call). Not implemented: configurable
-schedules, notifications, report export, and history for each account to
-see its own.
+the existing per-minute database call). Not implemented: notifications and
+history for each account to see its own. Schedules and the CSV export are in
+the next section.
+
+## Administrator schedules and play-history export — 2026-12-20
+
+`PUT /admin/schedules/{name}` (administrators only) sets the interval of
+`library-scan` (60 seconds to 30 days, the same floor as
+`OVL_SCAN_INTERVAL`) or `live-tv-refresh` (1 hour to 30 days; tuners are
+checked hourly, so a stale guide waits up to an hour more). A null interval
+returns to the default: `OVL_SCAN_INTERVAL` (6 hours if unset) or 12 hours.
+Overrides are kept in the additive `ovl_schedules` table and read once at
+startup; an unreadable table or an out-of-range value leaves the default and
+is logged. A change is stored and then applied on the database thread, so
+concurrent changes take effect in the order they were stored, and it wakes
+both schedulers at once. The next interval scan is due one interval after
+the last interval scan (or startup): shortening the interval past that point
+starts the scan immediately. The maintenance task stays every minute and is
+not configurable. Each change is logged with the administrator's ID. The
+Activity view shows each configurable interval in minutes with the browser's
+own range check, a save button and, when overridden, a button to return to
+the default. `user_version` stays 2. Backups copy the table with the rest of
+the database, and a restored server reads it at startup.
+
+`GET /admin/activity/history.csv` (administrators only) returns the
+retained play history, newest first: `started_utc` (RFC 3339), account,
+title, mode and live (yes or no), with CRLF line endings. Text fields are
+quoted with quotes doubled, and a field starting with `=`, `+`, `-`, `@`, tab
+or carriage return gets a leading apostrophe so spreadsheets read it as
+text. The export reads 5,000 rows per database call, so it never holds the
+database thread for the whole history. It builds the file in memory, bounded
+by the 100,000-row retention (about 10 MB at most for typical titles; not
+measured). One export runs at a time; another gets 429. The Activity view has
+a download link; GET needs only the session cookie, which is SameSite=Strict.
+
+Tests:
+- `administrators_set_schedules_that_apply_at_once_and_survive_a_restart`:
+  - viewers get 403 and anonymous requests 401;
+  - out-of-range intervals (59 s, 30 days + 1 s, Live TV under an hour) get
+    400; negative or unknown fields 422; maintenance and unknown names 404;
+  - with an hour-long interval no scan runs in the first (paused-clock)
+    minute; setting 60 seconds then starts the overdue scan within 5 seconds.
+    Without the change signal the next wake-up would be a minute away;
+  - overrides survive a restart; the default follows the restarted server's
+    configuration; clearing an override restores it and removes its row.
+- `administrators_export_play_history_as_csv`: 403/401; a header-only file
+  with no plays; 12,002 rows across three database reads, newest first, with
+  exact timestamps; formula prefixes on an account name and a title, a
+  doubled quote and a comma; the content type and attachment name; 429 while
+  another export holds the slot.
+- Browser test "an administrator changes a schedule and downloads the play
+  history" (Chromium as Chrome, Firefox, Playwright WebKit): saves 90
+  minutes for the Live TV refresh, checks the browser refuses 30, returns to
+  the default and downloads the CSV with its header.
+
+Not done: schedules by time of day or per library, notifications (owner
+decision 6), and report formats other than play-history CSV.

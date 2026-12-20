@@ -9943,3 +9943,273 @@ async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
     assert_eq!((newest, oldest), (before, before - cap + 1));
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn administrators_set_schedules_that_apply_at_once_and_survive_a_restart() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    add_media(&app, root.path()).await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let url = "/api/v1/admin/schedules/library-scan";
+    let set = |seconds: Value| json!({ "interval_seconds": seconds });
+    assert_eq!(
+        request(&router, "PUT", url, Some(&viewer), Some(set(json!(120))))
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        request(&router, "PUT", url, None, Some(set(json!(120))))
+            .await
+            .0,
+        401
+    );
+    for (path, body, status) in [
+        (url, set(json!(59)), 400),
+        (url, set(json!(30 * 86400 + 1)), 400),
+        (url, set(json!(-1)), 422),
+        (url, json!({"interval_seconds":120,"extra":1}), 422),
+        ("/api/v1/admin/schedules/maintenance", set(json!(120)), 404),
+        (
+            "/api/v1/admin/schedules/live-tv-refresh",
+            set(json!(3599)),
+            400,
+        ),
+    ] {
+        assert_eq!(
+            request(&router, "PUT", path, Some(&admin), Some(body.clone()))
+                .await
+                .0,
+            status,
+            "{path} {body}"
+        );
+    }
+    let tasks = |router: Router, admin: String| async move {
+        request(&router, "GET", "/api/v1/admin/activity", Some(&admin), None)
+            .await
+            .1["tasks"]
+            .clone()
+    };
+    let before = tasks(router.clone(), admin.clone()).await;
+    assert_eq!(before[0]["name"], "library-scan");
+    assert_eq!(before[0]["interval_seconds"], 3600);
+    assert_eq!(before[0]["default_seconds"], 3600);
+    assert_eq!(before[0]["min_seconds"], 60);
+    assert_eq!(before[1]["interval_seconds"], 12 * 3600);
+    assert_eq!(before[1]["min_seconds"], 3600);
+    assert!(
+        before[2].get("default_seconds").is_none(),
+        "maintenance is not configurable"
+    );
+
+    // An hour-long interval: no interval scan in the first minute.
+    tokio::time::pause();
+    app.background();
+    tokio::time::sleep(Duration::from_secs(61)).await;
+    tokio::time::resume();
+    assert_eq!(app.last_scan.load(std::sync::atomic::Ordering::Relaxed), 0);
+    // Shortened to a minute, the scan is overdue and runs at once.
+    let (status, body) = request(&router, "PUT", url, Some(&admin), Some(set(json!(60)))).await;
+    assert_eq!(
+        (
+            status,
+            body["interval_seconds"].clone(),
+            body["default_seconds"].clone()
+        ),
+        (StatusCode::OK, json!(60), json!(3600))
+    );
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while app.last_scan.load(std::sync::atomic::Ordering::Relaxed) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the shortened interval did not start a scan");
+
+    let (status, body) = request(
+        &router,
+        "PUT",
+        "/api/v1/admin/schedules/live-tv-refresh",
+        Some(&admin),
+        Some(set(json!(7200))),
+    )
+    .await;
+    assert_eq!(
+        (status, body["interval_seconds"].clone()),
+        (StatusCode::OK, json!(7200))
+    );
+    let (status, body) = request(&router, "PUT", url, Some(&admin), Some(set(json!(900)))).await;
+    assert_eq!(
+        (status, body["interval_seconds"].clone()),
+        (StatusCode::OK, json!(900))
+    );
+    app.shutdown().await;
+    drop(router);
+    drop(app);
+
+    // Stored overrides apply after a restart; clearing one restores the
+    // default, which follows the server's configuration.
+    let app = App::open(Config {
+        scan_interval: Duration::from_secs(7 * 3600),
+        ..config(root.path())
+    })
+    .unwrap();
+    let router = app.router();
+    let admin = account(&router, "admin").await;
+    let after = tasks(router.clone(), admin.clone()).await;
+    assert_eq!(
+        (
+            after[0]["interval_seconds"].clone(),
+            after[0]["default_seconds"].clone()
+        ),
+        (json!(900), json!(7 * 3600))
+    );
+    assert_eq!(after[1]["interval_seconds"], 7200);
+    let (status, body) = request(&router, "PUT", url, Some(&admin), Some(set(Value::Null))).await;
+    assert_eq!(
+        (status, body["interval_seconds"].clone()),
+        (StatusCode::OK, json!(7 * 3600))
+    );
+    assert_eq!(
+        tasks(router.clone(), admin.clone()).await[0]["interval_seconds"],
+        7 * 3600
+    );
+    let stored: i64 = app
+        .db
+        .call(|c| Ok(c.query_row("SELECT count(*) FROM ovl_schedules", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(stored, 1, "only the Live TV override remains");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn administrators_export_play_history_as_csv() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let id = add_media(&app, root.path()).await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"=viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "=viewer").await;
+    let url = "/api/v1/admin/activity/history.csv";
+    assert_eq!(
+        request(&router, "GET", url, Some(&viewer), None).await.0,
+        403
+    );
+    assert_eq!(request(&router, "GET", url, None, None).await.0, 401);
+    // A header-only export with no plays.
+    let (status, body) = request(&router, "GET", url, Some(&admin), None).await;
+    assert_eq!(
+        (status, body["text"].as_str().unwrap()),
+        (StatusCode::OK, "started_utc,account,title,mode,live\r\n")
+    );
+
+    // A title with a quote, a comma and a formula prefix; more rows than one
+    // database read.
+    app.db
+        .call(move |c| {
+            c.execute("UPDATE items SET series='',title='=HYPERLINK(\"x\"), part 1' WHERE id=?", [id])?;
+            let tx = c.transaction()?;
+            for n in 0..12_001_i64 {
+                tx.execute(
+                    "INSERT INTO ovl_playback_history(user_id,title,live,mode,started,last_seen) VALUES(1,'bulk',0,'remux',?1,?1)",
+                    [1_700_000_000 + n],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    ovl_server::activity::record(&app, viewer_id, id, false, "direct", 1_800_000_000).await;
+
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(url)
+                .header("Authorization", format!("Bearer {admin}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/csv; charset=utf-8"
+    );
+    assert_eq!(
+        response.headers()["content-disposition"],
+        "attachment; filename=\"play-history.csv\""
+    );
+    let text = String::from_utf8(
+        response
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    let lines: Vec<&str> = text.split("\r\n").collect();
+    assert_eq!(
+        lines.len(),
+        1 + 12_002 + 1,
+        "header, every row, trailing break"
+    );
+    assert_eq!(lines[0], "started_utc,account,title,mode,live");
+    // Newest first; spreadsheet formulas made literal; quotes doubled.
+    assert_eq!(
+        lines[1],
+        "2027-01-15T08:00:00Z,\"'=viewer\",\"'=HYPERLINK(\"\"x\"\"), part 1\",\"direct\",no"
+    );
+    assert_eq!(
+        lines[2],
+        format!("{},\"admin\",\"bulk\",\"remux\",no", rfc3339(1_700_012_000))
+    );
+    assert_eq!(
+        lines[12_002],
+        "2023-11-14T22:13:20Z,\"admin\",\"bulk\",\"remux\",no"
+    );
+    assert_eq!(lines[12_003], "");
+
+    // One export at a time.
+    let held = app.history_export.try_acquire().unwrap();
+    assert_eq!(
+        request(&router, "GET", url, Some(&admin), None).await.0,
+        429
+    );
+    drop(held);
+    assert_eq!(
+        request(&router, "GET", url, Some(&admin), None).await.0,
+        200
+    );
+}
+
+fn rfc3339(seconds: u64) -> String {
+    humantime::format_rfc3339_seconds(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+        .to_string()
+}

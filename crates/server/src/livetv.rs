@@ -687,20 +687,23 @@ async fn refresh_locked(app: &Arc<App>, id: i64) -> Result<(usize, usize)> {
 /// How often tuners are checked for a due refresh.
 const REFRESH_CHECK: Duration = Duration::from_secs(3600);
 
-/// Refreshes every tuner not loaded within [`REFRESH_INTERVAL`], checked
-/// shortly after startup and then hourly, so restarts never postpone it.
+/// Refreshes every tuner not loaded within the refresh interval (by default
+/// [`REFRESH_INTERVAL`]), checked shortly after startup, hourly, and when the
+/// interval changes, so restarts never postpone it.
 pub fn start(app: Arc<App>) {
     let task = app.clone();
     app.tasks.spawn(async move {
         let app = task;
         let mut wait = Duration::from_secs(30);
+        let mut changed = app.schedules.subscribe();
         loop {
             tokio::select! {
                 _ = app.cancel.cancelled() => break,
                 _ = tokio::time::sleep(wait) => {}
+                _ = changed.changed() => {}
             }
             wait = REFRESH_CHECK;
-            let due = auth::now() - REFRESH_INTERVAL.as_secs() as i64;
+            let due = auth::now() - app.schedules.livetv().as_secs() as i64;
             let Ok(ids) = app
                 .db
                 .call(move |c| {

@@ -1,6 +1,6 @@
 import {test,expect,type Route,type Page,type Cookie,type BrowserContext} from '@playwright/test';
 import {spawn,execFileSync,type ChildProcess} from 'node:child_process';
-import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 let server:ChildProcess,root:string,media:string,music:string,serverLog='';
@@ -1821,5 +1821,37 @@ test('an administrator sees what is playing and stops it from Activity',async({p
   expect((await page.request.get('/api/v1/playback/'+session+'/index.m3u8')).status()).toBe(404);
  }finally{
   await page.request.delete('/api/v1/playback/'+session,{headers});
+ }
+});
+
+test('an administrator changes a schedule and downloads the play history',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const schedule='/api/v1/admin/schedules/live-tv-refresh';
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'Activity',exact:true}).click();
+  const interval=page.getByLabel('Interval for Live TV guide refresh, in minutes');
+  await expect(interval).toHaveValue('720');
+  await interval.fill('90');
+  await page.getByRole('button',{name:'Save interval'}).nth(1).click();
+  await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs every 90 min.');
+  await expect(interval).toHaveValue('90');
+  // Below the shortest interval the browser refuses to submit.
+  await interval.fill('30');
+  await page.getByRole('button',{name:'Save interval'}).nth(1).click();
+  expect(await interval.evaluate((input:HTMLInputElement)=>input.validity.rangeUnderflow)).toBe(true);
+  await page.getByRole('button',{name:'Use default (every 12 h)'}).click();
+  await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs every 12 h.');
+  await expect(interval).toHaveValue('720');
+  const download=page.waitForEvent('download');
+  await page.getByRole('link',{name:'Download play history (CSV)'}).click();
+  const file=await download;
+  expect(file.suggestedFilename()).toBe('play-history.csv');
+  const text=readFileSync(await file.path(),'utf8');
+  expect(text.split('\r\n')[0]).toBe('started_utc,account,title,mode,live');
+ }finally{
+  await page.request.put(schedule,{headers,data:{interval_seconds:null}});
  }
 });

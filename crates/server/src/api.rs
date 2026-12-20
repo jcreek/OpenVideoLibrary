@@ -41,6 +41,11 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/users/{id}/livetv", put(crate::livetv::set_access))
         .route("/admin/activity", get(crate::activity::activity))
         .route(
+            "/admin/activity/history.csv",
+            get(crate::activity::export_history),
+        )
+        .route("/admin/schedules/{name}", put(crate::schedule::set))
+        .route(
             "/admin/sessions/{id}",
             axum::routing::delete(crate::activity::stop_session),
         )

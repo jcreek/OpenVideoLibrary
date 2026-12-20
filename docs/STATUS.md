@@ -49,7 +49,8 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   transcode, Live TV; direct play has none), with a stop action; plays per
   account over 30 days, including direct play; recent plays (kept 90 days,
   at most 100,000); and the state of the library scan, Live TV refresh and
-  cleanup.
+  cleanup. Administrators set the scan and refresh intervals there (applied
+  at once, kept across restarts) and download the play history as CSV.
 - Collections and playlists their owner shares read-only with every account,
   and smart collections saved from the library's filters (search, library,
   series, favourites, continue playing) and run for each reader. Both show
