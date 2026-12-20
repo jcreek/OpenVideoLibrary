@@ -3579,6 +3579,13 @@ Review: no blocking findings. Fixed:
 Recorded, not fixed: a file with no extension, such as `Film (2020).trailer`,
 reads its last dotted part as the extension.
 
+The follow-up review found no blocking or important findings. Recorded:
+- Folder names are matched case-sensitively. A folder `Pre-clip/` holding
+  `Pre-Clip.mkv` lists that file as an extra of nothing. Before, it had no
+  family either.
+- A space-joined name such as `Free Sample.mkv` in a film's folder is a
+  Samples extra, by the recalled rule.
+
 Not done: versions of TV episodes, progress shared across versions, edition
 metadata from NFO and a choice of default version.
 
