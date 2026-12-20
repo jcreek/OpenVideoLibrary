@@ -3935,3 +3935,28 @@ Tests:
 
 Not done: schedules per library, and weekly or other calendars.
 
+## M4A lyrics and M4A/Ogg embedded covers — 2026-12-20
+
+Embedded lyrics now include M4A (`©lyr`, which FFprobe reports as
+`lyrics`), and embedded covers include M4A cover atoms and Ogg (Vorbis or
+Opus) `METADATA_BLOCK_PICTURE` comments, beside MP3 and FLAC. The music tag,
+lyrics and cover probes now read the opened file as an inherited handle
+(`/dev/fd/3`) with a file-only protocol whitelist, as the video probes do,
+instead of on stdin, and allow only the demuxer for the file's extension
+(tags and covers) or MP3, FLAC, Ogg and MP4 (lyrics). The inspection permit
+is still held until the child has exited. Reading through stdin also worked
+for MP4 files with their index at the end (FFmpeg read through the audio):
+the extended test's M4A tag check passes on the previous code too, so no
+earlier tag failure is claimed; the handle lets FFmpeg seek instead.
+
+Test: `real_music_library_tags_playback_and_current_grants` (ignored,
+generated media, `OVL_ACCELERATOR=cpu`) now gives the M4A fixture an
+attached cover and the Ogg and Opus fixtures a `METADATA_BLOCK_PICTURE`
+cover, checks the M4A fixture has its index after the audio, checks its
+stored tags, and expects embedded lyrics from M4A and a 512×256 PNG cover
+from every format but WAV (still 404). Against the previous `media.rs` and
+`lyrics.rs` it fails (M4A lyrics empty); with the change it passes.
+
+Not done: embedded WAV lyrics and artwork, artist images, enhanced (word)
+lyric timing, and real-device audio acceptance.
+

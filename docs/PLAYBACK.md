@@ -229,15 +229,16 @@ permit even after a disconnected client or a five-second HTTP deadline.
 Shutdown waits for tracked work; kernel-blocked filesystem I/O still
 depends on mount timeouts.
 
-When there is no usable sidecar, MP3, FLAC and Ogg (Vorbis or Opus) can
-display embedded text from FFprobe's `lyrics` or `unsyncedlyrics` fields.
-Timed text uses the same LRC parser. The probe reads the already-open
-source on stdin, with a pipe-only protocol whitelist, three permitted
-demuxers, a five-second deadline and a 1 MiB output cap. That is an output
-limit, not a source byte-read limit. The inspection permit remains held
-through process cleanup. Ordinary media probes do not expose this lyric
-text. Embedded M4A/WAV lyrics, binary synchronized tags and enhanced word
-timing remain unsupported.
+When there is no usable sidecar, MP3, FLAC, Ogg (Vorbis or Opus) and M4A
+can display embedded text from FFprobe's `lyrics` or `unsyncedlyrics`
+fields (M4A's `©lyr`). Timed text uses the same LRC parser. The probe reads
+the already-open source as an inherited handle (`/dev/fd/3`), as video
+probes do, with a file-only protocol whitelist, four permitted demuxers
+(MP3, FLAC, Ogg, MP4), a five-second deadline and a 1 MiB output cap. That
+is an output limit, not a source byte-read limit. The inspection permit
+remains held through process cleanup. Ordinary media probes do not expose
+this lyric text. Embedded WAV lyrics, binary synchronized tags and enhanced
+word timing remain unsupported.
 
 ### Local album covers
 
@@ -250,17 +251,19 @@ Artist-level artwork remains open. The route still
 uses pathname opens after validation and does not claim protection
 against all concurrent replacement races.
 
-The open music player opts into embedded MP3/FLAC artwork via
-`?embedded=true` when there is no cached or local cover. Browsing cards do
-not opt in. The worker opens the source through no-follow directory
-handles and supplies the regular file on stdin to FFmpeg. It restricts
-input demuxers and protocols, uses single-threaded decoding/filtering,
+The open music player opts into embedded artwork via `?embedded=true` when
+there is no cached or local cover: MP3 and FLAC pictures, M4A cover atoms
+and Ogg (Vorbis or Opus) `METADATA_BLOCK_PICTURE` comments. Browsing cards
+do not opt in. The worker opens the source through no-follow directory
+handles and passes the regular file to FFmpeg as an inherited handle. It
+restricts input demuxers (the one matching the extension) and protocols
+(file only), uses single-threaded decoding/filtering,
 sets a decoder pixel limit and emits one aspect-preserving PNG no larger
 than 512×512. Extraction has a five-second deadline, 2 MiB output limit
 and retains the inspection permit through process cleanup. The filesystem
 open has its own deadline and holds the permit until it returns. No image
-is written to the media or cache. Embedded artwork in other formats and
-artist-level images remain open.
+is written to the media or cache. Embedded WAV artwork and artist-level
+images remain open.
 
 ### Music artists and albums
 

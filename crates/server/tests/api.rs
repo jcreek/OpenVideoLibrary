@@ -4547,6 +4547,35 @@ async fn real_music_library_tags_playback_and_current_grants() {
         ("opus", "libopus", "ogg", "opus"),
         ("wav", "pcm_s16le", "wav", "pcm_s16le"),
     ];
+    // Ogg carries a cover as a FLAC picture block in a base64 comment.
+    let picture = {
+        let png = std::fs::read(&cover).unwrap();
+        let mut block = Vec::new();
+        block.extend(3u32.to_be_bytes());
+        block.extend((b"image/png".len() as u32).to_be_bytes());
+        block.extend(b"image/png");
+        block.extend(0u32.to_be_bytes());
+        for value in [640u32, 320, 24, 0, png.len() as u32] {
+            block.extend(value.to_be_bytes());
+        }
+        block.extend(&png);
+        const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = String::new();
+        for chunk in block.chunks(3) {
+            let n = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |n, (i, b)| n | (*b as u32) << (16 - 8 * i));
+            for i in 0..4 {
+                text.push(if i <= chunk.len() {
+                    ALPHABET[(n >> (18 - 6 * i) & 63) as usize] as char
+                } else {
+                    '='
+                });
+            }
+        }
+        format!("METADATA_BLOCK_PICTURE={text}")
+    };
     for (extension, encoder, _, _) in cases {
         let path = dir.join(format!("S01E01 Music {extension}.{extension}"));
         let mut args = vec![
@@ -4558,7 +4587,10 @@ async fn real_music_library_tags_playback_and_current_grants() {
             "-i",
             "sine=frequency=440:sample_rate=48000",
         ];
-        if matches!(extension, "mp3" | "flac") {
+        if matches!(extension, "ogg" | "opus") {
+            args.extend(["-metadata", picture.as_str()]);
+        }
+        if matches!(extension, "mp3" | "flac" | "m4a") {
             args.extend([
                 "-i",
                 cover.to_str().unwrap(),
@@ -4612,6 +4644,15 @@ async fn real_music_library_tags_playback_and_current_grants() {
         )
         .await
         .unwrap();
+        if extension == "m4a" {
+            // FFmpeg writes the index after the audio, the harder layout.
+            let bytes = std::fs::read(&path).unwrap();
+            let at = |name: &[u8]| bytes.windows(4).position(|w| w == name).unwrap();
+            assert!(
+                at(b"moov") > at(b"mdat"),
+                "the fixture's index is at the end"
+            );
+        }
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o444)).unwrap();
     }
@@ -4759,6 +4800,27 @@ async fn real_music_library_tags_playback_and_current_grants() {
     assert_eq!(tracks[0]["id"], file_id("S01E01 Music flac"));
     assert_eq!(tracks[1]["id"], file_id("S01E01 Music mp3"));
     assert_eq!(tracks[0]["title"], "Tagged track");
+    // MP4 tags are read too (with its index at the end).
+    let m4a = file_id("S01E01 Music m4a").as_i64().unwrap();
+    let tags: (String, String, String) = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT t.title,t.artist,t.album FROM ovl_music_tags t JOIN media_files f ON f.id=t.file_id WHERE f.item_id=?",
+                [m4a],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        tags,
+        (
+            "Tagged track".into(),
+            "Fixture artist".into(),
+            "Fixture album".into()
+        )
+    );
     for (extension, _, container, codec) in cases {
         let item = items
             .as_array()
@@ -4787,7 +4849,7 @@ async fn real_music_library_tags_playback_and_current_grants() {
         let lyrics = format!("/api/v1/items/{id}/lyrics");
         let (status, body) = request(&router, "GET", &lyrics, Some(&listener), None).await;
         assert_eq!(status, 200, "{extension}: {body}");
-        let expected = if ["mp3", "flac", "ogg", "opus"].contains(&extension) {
+        let expected = if ["mp3", "flac", "ogg", "opus", "m4a"].contains(&extension) {
             json!({"lines":[{"time_ms":100,"text":"Embedded lyric"}]})
         } else {
             json!({"lines":[]})
@@ -4820,7 +4882,7 @@ async fn real_music_library_tags_playback_and_current_grants() {
             )
             .await
             .unwrap();
-        if matches!(extension, "mp3" | "flac") {
+        if extension != "wav" {
             assert_eq!(response.status(), 200, "{extension}");
             assert_eq!(response.headers()["content-type"], "image/png");
             let png = response.into_body().collect().await.unwrap().to_bytes();

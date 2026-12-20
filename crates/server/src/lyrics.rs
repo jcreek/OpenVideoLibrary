@@ -169,7 +169,7 @@ pub async fn get(
             return Err(Error::new(404, "media unavailable"));
         }
         let embedded = real.extension().and_then(|v| v.to_str()).is_some_and(|v| {
-            ["mp3", "flac", "ogg", "opus"]
+            ["mp3", "flac", "ogg", "opus", "m4a"]
                 .iter()
                 .any(|kind| v.eq_ignore_ascii_case(kind))
         });

@@ -393,7 +393,7 @@ pub(crate) async fn probe_lyrics(
     file: std::fs::File,
     slot: tokio::sync::OwnedSemaphorePermit,
 ) -> Result<Vec<u8>> {
-    probe_music_tags(app, file, slot, "mp3,flac,ogg").await
+    probe_music_tags(app, file, slot, "mp3,flac,ogg,mov").await
 }
 
 pub(crate) async fn probe_music_tags(
@@ -402,30 +402,30 @@ pub(crate) async fn probe_music_tags(
     slot: tokio::sync::OwnedSemaphorePermit,
     formats: &str,
 ) -> Result<Vec<u8>> {
-    run_process(
-        app,
-        "ffprobe",
+    // An inherited handle rather than a pipe, as for video probes: a demuxer
+    // can seek to an index at the end instead of reading through the audio.
+    let mut args: Vec<String> = ["-v", "error"].into_iter().map(str::to_owned).collect();
+    args.extend(confined_input(formats));
+    args.extend(
         [
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "pipe",
-            "-format_whitelist",
-            formats,
             "-show_entries",
             "format_tags:stream=codec_type:stream_tags:stream_disposition=attached_pic,timed_thumbnails",
             "-of",
             "json",
-            "pipe:0",
         ]
         .into_iter()
-        .map(str::to_owned)
-        .collect(),
+        .map(str::to_owned),
+    );
+    args.push(inherited(0));
+    run_process(
+        app,
+        "ffprobe",
+        args,
         None,
         Duration::from_secs(5),
         1 << 20,
-        (app.cancel.child_token(), Some((file, slot))),
-        Vec::new(),
+        (app.cancel.child_token(), Some(slot)),
+        vec![file],
     )
     .await
 }
@@ -438,9 +438,10 @@ async fn run_process(
     cwd: Option<PathBuf>,
     timeout: Duration,
     limit: usize,
-    (cancel, input): (
+    // The inspection slot, if any, is held until the child has exited.
+    (cancel, slot): (
         tokio_util::sync::CancellationToken,
-        Option<(std::fs::File, tokio::sync::OwnedSemaphorePermit)>,
+        Option<tokio::sync::OwnedSemaphorePermit>,
     ),
     files: Vec<std::fs::File>,
 ) -> Result<Vec<u8>> {
@@ -455,11 +456,8 @@ async fn run_process(
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.tasks.spawn(async move {
         let result=async {
-            let (stdin, _slot) = match input {
-                Some((file, slot)) => (Stdio::from(file), Some(slot)),
-                None => (Stdio::null(), None),
-            };
-            let mut command=Command::new(program);command.args(args).stdin(stdin).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+            let _slot = slot;
+            let mut command=Command::new(program);command.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
             if let Some(cwd)=cwd{command.current_dir(cwd);}
             #[cfg(unix)]
             if !files.is_empty() {
@@ -920,13 +918,19 @@ pub struct ArtworkOptions {
 }
 
 async fn embedded_cover(app: &Arc<App>, path: PathBuf) -> Result<Response> {
-    if !path
+    // MP3 and FLAC pictures, MP4 cover atoms, and Ogg METADATA_BLOCK_PICTURE.
+    let format = match path
         .extension()
         .and_then(|v| v.to_str())
-        .is_some_and(|ext| ["mp3", "flac"].iter().any(|v| ext.eq_ignore_ascii_case(v)))
+        .map(str::to_ascii_lowercase)
+        .as_deref()
     {
-        return Err(Error::new(404, "no supported embedded artwork"));
-    }
+        Some("mp3") => "mp3",
+        Some("flac") => "flac",
+        Some("m4a") => "mov",
+        Some("ogg" | "opus") => "ogg",
+        _ => return Err(Error::new(404, "no supported embedded artwork")),
+    };
     let slot = app
         .inspection
         .clone()
@@ -939,27 +943,23 @@ async fn embedded_cover(app: &Arc<App>, path: PathBuf) -> Result<Response> {
         }
         Ok((file, slot))
     });
-    let input = tokio::time::timeout(Duration::from_secs(5), work)
+    let (file, slot) = tokio::time::timeout(Duration::from_secs(5), work)
         .await
         .map_err(|_| Error::new(504, "artwork open timed out"))?
         .map_err(|_| Error::new(500, "artwork worker failed"))??;
-    let png = run_process(
-        app,
-        "ffmpeg",
+    let mut args: Vec<String> = ["-nostdin", "-v", "error"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    args.extend(confined_input(format));
+    args.extend(
+        ["-threads", "1", "-max_pixels", "16777216", "-i"]
+            .into_iter()
+            .map(str::to_owned),
+    );
+    args.push(inherited(0));
+    args.extend(
         [
-            "-nostdin",
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "pipe",
-            "-format_whitelist",
-            "mp3,flac",
-            "-threads",
-            "1",
-            "-max_pixels",
-            "16777216",
-            "-i",
-            "pipe:0",
             "-map",
             "0:v:0",
             "-an",
@@ -980,13 +980,17 @@ async fn embedded_cover(app: &Arc<App>, path: PathBuf) -> Result<Response> {
             "pipe:1",
         ]
         .into_iter()
-        .map(str::to_owned)
-        .collect(),
+        .map(str::to_owned),
+    );
+    let png = run_process(
+        app,
+        "ffmpeg",
+        args,
         None,
         Duration::from_secs(5),
         2 << 20,
-        (app.cancel.child_token(), Some(input)),
-        Vec::new(),
+        (app.cancel.child_token(), Some(slot)),
+        vec![file],
     )
     .await
     .map_err(|e| {

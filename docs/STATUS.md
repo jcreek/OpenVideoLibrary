@@ -214,7 +214,7 @@ path differs from its registered path. A replaced root becomes unavailable
 without deleting media or queue records. See `ROLLOUT.md` for legacy path
 recovery. This does not eliminate every concurrent pathname-open race.
 
-When a music track has no sidecar, embedded MP3, FLAC and Ogg lyrics can
+When a music track has no sidecar, embedded MP3, FLAC, Ogg and M4A lyrics can
 use the same bounded display and timing parser. Ordinary probe responses
 continue to omit lyric text.
 
