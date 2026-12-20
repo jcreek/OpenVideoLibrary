@@ -1072,3 +1072,197 @@ async fn a_shorter_refresh_interval_refreshes_stale_tuners_at_once() {
     .expect("the shorter interval did not refresh the stale tuner");
     app.shutdown().await;
 }
+
+/// Serves fixed bodies by path and counts requests per path.
+async fn logo_server(
+    routes: Vec<(&'static str, u16, Vec<u8>)>,
+) -> (
+    String,
+    Arc<std::sync::Mutex<std::collections::HashMap<String, usize>>>,
+) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let hits = Arc::new(std::sync::Mutex::new(std::collections::HashMap::new()));
+    let routes = Arc::new(routes);
+    let counted = hits.clone();
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let routes = routes.clone();
+            let hits = counted.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 4096];
+                let read = socket.read(&mut buf).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..read]);
+                let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+                *hits.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                let (status, body) = routes
+                    .iter()
+                    .find(|(p, _, _)| *p == path)
+                    .map(|(_, s, b)| (*s, b.clone()))
+                    .unwrap_or((404, Vec::new()));
+                let head = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = socket.write_all(head.as_bytes()).await;
+                let _ = socket.write_all(&body).await;
+            });
+        }
+    });
+    (format!("http://{address}"), hits)
+}
+
+#[tokio::test]
+async fn channel_logos_are_fetched_checked_and_cached_by_the_server() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin, viewer, viewer_id) = setup(&root).await;
+    let png = b"\x89PNG\r\n\x1a\nrest-of-image".to_vec();
+    let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+    big.resize(ovl_server::logos::MAX_LOGO_BYTES + 1, 0);
+    let (base, hits) = logo_server(vec![
+        ("/logo.png", 200, png.clone()),
+        (
+            "/logo.svg",
+            200,
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>".to_vec(),
+        ),
+        ("/big.png", 200, big),
+        ("/gone.png", 500, png.clone()),
+    ])
+    .await;
+    let secret = root.path().join("secret.png");
+    std::fs::write(&secret, &png).unwrap();
+    let dir = root.path().join("tv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let entry = |name: &str, logo: &str| {
+        format!(
+            "#EXTINF:-1 tvg-id=\"{name}\" tvg-logo=\"{logo}\",{name}\nhttp://127.0.0.1:9/{name}.ts\n"
+        )
+    };
+    let playlist = dir.join("tv.m3u");
+    std::fs::write(
+        &playlist,
+        format!(
+            "#EXTM3U\n{}{}{}{}{}{}",
+            entry("Png", &format!("{base}/logo.png")),
+            entry("Svg", &format!("{base}/logo.svg")),
+            entry("Big", &format!("{base}/big.png")),
+            entry("Gone", &format!("{base}/gone.png")),
+            entry("Bare", ""),
+            entry("Local", &secret.to_string_lossy()),
+        ),
+    )
+    .unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Logos","Playlist":playlist.to_string_lossy()})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let (_, channels) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/channels",
+        Some(&admin),
+        None,
+    )
+    .await;
+    let id = |name: &str| {
+        channels
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let url = |name: &str| format!("/api/v1/livetv/channels/{}/logo", id(name));
+    let fetch = |token: Option<String>, path: String| {
+        let router = router.clone();
+        async move {
+            let mut builder = Request::builder().uri(path);
+            if let Some(token) = token {
+                builder = builder.header("Authorization", format!("Bearer {token}"));
+            }
+            let response = router
+                .oneshot(builder.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            let status = response.status().as_u16();
+            let kind = response
+                .headers()
+                .get("content-type")
+                .map(|v| v.to_str().unwrap().to_owned())
+                .unwrap_or_default();
+            let body = response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec();
+            (status, kind, body)
+        }
+    };
+    // Only accounts that may watch Live TV.
+    assert_eq!(fetch(None, url("Png")).await.0, 401);
+    assert_eq!(fetch(Some(viewer.clone()), url("Png")).await.0, 403);
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/livetv"),
+        Some(&admin),
+        Some(json!({"Allowed":true})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    // A real image is served with its own type, then from the cache.
+    for _ in 0..3 {
+        let (status, kind, body) = fetch(Some(viewer.clone()), url("Png")).await;
+        assert_eq!(
+            (status, kind.as_str(), body),
+            (200, "image/png", png.clone())
+        );
+    }
+    assert_eq!(hits.lock().unwrap()["/logo.png"], 1);
+    // SVG, oversized images and failed answers are refused; a failure is
+    // remembered rather than refetched.
+    for name in ["Svg", "Big", "Gone", "Gone"] {
+        assert_eq!(
+            fetch(Some(viewer.clone()), url(name)).await.0,
+            502,
+            "{name}"
+        );
+    }
+    assert_eq!(hits.lock().unwrap()["/gone.png"], 1);
+    // No logo, a local path (never read) and an unknown channel.
+    assert_eq!(fetch(Some(viewer.clone()), url("Bare")).await.0, 404);
+    assert_eq!(fetch(Some(viewer.clone()), url("Local")).await.0, 404);
+    assert_eq!(
+        fetch(
+            Some(viewer.clone()),
+            "/api/v1/livetv/channels/999999/logo".into()
+        )
+        .await
+        .0,
+        404
+    );
+    app.shutdown().await;
+}
+
+#[test]
+fn logo_types_are_recognised_by_signature() {
+    use ovl_server::logos::image_kind;
+    assert_eq!(image_kind(b"\x89PNG\r\n\x1a\n...."), Some("image/png"));
+    assert_eq!(image_kind(&[0xff, 0xd8, 0xff, 0xe0]), Some("image/jpeg"));
+    assert_eq!(image_kind(b"GIF89a...."), Some("image/gif"));
+    assert_eq!(image_kind(b"RIFF\0\0\0\0WEBPVP8 "), Some("image/webp"));
+    assert_eq!(image_kind(b"RIFF\0\0\0\0WAVEfmt "), None);
+    assert_eq!(image_kind(b"<svg"), None);
+    assert_eq!(image_kind(b""), None);
+}

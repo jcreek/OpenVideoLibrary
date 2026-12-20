@@ -75,6 +75,7 @@ pub fn routes(app: Arc<App>) -> Router {
             post(crate::livetv::refresh_tuner),
         )
         .route("/livetv/channels", get(crate::livetv::channels))
+        .route("/livetv/channels/{id}/logo", get(crate::logos::logo))
         .route("/livetv/guide", get(crate::livetv::guide))
         .route("/livetv/channels/{id}/playback", post(playback::start_live))
         .route("/items", get(items))

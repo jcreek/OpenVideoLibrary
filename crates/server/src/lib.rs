@@ -7,6 +7,7 @@ mod fmp4;
 pub mod hardware;
 pub mod lists;
 pub mod livetv;
+pub mod logos;
 mod lyrics;
 pub mod media;
 mod music;
@@ -130,6 +131,8 @@ pub struct App {
     pub livetv_refresh: Semaphore,
     /// Intervals of the library scan and Live TV refresh.
     pub schedules: schedule::Schedules,
+    /// Live TV channel logos fetched for browsers.
+    pub logos: logos::Logos,
     /// One play-history export at a time.
     pub history_export: Arc<Semaphore>,
     _lock: File,
@@ -217,6 +220,7 @@ impl App {
             activity_totals: std::sync::Mutex::new(None),
             schedules,
             history_export: Arc::new(Semaphore::new(1)),
+            logos: logos::Logos::default(),
             _lock: lock,
         }))
     }

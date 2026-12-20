@@ -204,8 +204,10 @@ Audit the complete inventory against the pinned release before claiming parity.
   fixtures only, see VALIDATION).
 - [ ] Validate Live TV against a real licensed IPTV source or tuner and an
   XMLTV feed (owner action), including long sessions on the N100.
-- [ ] Live TV: hardware-accelerated live transcoding, channel logo proxying,
-  HDHomeRun/tuner discovery, and DVR recordings to a writable destination.
+- [x] Live TV channel logos fetched, checked and cached by the server, shown
+  in the channel list (API and browser tests; see VALIDATION).
+- [ ] Live TV: hardware-accelerated live transcoding, HDHomeRun/tuner
+  discovery, and DVR recordings to a writable destination.
 - [ ] Implement DVR scheduling, conflicts, retention and recovery. Require a
   separate explicitly configured writable recording destination.
 - [x] Sign-in management: each account lists its signed-in devices and signs

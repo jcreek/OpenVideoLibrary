@@ -1675,11 +1675,13 @@ test('an administrator adds a tuner and watches a live channel with its guide',a
  execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=640x360:rate=25','-f','lavfi','-i','sine=frequency=440','-t','16','-c:v','libx264','-preset','ultrafast','-g','25','-c:a','aac','-f','mpegts',stream]);
  const {createServer}=await import('node:http');const {readFileSync}=await import('node:fs');
  const body=readFileSync(stream);
- const source=createServer((_req,res)=>{res.writeHead(200,{'Content-Type':'video/mp2t','Content-Length':body.length});res.end(body);});
+ // A 1×1 PNG channel logo, which the server fetches for the browser.
+ const logo=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const source=createServer((req,res)=>{if(req.url==='/logo.png'){res.writeHead(200,{'Content-Type':'image/png','Content-Length':logo.length});res.end(logo);return;}res.writeHead(200,{'Content-Type':'video/mp2t','Content-Length':body.length});res.end(body);});
  await new Promise<void>(r=>source.listen(0,'127.0.0.1',()=>r()));
  const port=(source.address() as {port:number}).port;
  const name=`Browser news ${test.info().project.name}`;
- writeFileSync(join(tv,'tv.m3u'),`#EXTM3U\n#EXTINF:-1 tvg-id="news" tvg-chno="7",${name}\nhttp://127.0.0.1:${port}/news.ts\n`);
+ writeFileSync(join(tv,'tv.m3u'),`#EXTM3U\n#EXTINF:-1 tvg-id="news" tvg-chno="7" tvg-logo="http://127.0.0.1:${port}/logo.png",${name}\nhttp://127.0.0.1:${port}/news.ts\n`);
  const stamp=(t:number)=>new Date(t*1000).toISOString().replace(/[-:T]/g,'').slice(0,14)+' +0000';
  const now=Math.floor(Date.now()/1000);
  writeFileSync(join(tv,'guide.xml'),`<tv><programme start="${stamp(now-600)}" stop="${stamp(now+600)}" channel="news"><title>Evening bulletin</title><desc>Today's stories</desc></programme></tv>`);
@@ -1696,6 +1698,9 @@ test('an administrator adds a tuner and watches a live channel with its guide',a
   await expect(page.getByText(`${tunerName}`,{exact:true})).toBeVisible();
   const card=page.locator('.card').filter({has:page.getByRole('heading',{name,exact:true})});
   await expect(card).toContainText('Now: Evening bulletin');
+  const shown=card.locator('img.logo');
+  await expect(shown).toBeVisible();
+  await expect.poll(()=>shown.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth)).toBe(1);
   await card.click();
   await expect(page.getByRole('heading',{name:`7 ${name}`,exact:true})).toBeVisible();
   await expect(page.getByText("Today's stories")).toBeVisible();

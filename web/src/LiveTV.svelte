@@ -6,6 +6,8 @@ let {api,admin,guard}:{api:Api,admin:boolean,guard:(f:()=>Promise<void>)=>Promis
 let channels=$state<Channel[]>([]),tuners=$state<Tuner[]>([]),guide=$state<Programme[]>([]);
 let current=$state<Channel|null>(null),mode=$state('transcode'),session='',status=$state('');
 let name=$state(''),playlist=$state(''),guideSource=$state('');
+// Logos the server could not supply fall back to the channel number.
+let brokenLogos=$state<number[]>([]);
 let video=$state<HTMLVideoElement>();
 let hls:{destroy():void}|undefined;
 // Each start supersedes the last; a superseded response's session is stopped.
@@ -49,7 +51,7 @@ onMount(()=>{void guard(load);});
  <h3>Guide</h3>{#if guide.length}<ol class="guide">{#each guide as p}<li><b>{time(p.start)}–{time(p.stop)}</b> {p.title}{#if p.description}<p>{p.description}</p>{/if}</li>{/each}</ol>{:else}<p class="empty">No guide for this channel.</p>{/if}
 </div>{/if}
 {#if status}<p role="status">{status}</p>{/if}<div class="filters"><label>Live TV mode<select aria-label="Live TV mode" bind:value={mode}><option value="transcode">Convert (most compatible)</option><option value="remux">Copy video (H.264 channels only, less CPU)</option></select></label></div>
-{#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel"><b>{c.number||c.name.slice(0,2)}</b><span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
+{#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel">{#if c.logo&&!brokenLogos.includes(c.id)}<img class="logo" src={'/api/v1/livetv/channels/'+c.id+'/logo'} alt="" loading="lazy" onerror={()=>{brokenLogos=[...brokenLogos,c.id];}}/>{:else}<b>{c.number||c.name.slice(0,2)}</b>{/if}<span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
 {:else}<p class="empty">No channels yet.{admin?' Add a tuner below.':''}</p>{/if}
 {#if admin}<details><summary>Manage Live TV</summary>
  <form onsubmit={(e)=>{e.preventDefault();guard(async()=>{const r=await api('livetv/tuners','POST',{Name:name,Playlist:playlist,Guide:guideSource||null});name='';playlist='';guideSource='';await load();status=`Tuner added: ${r.channels} channels, ${r.programmes} programmes.`;});}}>
@@ -64,7 +66,7 @@ onMount(()=>{void guard(load);});
 </details>{/if}
 </section>
 
-<style>
+<style>.logo{max-width:80%;max-height:60%;object-fit:contain}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:24px}.card{text-align:left;padding:0;background:none;border:none}.poster{aspect-ratio:16/9;background:linear-gradient(140deg,#284b52,#18232f 70%);border-radius:12px;display:flex;flex-direction:column;padding:20px;color:#7fbaa9}.poster b{font-size:30px;color:#b1d8cd}.poster span{font-size:11px;letter-spacing:2px}.card h2{font-size:15px;margin-bottom:5px}.card p{font-size:12px;color:#91a6b4;margin-top:0}.player{padding:20px;background:#17232c;margin-bottom:30px;border-radius:12px}.heading{display:flex;justify-content:space-between;align-items:center;gap:20px}video{width:100%;max-height:70vh;background:#000}.filters{margin:20px 0}.empty{padding:40px 0;color:#91a6b4}details{border-top:1px solid #364651;padding-top:24px;margin-top:40px}details form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-bottom:20px}label{display:block;margin:12px 0}label input{display:block;margin-top:8px}
 .channel{justify-content:space-between}.guide{list-style:none;padding:0}.guide li{padding:8px 0;border-bottom:1px solid #293741}.guide p{margin:4px 0 0;color:#91a6b4;font-size:13px}.tuner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:8px 0}
 </style>
