@@ -3186,6 +3186,33 @@ Tests:
   history entry, and stopping it from the page ends it (its playlist then
   answers 404). It passes in Chromium, Firefox and Playwright WebKit.
 
+Verification:
+- Locally (Apple M4, macOS) on 4e1a418: fmt, clippy, workspace tests and the
+  web check pass. The full Playwright suite passes: 104 passed and 1 skipped
+  (Chromium as Chrome, Firefox and Playwright WebKit). The ignored
+  generated-media tests (`OVL_ACCELERATOR=cpu`, 23 tests) pass.
+- On 2ce473d one run had two browser failures. The Activity test failed in
+  every engine because it looked for the episode's current title while the
+  play kept its earlier one; the test now matches the series, episode and
+  account. The favourites test failed once in WebKit with no error shown:
+  the click on "Add to favourites" left the button unchanged. Review found
+  no path in that test that re-opens the player, so the guard added in
+  4e1a418 (a read cannot undo a later save) is hardening, not a shown cause.
+  The trace was not kept, and the failure did not recur in the next full
+  run. It is recorded here as unexplained.
+- N100 over SSH on 4e1a418: environment, driver override, format, clippy,
+  integration, software media, physical SDR and physical HDR all pass. The
+  record is in `docs/validation-n100-activity.json`, redacted. 2606748 only
+  changes the web player and a browser test; the full Playwright suite on
+  its build passes as well (104 passed, 1 skipped, three engines).
+- Independent adversarial review over four rounds. The first found a
+  blocking regression (a dropped start request could strand a registered
+  session); later rounds found play counting and a full-table scan per
+  start. All are fixed with tests or measurements, and none remain open.
+- Databases created by the unpushed 9e78535 or 2ce473d builds lack
+  `last_seen` and cannot record plays; recreate them. The pushed branch
+  never had the table.
+
 Not tested: that the maintenance loop calls the retention (it runs inside
 the existing per-minute database call). Not implemented: configurable
 schedules, notifications, report export, and history for each account to
