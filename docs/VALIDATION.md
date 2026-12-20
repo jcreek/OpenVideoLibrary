@@ -3597,9 +3597,10 @@ written.
   without hidden files, say), an administrator creates an empty
   `.ovl-recordings` file in it. Records from a folder used before can still
   be deleted, record only, as their files are not reachable; a new folder is
-  not held to an old one's marker. The marker cannot help on first use: a
-  share unmounted when its first recording starts is recorded into the bare
-  mount point. Filesystem checks of the folder time out after 10 seconds and
+  not held to an old one's marker. The marker cannot help while the folder
+  holds no recordings (on first use, or after the last is deleted or
+  expired): a share unmounted when a recording then starts is recorded into
+  the bare mount point. Filesystem checks of the folder time out after 10 seconds and
   count as unavailable. A library is checked against the recording folder
   when added only if the folder resolves at the time; recording itself
   refuses a folder inside a library whenever it starts.
@@ -3644,7 +3645,9 @@ written.
   request is completed with "stopped early". One whose FFmpeg ends before the
   scheduled end fails with "the stream ended early" if it ran less than half
   of its length, and is otherwise completed with a note (a source sent
-  faster than real time ends early too). Errors fail it with the reason,
+  faster than real time ends early too). A source sent at more than twice
+  real time is therefore reported as ended early even when it recorded its
+  full length; the file is kept either way. Errors fail it with the reason,
   keeping any file. A recording's file is noted before it is created, so a
   crash between the two leaves nothing untracked; a recording that could not
   be settled keeps its partial name.

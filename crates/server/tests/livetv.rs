@@ -2414,3 +2414,39 @@ async fn a_new_recording_folder_is_not_held_to_an_old_ones_marker() {
     assert_eq!(status, 201, "{v}");
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_recordings_table_from_before_folders_were_noted_is_upgraded() {
+    let root = TempDir::new().unwrap();
+    let cfg = config(root.path());
+    // Opened once to create the database, then the table is replaced with
+    // its earlier shape (no folder column), holding a row.
+    let app = App::open(cfg.clone()).unwrap();
+    app.shutdown().await;
+    drop(app);
+    {
+        let c = rusqlite::Connection::open(cfg.data.join("library.db")).unwrap();
+        c.execute_batch(
+            "DROP INDEX ovl_recordings_folder; DROP TABLE ovl_recordings;
+             CREATE TABLE ovl_recordings (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, channel_id INTEGER NOT NULL,
+              channel_name TEXT NOT NULL, title TEXT NOT NULL, start INTEGER NOT NULL, stop INTEGER NOT NULL CHECK(stop > start),
+              status TEXT NOT NULL, file TEXT, bytes INTEGER NOT NULL DEFAULT 0, error TEXT, created INTEGER NOT NULL);
+             INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,created) VALUES(1,1,'C','Kept',0,60,'completed','kept.ts',0);",
+        )
+        .unwrap();
+    }
+    let app = App::open(cfg).unwrap();
+    let (title, folder): (String, Option<String>) = app
+        .db
+        .call(|c| {
+            Ok(
+                c.query_row("SELECT title,folder FROM ovl_recordings", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!((title.as_str(), folder), ("Kept", None));
+    app.shutdown().await;
+}

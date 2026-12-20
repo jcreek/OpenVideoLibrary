@@ -91,6 +91,20 @@ impl Db {
                 ))?;
             }
         }
+        // Recordings tables made before each noted its folder gain the column.
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('ovl_recordings') WHERE name='folder')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch(
+                "ALTER TABLE ovl_recordings ADD COLUMN folder TEXT CHECK(folder IS NULL OR length(folder) BETWEEN 1 AND 4096)",
+            )?;
+        }
+        tx.execute_batch(
+            "CREATE INDEX IF NOT EXISTS ovl_recordings_folder ON ovl_recordings(folder) WHERE file IS NOT NULL",
+        )?;
         tx.commit()?;
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let indexed: bool = tx.query_row(

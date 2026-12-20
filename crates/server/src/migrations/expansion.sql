@@ -158,4 +158,5 @@ CREATE TABLE IF NOT EXISTS ovl_recordings (
 );
 CREATE INDEX IF NOT EXISTS ovl_recordings_due ON ovl_recordings(status,start);
 CREATE INDEX IF NOT EXISTS ovl_recordings_user ON ovl_recordings(user_id,start);
-CREATE INDEX IF NOT EXISTS ovl_recordings_folder ON ovl_recordings(folder) WHERE file IS NOT NULL;
+-- ovl_recordings_folder is created in db.rs, after a table made before the
+-- folder column was added has gained it.
