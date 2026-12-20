@@ -1801,7 +1801,7 @@ test('library filters find unwatched, starred and newest titles and save them',a
   // A genre and a year from the second episode's NFO narrow it to that one.
   const narrowed='stars=3&sort=added&genre=Fixture%20Mystery&year_from=1999&year_to=1999';
   expect(await titlesFor(narrowed)).toEqual([second.title]);
-  await expect(page.getByLabel('Genre',{exact:true}).locator('option',{hasText:'Fixture Mystery'})).toHaveText('Fixture Mystery (1)');
+  await expect(page.getByLabel('Genre',{exact:true}).locator('option',{hasText:'Fixture Mystery'})).toHaveText('Fixture Mystery');
   await page.getByLabel('Genre',{exact:true}).selectOption('Fixture Mystery');
   await page.getByLabel('From year',{exact:true}).fill('1999');
   await page.getByLabel('To year',{exact:true}).fill('1999');

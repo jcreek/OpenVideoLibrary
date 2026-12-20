@@ -29,8 +29,9 @@ pub(crate) const GENRE_CHARS: usize = 64;
 /// A title's year and genres as the scan found them.
 #[derive(Debug, PartialEq)]
 enum Details {
-    /// The NFO could not be read or parsed: what is stored stays.
-    Keep,
+    /// The NFO could not be read or parsed: what is stored stays, but a new
+    /// title still gets the file name's year.
+    Keep(Option<i64>),
     /// From the NFO (or the file name, for the year); empty clears.
     Set {
         year: Option<i64>,
@@ -56,10 +57,17 @@ fn file_year(stem: &str) -> Option<i64> {
 /// `<year>` (or the year of `<premiered>`) and `<genre>` elements directly
 /// under the NFO's root, read separately from the title and plot like the
 /// rating. Broken or truncated XML keeps what is stored.
+/// Characters a genre name may not hold: control characters and invisible
+/// formatting (zero-width, direction overrides, byte-order marks).
+fn hidden(c: char) -> bool {
+    c.is_control()
+        || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+}
 fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
     use quick_xml::{Reader, events::Event};
+    let keep = Details::Keep(name_year);
     if data.trim().is_empty() {
-        return Details::Keep;
+        return keep;
     }
     let mut reader = Reader::from_str(data);
     let mut depth = 0usize;
@@ -78,11 +86,12 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                     field = None;
                 }
             }
+            Ok(Event::Empty(_)) if depth >= 2 => field = None,
             Ok(Event::Text(t)) => {
                 if let Some((_, text)) = field.as_mut() {
                     match t.decode() {
                         Ok(value) => text.push_str(&value),
-                        Err(_) => return Details::Keep,
+                        Err(_) => return keep,
                     }
                 }
             }
@@ -90,7 +99,7 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                 if let Some((_, text)) = field.as_mut() {
                     match t.decode() {
                         Ok(value) => text.push_str(&value),
-                        Err(_) => return Details::Keep,
+                        Err(_) => return keep,
                     }
                 }
             }
@@ -109,7 +118,7 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                     };
                     match resolved {
                         Some(c) => text.push(c),
-                        None => return Details::Keep,
+                        None => return keep,
                     }
                 }
             }
@@ -133,7 +142,7 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                                 let genre = genre.split_whitespace().collect::<Vec<_>>().join(" ");
                                 if !genre.is_empty()
                                     && genre.chars().count() <= GENRE_CHARS
-                                    && !genre.chars().any(char::is_control)
+                                    && !genre.chars().any(hidden)
                                     && genres.len() < MAX_GENRES
                                     && !genres.iter().any(|g| g.eq_ignore_ascii_case(&genre))
                                 {
@@ -146,9 +155,9 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                 }
                 depth = depth.saturating_sub(1);
             }
-            Ok(Event::Eof) if depth > 0 => return Details::Keep,
+            Ok(Event::Eof) if depth > 0 => return keep,
             Ok(Event::Eof) => break,
-            Err(_) => return Details::Keep,
+            Err(_) => return keep,
             _ => {}
         }
     }
@@ -407,17 +416,13 @@ fn discover(
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
                 NfoRating::Absent,
-                if music {
-                    Details::Keep
-                } else {
-                    Details::Set {
-                        year: name_year,
-                        genres: Vec::new(),
-                    }
+                Details::Set {
+                    year: name_year,
+                    genres: Vec::new(),
                 },
             ),
             // Unreadable, a symlink, oversized or not a regular file.
-            Err(_) => (NfoRating::Unknown, Details::Keep),
+            Err(_) => (NfoRating::Unknown, Details::Keep(name_year)),
         };
         let mtime = m
             .modified()?
@@ -500,6 +505,7 @@ pub(crate) async fn library(
             app.db.call(move|c|{
                 let tx=c.transaction()?;
                 let known=tx.query_row("SELECT item_id,mtime,size FROM media_files WHERE path=?",[&f.path],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).optional()?;
+                let new=known.is_none();
                 let item=if let Some((item,mtime,size))=known{if mtime!=f.mtime||size!=f.size{tx.execute("UPDATE media_files SET mtime=?,size=? WHERE path=?",params![f.mtime,f.size,f.path])?;}item}
                 else {tx.execute("INSERT INTO items(title,series,season,episode,overview) VALUES(?,?,?,?,?)",params![f.title,f.series,f.season,f.episode,f.overview])?;let item=tx.last_insert_rowid();tx.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,?,?)",params![item,id,f.path,f.mtime,f.size])?;item};
                 // The NFO's rating follows the NFO; a manual rating is kept.
@@ -517,19 +523,24 @@ pub(crate) async fn library(
                     Err(error) => return Err(error.into()),
                 }
                 // Year and genres follow the NFO (or the file name), written
-                // only when they change.
-                if let Details::Set { year, genres } = &f.details {
-                    match year {
-                        Some(year) => tx.execute("INSERT INTO ovl_item_details(item_id,year) VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET year=excluded.year WHERE year IS NOT excluded.year",params![item,year])?,
-                        None => tx.execute("DELETE FROM ovl_item_details WHERE item_id=?",[item])?,
-                    };
-                    let stored:Vec<String>=tx.prepare_cached("SELECT genre FROM ovl_item_genres WHERE item_id=? ORDER BY genre COLLATE NOCASE")?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
-                    let mut wanted=genres.clone();
-                    wanted.sort_by_key(|g| g.to_lowercase());
-                    if stored!=wanted {
-                        tx.execute("DELETE FROM ovl_item_genres WHERE item_id=?",[item])?;
-                        for genre in genres { tx.execute("INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)",params![item,genre])?; }
+                // only when they change: genres are compared as exact sets,
+                // since the stored order folds only ASCII case.
+                match &f.details {
+                    Details::Set { year, genres } => {
+                        match year {
+                            Some(year) => tx.execute("INSERT INTO ovl_item_details(item_id,year) VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET year=excluded.year WHERE year IS NOT excluded.year",params![item,year])?,
+                            None => tx.execute("DELETE FROM ovl_item_details WHERE item_id=?",[item])?,
+                        };
+                        let stored:std::collections::BTreeSet<String>=tx.prepare_cached("SELECT genre FROM ovl_item_genres WHERE item_id=?")?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                        let wanted:std::collections::BTreeSet<String>=genres.iter().cloned().collect();
+                        if stored!=wanted {
+                            tx.execute("DELETE FROM ovl_item_genres WHERE item_id=?",[item])?;
+                            for genre in genres { tx.execute("INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)",params![item,genre])?; }
+                        }
                     }
+                    // A new title with an unreadable NFO still has its name's year.
+                    Details::Keep(Some(year)) if new => { tx.execute("INSERT OR IGNORE INTO ovl_item_details(item_id,year) VALUES(?,?)",params![item,year])?; }
+                    Details::Keep(_) => {}
                 }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,
@@ -703,14 +714,38 @@ mod tests {
         }
         // Broken or cut-short XML keeps what is stored.
         assert_eq!(
-            nfo_details("<movie><genre>Drama</genre>", None),
-            Details::Keep
+            nfo_details("<movie><genre>Drama</genre>", Some(1995)),
+            Details::Keep(Some(1995))
         );
         assert_eq!(
             nfo_details("<movie><genre>&bogus;</genre></movie>", None),
-            Details::Keep
+            Details::Keep(None)
         );
-        assert_eq!(nfo_details("  ", None), Details::Keep);
+        assert_eq!(nfo_details("  ", None), Details::Keep(None));
+        // Empty elements inside a field, and invisible formatting, are not
+        // names.
+        assert_eq!(
+            nfo_details(
+                "<movie><genre>A<br/>B</genre><genre>C</genre></movie>",
+                None
+            ),
+            set(None, &["C"])
+        );
+        assert_eq!(
+            nfo_details(
+                "<movie><genre>Dr\u{200b}ama</genre><genre>\u{202e}x</genre></movie>",
+                None
+            ),
+            set(None, &[])
+        );
+        // De-duplication folds ASCII case only, as the stored column does.
+        assert_eq!(
+            nfo_details(
+                "<movie><genre>Éb</genre><genre>éb</genre><genre>DRAMA</genre><genre>drama</genre></movie>",
+                None
+            ),
+            set(None, &["Éb", "éb", "DRAMA"])
+        );
     }
 
     #[test]

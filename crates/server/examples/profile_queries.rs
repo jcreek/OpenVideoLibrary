@@ -8,9 +8,12 @@
 //! are watched and ten starred (five stars); with `--near`, 1999 of each,
 //! just under the bound where the plan starts from the reader's rows.
 //! Another account has progress on every title, so plans that read other
-//! accounts' rows show. Every title has one of four genres and a year from
-//! 1900 to 2019; ten titles also have the genre "Rare" (1999 with
-//! `--near`). The genre list's query is timed too.
+//! accounts' rows show. Every title has one of four genres, two more from a
+//! pool of 300 (nineteen more, the scan's limit of 20, with
+//! `--many-genres`) and a year from 1900 to 2019; ten titles also have the
+//! genre "Rare" (1999 with `--near`). A second library of 3000 titles, all
+//! of the genre "Elsewhere", gives the case where a genre past the bound has
+//! no titles in the library asked for. The genre list's query is timed too.
 use ovl_server::{api, auth::User};
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::json;
@@ -109,6 +112,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "INSERT INTO ovl_item_genres(item_id,genre) SELECT id,CASE id%4 WHEN 0 THEN 'Drama' WHEN 1 THEN 'Comedy' WHEN 2 THEN 'Action' ELSE 'Horror' END FROM items",
             [],
         )?;
+        let extra = if std::env::args().any(|v| v == "--many-genres") {
+            19
+        } else {
+            2
+        };
+        for k in 1..=extra {
+            c.execute(
+                "INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) SELECT id,'Genre '||((id*7+?*31)%300) FROM items",
+                [k],
+            )?;
+        }
         c.execute(
             "INSERT INTO ovl_item_details(item_id,year) SELECT id,1900+id%120 FROM items",
             [],
@@ -122,6 +136,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             c.execute(
                 "INSERT INTO ovl_item_genres(item_id,genre) SELECT id,'Rare' FROM items WHERE id%(?/10)=11",
                 [count],
+            )?;
+        }
+        c.execute(
+            "INSERT INTO libraries VALUES(2,'Elsewhere','/elsewhere','movie',0)",
+            [],
+        )?;
+        if restricted {
+            c.execute("INSERT INTO access(user_id,library_id) VALUES(2,2)", [])?;
+        }
+        for i in 1..=3000 {
+            let id = count + i;
+            c.execute(
+                "INSERT INTO items(id,title) VALUES(?,?)",
+                params![id, format!("Elsewhere {i:05}")],
+            )?;
+            c.execute(
+                "INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,2,?,0,0)",
+                params![id, format!("/elsewhere/{i}.mp4")],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_item_genres(item_id,genre) VALUES(?,'Elsewhere')",
+                [id],
             )?;
         }
         c.execute_batch("ANALYZE")?;
@@ -145,10 +181,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ],
                         |r| r.get::<_, String>(0),
                     )?
-                    .count();
+                    .collect::<Result<Vec<_>, _>>()?
+                    .len();
                 timings.push(start.elapsed().as_secs_f64() * 1000.0);
             }
-            results.push(json!({"variant":"genre-list","library":library,"milliseconds":timings,"rows":rows}));
+            let plan = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {}", api::GENRES_SQL))?
+                .query_map(params![library, viewer.admin, viewer.id, 0, 0, 0, 0], |r| {
+                    r.get::<_, String>(3)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            results.push(json!({"variant":"genre-list","library":library,"plan":plan,"milliseconds":timings,"rows":rows}));
         }
         for filters in [
             vec![("sort", "added")],
@@ -185,6 +228,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 ("year_to", "1960"),
                 ("q", "Movie"),
             ],
+            vec![("genre", "Elsewhere"), ("library", "1")],
+            vec![
+                ("genre", "Elsewhere"),
+                ("year_from", "1950"),
+                ("year_to", "1960"),
+            ],
+            vec![("genre", "Elsewhere"), ("sort", "added")],
         ] {
             let mut q: HashMap<String, String> = filters
                 .iter()

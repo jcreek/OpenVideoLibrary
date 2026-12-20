@@ -11886,17 +11886,21 @@ async fn genres_and_years_come_from_nfos_and_file_names_and_follow_access() {
         .await;
         assert_eq!(status, 400, "{query}");
     }
-    // The genre list counts only titles the reader may see.
-    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&viewer), None).await;
-    assert_eq!(
-        genres,
-        json!([{"genre":"Crime","titles":1},{"genre":"Drama","titles":2}])
-    );
-    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&admin), None).await;
-    assert_eq!(
-        genres,
-        json!([{"genre":"Crime","titles":1},{"genre":"Drama","titles":3},{"genre":"Horror","titles":1}])
-    );
+    // The genre list names only genres of titles the reader may see, each
+    // in one visible title's spelling.
+    let names = async |token: &str| -> Vec<String> {
+        let (status, v) = request(&router, "GET", "/api/v1/genres", Some(token), None).await;
+        assert_eq!(status, 200, "{v}");
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|g| g["genre"].as_str().unwrap().to_ascii_lowercase())
+            .collect()
+    };
+    assert_eq!(names(&viewer).await, ["crime", "drama"]);
+    assert_eq!(names(&admin).await, ["crime", "drama", "horror"]);
+    // A genre of only blanks is no filter.
+    assert_eq!(titles(&viewer, "genre=%20%20").await.len(), 3);
     let (_, genres) = request(
         &router,
         "GET",
@@ -11954,9 +11958,49 @@ async fn genres_and_years_come_from_nfos_and_file_names_and_follow_access() {
     .await;
     assert_eq!(status, 200);
     let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&viewer), None).await;
-    // Only Beta's spelling is left to show.
-    assert_eq!(genres, json!([{"genre":"drama","titles":1}]));
+    // Only Beta's spelling is left to show: a hidden title's spelling is not.
+    assert_eq!(genres, json!([{"genre":"drama"}]));
     assert_eq!(titles(&viewer, "genre=Drama").await, ["Beta"]);
+    // Blocking unrated titles hides Beta from both.
+    let parental = async |body: Value| {
+        let (status, _) = request(
+            &router,
+            "PUT",
+            &format!("/api/v1/users/{viewer_id}/parental"),
+            Some(&admin),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, 200);
+    };
+    parental(json!({"MaxAge":13,"BlockUnrated":true})).await;
+    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&viewer), None).await;
+    assert_eq!(genres, json!([]));
+    assert!(titles(&viewer, "genre=Drama").await.is_empty());
+    // A label no age is known for follows the same rule in both.
+    parental(json!({"MaxAge":13,"BlockUnrated":false})).await;
+    let beta = titles(&admin, "genre=drama").await;
+    assert_eq!(beta, ["Alpha", "Beta", "Gamma"]);
+    let beta = request(&router, "GET", "/api/v1/items?q=Beta", Some(&admin), None)
+        .await
+        .1[0]["id"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{beta}"),
+        Some(&admin),
+        Some(json!({"Title":"Beta","Overview":"","OfficialRating":"Unheard-of label"})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&viewer), None).await;
+    assert_eq!(
+        genres.as_array().unwrap().is_empty(),
+        titles(&viewer, "genre=Drama").await.is_empty(),
+        "{genres}"
+    );
     // A smart collection keeps the genre and years.
     let (status, v) = request(
         &router,
@@ -12021,5 +12065,97 @@ async fn genres_and_years_come_from_nfos_and_file_names_and_follow_access() {
     assert!(titles(&admin, "genre=Comedy").await.is_empty());
     let (_, rows) = request(&router, "GET", "/api/v1/items?q=Beta", Some(&admin), None).await;
     assert_eq!(rows[0]["year"], Value::Null, "{rows}");
+    // A new title whose NFO cannot be read still has its name's year.
+    std::fs::write(open.join("Old (1970).mkv"), b"film").unwrap();
+    std::fs::write(
+        open.join("Old (1970).nfo"),
+        b"\xff\xfe<movie><year>1</year></movie>",
+    )
+    .unwrap();
+    // Genres differing only outside ASCII case are both kept, and a rescan
+    // of an unchanged NFO writes nothing.
+    std::fs::write(open.join("Accents.mkv"), b"film").unwrap();
+    std::fs::write(
+        open.join("Accents.nfo"),
+        "<movie><title>Accents</title><genre>Éb</genre><genre>éa</genre><genre>éb</genre></movie>",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(
+        titles(&admin, "year_from=1970&year_to=1970").await,
+        ["Old (1970)"]
+    );
+    assert_eq!(titles(&admin, "genre=%C3%A9a").await, ["Accents"]);
+    app.db
+        .call(|c| {
+            c.execute_batch(
+                "CREATE TEMP TABLE genre_writes(n);
+                 CREATE TEMP TRIGGER genre_deletes AFTER DELETE ON main.ovl_item_genres BEGIN INSERT INTO genre_writes VALUES(1); END;
+                 CREATE TEMP TRIGGER genre_inserts AFTER INSERT ON main.ovl_item_genres BEGIN INSERT INTO genre_writes VALUES(1); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    scan_and_wait(&app).await;
+    let writes = app
+        .db
+        .call(|c| {
+            Ok(c.query_row("SELECT count(*) FROM genre_writes", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(writes, 0, "an unchanged rescan rewrote genres");
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_music_nfo_removed_clears_its_genres() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let music = root.path().join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::write(music.join("Song (2001).mp3"), b"not audio").unwrap();
+    std::fs::write(
+        music.join("Song (2001).nfo"),
+        "<album><genre>Jazz</genre><year>1960</year></album>",
+    )
+    .unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Music","Path":music,"Kind":"music"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    scan_and_wait(&app).await;
+    let genres = async || {
+        request(&router, "GET", "/api/v1/genres", Some(&admin), None)
+            .await
+            .1
+    };
+    assert_eq!(genres().await, json!([{"genre":"Jazz"}]));
+    let years = async || {
+        app.db
+            .call(|c| {
+                Ok(
+                    c.query_row("SELECT count(*) FROM ovl_item_details", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(years().await, 1);
+    std::fs::remove_file(music.join("Song (2001).nfo")).unwrap();
+    scan_and_wait(&app).await;
+    // No genres, and no year from a music file's name.
+    assert_eq!(genres().await, json!([]));
+    assert_eq!(years().await, 0);
     app.shutdown().await;
 }

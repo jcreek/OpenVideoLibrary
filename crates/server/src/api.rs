@@ -572,7 +572,7 @@ pub fn item_query(
     };
     // A genre (matched without regard to case) and a range of years, from
     // the titles' NFOs or file names.
-    let genre = match q.get("genre").map(String::as_str) {
+    let genre = match q.get("genre").map(|g| g.trim()) {
         None | Some("") => None,
         Some(g)
             if g.chars().count() <= crate::scan::GENRE_CHARS
@@ -837,13 +837,26 @@ pub fn item_query(
 /// The genres of titles a reader may see in one library (?1) or all (NULL),
 /// for an administrator (?2) or a reader (?3), with the parental check of
 /// ratings::clause as numbered parameters ?4 to ?7 (`User::rating_args`).
-pub const GENRES_SQL: &str = "SELECT min(g.genre COLLATE BINARY),count(DISTINCT g.item_id) FROM ovl_item_genres g
-                     WHERE EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=g.item_id AND (?1 IS NULL OR f.library_id=?1)
-                       AND (?2 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?3)))
-                     AND (?4>=1000 OR coalesce((SELECT coalesce(r.age,?5) FROM ovl_item_ratings r WHERE r.item_id=g.item_id),?6)<=?7)
-                     GROUP BY g.genre COLLATE NOCASE ORDER BY g.genre COLLATE NOCASE LIMIT 500";
-/// `GET /genres`: the genres of the titles the reader may see, with how
-/// many titles have each, optionally in one library.
+/// The genre index is walked one name at a time (case-folded), and each name
+/// is shown only if a visible title has it, in that title's spelling. This
+/// avoids reading every title's genres or counting them. At most 500 names
+/// are returned, from at most 20,000 looked at.
+pub const GENRES_SQL: &str = "WITH RECURSIVE names(genre,n) AS (
+        SELECT (SELECT genre FROM ovl_item_genres ORDER BY genre LIMIT 1),0
+        UNION ALL
+        SELECT (SELECT genre FROM ovl_item_genres WHERE genre>names.genre ORDER BY genre LIMIT 1),n+1
+        FROM names WHERE names.genre IS NOT NULL AND n<20000
+    )
+    SELECT shown FROM (
+        SELECT (SELECT g.genre FROM ovl_item_genres g JOIN media_files f ON f.item_id=g.item_id
+            WHERE g.genre=names.genre AND (?1 IS NULL OR f.library_id=?1)
+            AND (?2 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?3))
+            AND (?4>=1000 OR coalesce((SELECT coalesce(r.age,?5) FROM ovl_item_ratings r WHERE r.item_id=g.item_id),?6)<=?7)
+            LIMIT 1) AS shown
+        FROM names WHERE names.genre IS NOT NULL
+    ) WHERE shown IS NOT NULL LIMIT 500";
+/// `GET /genres`: the genres of the titles the reader may see, optionally
+/// in one library.
 async fn genres(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -862,9 +875,10 @@ async fn genres(
                 let [limit, unknown, unrated, _] = u.rating_args();
                 let mut s = c.prepare_cached(GENRES_SQL)?;
                 let out = s
-                    .query_map(params![library, u.admin, u.id, limit, unknown, unrated, limit], |r| {
-                        Ok(json!({"genre": r.get::<_, String>(0)?, "titles": r.get::<_, i64>(1)?}))
-                    })?
+                    .query_map(
+                        params![library, u.admin, u.id, limit, unknown, unrated, limit],
+                        |r| Ok(json!({"genre": r.get::<_, String>(0)?})),
+                    )?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
                 Ok(Value::Array(out))
             })
