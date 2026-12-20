@@ -3395,3 +3395,22 @@ Tests:
 
 Not done: last-used times, network addresses, naming devices, and playback
 device management or remote control.
+
+Verification:
+- Locally (Apple M4, macOS) on 8c74b02: fmt, clippy, workspace tests, the
+  web check and build, the Python suite (40 tests) and the full Playwright
+  suite (110 passed, 1 skipped; Chromium as Chrome, Firefox, Playwright
+  WebKit) pass. On 62b69bb the ignored generated-media tests
+  (`OVL_ACCELERATOR=cpu`, 23 tests) pass; 8c74b02 changes no media code.
+- N100 over SSH on 8c74b02: environment, driver override, format, clippy,
+  integration, software media, physical SDR and physical HDR all pass. The
+  record is in `docs/validation-n100-sessions.json`, redacted.
+- Independent adversarial review over two rounds, with no blocking
+  findings. Fixed: the restore script's table lookup for SQLite before 3.33,
+  the uncounted sign-ins beyond the listing cap, signing yourself out
+  everywhere leaving the page signed in, and the status line's
+  announcements; missing edge tests were added. Accepted and documented:
+  unindexed session lookups (unmeasured), no confirmation step, and counts
+  read outside one transaction (one response can be off by one during a
+  concurrent sign-in). No browser test covers signing yourself out
+  everywhere; the API test does.
