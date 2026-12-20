@@ -3905,8 +3905,18 @@ element count, so an `<actor>`'s or a set's nested elements do not:
   The write happens in the same transaction as the file's other updates.
   They are stored in the additive `ovl_item_details` and `ovl_item_genres`
   tables, which cascade with the item; `user_version` stays 2. An existing
-  library gets them at its next scan. Episodes rarely carry `<genre>`:
-  Kodi puts it in `tvshow.nfo`, which is not read yet.
+  library gets them at its next scan.
+- Episodes rarely carry `<genre>`, because Kodi puts it in `tvshow.nfo`. An
+  episode whose own NFO names no genres takes those of the nearest
+  `tvshow.nfo`. It looks in the episode's folder and up to two parents (a
+  season folder, the series folder), never above the library root.
+  - Each folder is read once a scan, through the same anchored, bounded open.
+  - An unreadable or broken `tvshow.nfo` keeps what is stored; a removed one
+    clears the inherited genres.
+  - Test: `episodes_take_their_series_genres_from_tvshow_nfo` (API). It
+    covers a season folder, an episode's own genres winning, a `tvshow.nfo`
+    above the root ignored, and broken and removed files. It fails with
+    inheritance turned off.
 
 `GET /api/v1/items` and smart collection rules take `genre` and
 `year_from`/`year_to` (`Genre`, `YearFrom`, `YearTo` in a rule):
@@ -4080,7 +4090,7 @@ Independent review: no blocking findings. Disposition:
   restated above, with the parental worst case marked as extrapolated, not
   measured.
 - Recorded: case is folded for ASCII only; the list picks any visible
-  title's spelling; `tvshow.nfo` is not read; a list saved with these fields
+  title's spelling; `tvshow.nfo` was not read (since added, above); a list saved with these fields
   is unreadable after a rollback; the genre list is not refreshed after a
   scan until the page reloads or the library changes; a fractional year in a
   year box is refused (400).

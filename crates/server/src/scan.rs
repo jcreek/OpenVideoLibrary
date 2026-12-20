@@ -257,6 +257,50 @@ struct Nfo {
     title: String,
     plot: String,
 }
+/// What a series folder's `tvshow.nfo` says about genres.
+#[derive(Clone)]
+enum Show {
+    Genres(Vec<String>),
+    Missing,
+    /// Unreadable or broken: what is stored stays.
+    Unreadable,
+}
+/// The genres of the nearest `tvshow.nfo` among an episode's folder and its
+/// two parents (a season folder, the series folder), inside the root.
+fn show_genres(
+    root: &Path,
+    episode: &Path,
+    shows: &mut std::collections::HashMap<PathBuf, Show>,
+) -> Show {
+    let mut dir = episode.parent();
+    for _ in 0..3 {
+        let Some(folder) = dir.filter(|d| d.starts_with(root)) else {
+            break;
+        };
+        let show = shows
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| {
+                let nfo = folder.join("tvshow.nfo");
+                match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
+                    Ok(data) => match nfo_details(&data, None) {
+                        Details::Set { genres, .. } => Show::Genres(genres),
+                        Details::Keep(_) => Show::Unreadable,
+                    },
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Show::Missing,
+                    Err(_) => Show::Unreadable,
+                }
+            })
+            .clone();
+        if !matches!(show, Show::Missing) {
+            return show;
+        }
+        if folder == root {
+            break;
+        }
+        dir = folder.parent();
+    }
+    Show::Missing
+}
 /// Reads a sidecar NFO through an anchored open that refuses every symlink, so
 /// the handle stays inside the canonical library root even if the tree changes
 /// after discovery. Only a regular file within the size limit is read.
@@ -331,6 +375,8 @@ fn discover(
     let episode = regex::Regex::new(r"(?i)^(.*?)s(\d{1,3})e(\d{1,4})").expect("episode expression");
     let mut visited = 0;
     let mut seen = 0;
+    // Each folder's tvshow.nfo genres, read once a scan.
+    let mut shows: std::collections::HashMap<PathBuf, Show> = std::collections::HashMap::new();
     for entry in WalkDir::new(start)
         .follow_links(false)
         .follow_root_links(false)
@@ -423,6 +469,17 @@ fn discover(
             ),
             // Unreadable, a symlink, oversized or not a regular file.
             Err(_) => (NfoRating::Unknown, Details::Keep(name_year)),
+        };
+        // An episode whose own NFO names no genres takes its series'.
+        let details = match details {
+            Details::Set { year, genres } if genres.is_empty() && !series.is_empty() => {
+                match show_genres(root, p, &mut shows) {
+                    Show::Genres(genres) => Details::Set { year, genres },
+                    Show::Missing => Details::Set { year, genres },
+                    Show::Unreadable => Details::Keep(year),
+                }
+            }
+            other => other,
         };
         let mtime = m
             .modified()?

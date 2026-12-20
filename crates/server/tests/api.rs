@@ -12254,3 +12254,74 @@ async fn both_genre_list_plans_name_the_same_visible_genres() {
     );
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn episodes_take_their_series_genres_from_tvshow_nfo() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    // A tvshow.nfo above the library root is not the library's.
+    std::fs::write(
+        root.path().join("tvshow.nfo"),
+        "<tvshow><genre>Outside</genre></tvshow>",
+    )
+    .unwrap();
+    let tv = root.path().join("tv");
+    let season = tv.join("Show").join("Season 1");
+    std::fs::create_dir_all(&season).unwrap();
+    std::fs::write(
+        tv.join("Show").join("tvshow.nfo"),
+        "<tvshow><title>Show</title><genre>Sci-Fi / Drama</genre></tvshow>",
+    )
+    .unwrap();
+    std::fs::write(season.join("Show.S01E01.mkv"), b"film").unwrap();
+    std::fs::write(season.join("Show.S01E02.mkv"), b"film").unwrap();
+    // An episode's own genres win.
+    std::fs::write(
+        season.join("Show.S01E02.nfo"),
+        "<episodedetails><genre>Special</genre></episodedetails>",
+    )
+    .unwrap();
+    std::fs::write(tv.join("Loose.S01E01.mkv"), b"film").unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"TV","Path":tv,"Kind":"tv"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    scan_and_wait(&app).await;
+    let titles = async |query: &str| -> Vec<String> {
+        let (status, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{query}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        let mut t: Vec<String> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| format!("{} {}", i["series"].as_str().unwrap(), i["episode"]))
+            .collect();
+        t.sort();
+        t
+    };
+    assert_eq!(titles("genre=sci-fi").await, ["Show 1"]);
+    assert_eq!(titles("genre=Drama").await, ["Show 1"]);
+    assert_eq!(titles("genre=Special").await, ["Show 2"]);
+    assert!(titles("genre=Outside").await.is_empty());
+    // A broken tvshow.nfo keeps what is stored; a removed one clears it.
+    std::fs::write(tv.join("Show").join("tvshow.nfo"), "<tvshow><genre>Western").unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(titles("genre=Drama").await, ["Show 1"]);
+    std::fs::remove_file(tv.join("Show").join("tvshow.nfo")).unwrap();
+    scan_and_wait(&app).await;
+    assert!(titles("genre=Drama").await.is_empty());
+    assert_eq!(titles("genre=Special").await, ["Show 2"]);
+    app.shutdown().await;
+}
