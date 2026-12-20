@@ -739,7 +739,7 @@
     },
     "/api/v1/items/{id}/related": {
       "get": {
-        "summary": "Versions and extras of a film the caller can see. Versions are files in the film's own folder named after it (\"Name (Year)\" or \"Name (Year) - Label\"); extras are files directly inside its Trailers, Extras, Behind The Scenes and similar subfolders, or files in the folder named with an ending such as -trailer, .sample or _featurette. Movie libraries only; a file directly in the library's folder has none. The folder's files at most one folder deep are read by a path range, at most 2,000.",
+        "summary": "Versions and extras of a film the caller can see. Versions are files in the film's own folder named after it (\"Name (Year)\" or \"Name (Year) - Label\"); extras are files directly inside its Trailers, Extras, Behind The Scenes and similar subfolders, or files in the folder named with an extra's ending such as -trailer, .sample or -featurette (a file that is a version by name stays one). Movie libraries only; a file directly in the library's folder has none. The folder's files at most one folder deep are read by a path range, at most 2,000.",
         "operationId": "get__items_id_related",
         "parameters": [
           {

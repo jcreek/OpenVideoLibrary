@@ -8,8 +8,8 @@
 //!   Cut.mkv`). Flat folders of many films never group.
 //! - **extras** are files directly inside one of the folder's extras
 //!   subfolders, such as `Trailers/` or `Behind The Scenes/`, and files in
-//!   the folder whose name ends in `-`, `.` or `_` and an extra's kind, such
-//!   as `Name (Year)-trailer.mkv`.
+//!   the folder named with an extra's ending (`Name (Year)-trailer.mkv`) or
+//!   named `trailer` or `sample`. A file that is a version by name stays one.
 use crate::{App, auth::User, error::Result};
 use axum::{
     Extension, Json,
@@ -34,28 +34,41 @@ pub const EXTRAS_FOLDERS: &[&str] = &[
     "trailers",
 ];
 /// Name endings that make a file in a film's folder an extra, compared
-/// without case, with the extras folder each stands for.
-pub const EXTRAS_SUFFIXES: &[(&str, &str)] = &[
-    ("trailer", "Trailers"),
-    ("sample", "Samples"),
-    ("scene", "Scenes"),
-    ("clip", "Clips"),
-    ("interview", "Interviews"),
-    ("behindthescenes", "Behind The Scenes"),
-    ("deleted", "Deleted Scenes"),
-    ("deletedscene", "Deleted Scenes"),
-    ("featurette", "Featurettes"),
-    ("short", "Shorts"),
-    ("other", "Other"),
-    ("extra", "Extras"),
+/// without case, with the extras folder each stands for and whether `.`,
+/// `_` and a space may join it as well as `-`. As recalled from Jellyfin's
+/// naming rules, not checked against its source: only trailers and samples
+/// take the other separators.
+const EXTRAS_SUFFIXES: &[(&str, &str, bool)] = &[
+    ("trailer", "Trailers", true),
+    ("sample", "Samples", true),
+    ("scene", "Scenes", false),
+    ("clip", "Clips", false),
+    ("interview", "Interviews", false),
+    ("behindthescenes", "Behind The Scenes", false),
+    ("deleted", "Deleted Scenes", false),
+    ("deletedscene", "Deleted Scenes", false),
+    ("featurette", "Featurettes", false),
+    ("short", "Shorts", false),
+    ("other", "Other", false),
+    ("extra", "Extras", false),
 ];
-/// The extras folder a file name's ending stands for, if any: a separator
-/// (`-`, `.` or `_`) then one of [`EXTRAS_SUFFIXES`], after something else.
+/// The extras folder a file name stands for, if any: a separator then one
+/// of [`EXTRAS_SUFFIXES`] after something else, or exactly `trailer` or
+/// `sample`.
 fn suffix_extra(stem: &str) -> Option<&'static str> {
     let lower = stem.to_lowercase();
-    EXTRAS_SUFFIXES.iter().find_map(|(suffix, kind)| {
+    match lower.as_str() {
+        "trailer" => return Some("Trailers"),
+        "sample" => return Some("Samples"),
+        _ => {}
+    }
+    EXTRAS_SUFFIXES.iter().find_map(|(suffix, kind, any)| {
         let head = lower.strip_suffix(suffix)?;
-        let before = head.strip_suffix(['-', '.', '_'])?;
+        let before = if *any {
+            head.strip_suffix(['-', '.', '_', ' '])?
+        } else {
+            head.strip_suffix('-')?
+        };
         (!before.trim().is_empty()).then_some(*kind)
     })
 }
@@ -83,16 +96,18 @@ pub fn classify(folder: &str, rest: &str) -> Option<Relation> {
     match rest.split_once('/') {
         None => {
             let stem = stem(rest);
-            if let Some(kind) = suffix_extra(&stem) {
-                Some(Relation::Extra(kind.to_owned()))
-            } else if stem == folder {
+            // A version by name stays one, whatever its name ends in.
+            if stem == folder {
                 Some(Relation::Version(String::new()))
+            } else if let Some(label) = stem
+                .strip_prefix(folder)
+                .and_then(|label| label.strip_prefix(" - "))
+                .map(str::trim)
+                .filter(|label| !label.is_empty())
+            {
+                Some(Relation::Version(label.to_owned()))
             } else {
-                stem.strip_prefix(folder)
-                    .and_then(|label| label.strip_prefix(" - "))
-                    .map(str::trim)
-                    .filter(|label| !label.is_empty())
-                    .map(|label| Relation::Version(label.to_owned()))
+                suffix_extra(&stem).map(|kind| Relation::Extra(kind.to_owned()))
             }
         }
         Some((sub, name)) if !name.contains('/') && !name.is_empty() => EXTRAS_FOLDERS
@@ -253,21 +268,31 @@ mod tests {
         assert_eq!(classify(film, "Film (2020)-trailer.mkv"), e("Trailers"));
         assert_eq!(classify(film, "Teaser.TRAILER.mp4"), e("Trailers"));
         assert_eq!(
-            classify(film, "Making of_behindthescenes.mkv"),
+            classify(film, "Making of-behindthescenes.mkv"),
             e("Behind The Scenes")
         );
         assert_eq!(
             classify(film, "Film (2020)-deletedscene.mkv"),
             e("Deleted Scenes")
         );
-        // Not an extra: no separator, nothing before it, or a version label.
-        assert_eq!(classify(film, "Film (2020) trailer.mkv"), None);
+        assert_eq!(classify(film, "Film (2020) trailer.mkv"), e("Trailers"));
+        assert_eq!(classify(film, "Film (2020)_sample.mkv"), e("Samples"));
+        assert_eq!(classify(film, "trailer.mkv"), e("Trailers"));
+        assert_eq!(classify(film, "Été-trailer.mkv"), e("Trailers"));
+        // Other kinds take only "-".
+        assert_eq!(classify(film, "Film.Other.mkv"), None);
+        assert_eq!(classify(film, "Movie_Short.mkv"), None);
+        assert_eq!(classify(film, "Title.Scene.mkv"), None);
+        // Not an extra: nothing before the separator.
         assert_eq!(classify(film, "-trailer.mkv"), None);
-        assert_eq!(classify(film, "trailer.mkv"), None);
+        // A version by name stays one: the folder's own name, or a label.
         assert_eq!(classify(film, "Film (2020) - Trailer.mkv"), v("Trailer"));
         assert_eq!(
-            classify(film, "Film (2020) - Shortened.mkv"),
-            v("Shortened")
+            classify(film, "Film (2020) - Theatrical-Short.mkv"),
+            v("Theatrical-Short")
         );
+        assert_eq!(classify("Pre-Clip", "Pre-Clip.mkv"), v(""));
+        assert_eq!(classify("Pre-Clip", "Pre-Clip - 4K.mkv"), v("4K"));
+        assert_eq!(classify("Pre-Clip", "Pre-Clip-trailer.mkv"), e("Trailers"));
     }
 }

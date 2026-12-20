@@ -3506,13 +3506,19 @@ favourites, access and rating checks, and the scanner is unchanged.
   `Behind The Scenes`, `Deleted Scenes`, `Featurettes`, `Interviews`,
   `Scenes`, `Shorts`, `Samples`, `Clips` or `Other` subfolders (any case).
   Deeper files and other subfolders are not extras. Also, files directly in
-  the folder whose name ends in `-`, `.` or `_` and one of `trailer`,
-  `sample`, `scene`, `clip`, `interview`, `behindthescenes`, `deleted`,
-  `deletedscene`, `featurette`, `short`, `other` or `extra` (any case), after
-  something else (`Name (Year)-trailer.mkv`). Such a file is listed under the
-  folder it stands for (Trailers, Behind The Scenes and so on). A name
-  ending in a space and the word (`Name (Year) - Trailer`) stays a labelled
-  version, as before. A file named only `trailer.mkv` is neither.
+  the folder named with an extra's ending after something else (any case):
+  - `-`, `.`, `_` or a space and `trailer` or `sample`;
+  - `-` and `scene`, `clip`, `interview`, `behindthescenes`, `deleted`,
+    `deletedscene`, `featurette`, `short`, `other` or `extra`;
+  - or named exactly `trailer` or `sample`.
+
+  These rules are recalled from Jellyfin's naming options, not checked
+  against its source. Such a file is listed under the folder it stands for
+  (Trailers, Behind The Scenes and so on). A file that is a version by name
+  stays one: the folder's own name (a folder `Pre-Clip/` with
+  `Pre-Clip.mkv`), or `Name (Year) - Label` whatever the label ends in
+  (`- Trailer`, `- Theatrical-Short`). Jellyfin would treat some of these
+  differently.
 - Only a film that is itself a version of its folder has a family; an extra, a
   stray file, a loose file in a flat folder, a file directly in the library's
   own folder and any item in a TV library get empty lists.
@@ -3560,6 +3566,18 @@ Extras named by suffix were added afterwards (above). They are covered by the
 `film_families_skip_other_libraries_deep_files_and_the_library_root`: listed
 first by path, under Trailers, still listed for a limited viewer, and with no
 family of their own.
+
+Review: no blocking findings. Fixed:
+- Important: a film whose folder name ends in an extra's ending
+  (`Pre-Clip`) lost its own main file to the extras, and labelled versions
+  such as `- Theatrical-Short` did too. Names that are versions are now
+  checked first.
+- Important: `.` and `_` were accepted for every kind. They are now limited
+  to the recalled Jellyfin rule above.
+- Minor: a non-ASCII name and these conflicts are tested.
+
+Recorded, not fixed: a file with no extension, such as `Film (2020).trailer`,
+reads its last dotted part as the extension.
 
 Not done: versions of TV episodes, progress shared across versions, edition
 metadata from NFO and a choice of default version.
