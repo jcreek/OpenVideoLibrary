@@ -186,7 +186,11 @@ Audit the complete inventory against the pinned release before claiming parity.
   VALIDATION. Not done: versions of TV episodes, merged progress across
   versions, extras named by suffix (`-trailer`) and edition metadata from NFO.
 - [ ] Richer discovery, filtering, metadata, automated matching and provider
-  failure-preservation behavior.
+  failure-preservation behavior. Done (20 December): library and smart
+  collection filters for watched state, the reader's own stars and newest
+  first, under the same access and parental checks (evidence in
+  VALIDATION). Not done: genres, years, people and studios, which need
+  metadata the scanner does not yet read, and automated matching.
 - [x] Add official ratings and per-viewer parental limits enforced across
   browse, search, series, music, lists, media and existing playback sessions
   (19 December). API, browser and query-profile evidence in VALIDATION.

@@ -1762,6 +1762,55 @@ test('favourites, my rating and playback preferences follow the account',async({
  }
 });
 
+test('library filters find unwatched, starred and newest titles and save them',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const episodes=async()=>(await (await page.request.get('/api/v1/items?limit=200')).json()).filter((i:{series:string})=>i.series==='Example');
+ if(!(await episodes()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Discovery TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const [first,second]=await episodes();expect(second).toBeDefined();
+ const titlesFor=async(query:string)=>(await (await page.request.get('/api/v1/items?'+query)).json()).map((i:{title:string})=>i.title);
+ // Start from no stars on these two: earlier cases share the account.
+ for(const e of [first,second])await page.request.put('/api/v1/items/'+e.id+'/user-data',{headers,data:{Stars:null}});
+ const before=new Set(((await (await page.request.get('/api/v1/lists')).json()) as {id:number}[]).map(l=>l.id));
+ try{
+  expect((await page.request.put('/api/v1/items/'+first.id+'/user-data',{headers,data:{Stars:5}})).status()).toBe(200);
+  expect((await page.request.put('/api/v1/items/'+second.id+'/user-data',{headers,data:{Stars:3}})).status()).toBe(200);
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  const cards=page.locator('.card h2');
+  await page.getByLabel('Stars',{exact:true}).selectOption('5');
+  await expect(cards).toHaveText(await titlesFor('stars=5'));
+  await expect(cards).toContainText([first.title]);
+  await page.getByLabel('Stars',{exact:true}).selectOption('3');
+  await expect(cards).toHaveText(await titlesFor('stars=3'));
+  await expect(cards).toContainText([second.title]);
+  // Watched state narrows the same view, as the server reports it.
+  await page.getByLabel('Watched',{exact:true}).selectOption('true');
+  await expect.poll(async()=>(await cards.allTextContents()).join('|')).toBe((await titlesFor('stars=3&watched=true')).join('|'));
+  await page.getByLabel('Watched',{exact:true}).selectOption('false');
+  await expect.poll(async()=>(await cards.allTextContents()).join('|')).toBe((await titlesFor('stars=3&watched=false')).join('|'));
+  // Newest first, then saved as a smart collection that keeps the filters.
+  await page.getByLabel('Watched',{exact:true}).selectOption('');
+  await page.getByLabel('Sort',{exact:true}).selectOption('added');
+  await expect.poll(async()=>(await cards.allTextContents()).join('|')).toBe((await titlesFor('stars=3&sort=added')).join('|'));
+  await page.getByRole('button',{name:'Save as smart collection',exact:true}).click();
+  const heading=page.locator('h3').filter({hasText:/^Smart: /});
+  await expect(heading).toContainText('3★ and up');
+  await expect(heading).toContainText('Newest first');
+  const saved=((await (await page.request.get('/api/v1/lists')).json()) as {id:number,smart:boolean}[]).find(l=>l.smart&&!before.has(l.id));
+  expect(saved).toBeDefined();
+  const list=await (await page.request.get('/api/v1/lists/'+saved!.id)).json();
+  expect(list.rule).toEqual({Stars:3,Sort:'added'});
+  expect(list.entries.map((e:{item:{title:string}})=>e.item.title)).toEqual(await titlesFor('stars=3&sort=added'));
+ }finally{
+  for(const e of [first,second])await page.request.put('/api/v1/items/'+e.id+'/user-data',{headers,data:{Stars:null}});
+  for(const l of (await (await page.request.get('/api/v1/lists')).json()) as {id:number}[])if(!before.has(l.id))await page.request.delete('/api/v1/lists/'+l.id,{headers});
+ }
+});
+
 test('a smart collection saved from library filters is shared with another account',async({page,browser})=>{
  test.setTimeout(150000);
  const headers={'X-OVL-Request':'1'};

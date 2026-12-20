@@ -1,7 +1,10 @@
 //! Profiles the actual production SQL with bundled SQLite and disposable data.
 //! Run: cargo run --locked --release --example profile_queries -- 100000
 //! With `--restricted`, nine items in ten are rated R and the queries run as
-//! a viewer limited to age 13, the parental limit's worst case.
+//! a viewer limited to age 13, the parental limit's worst case. With
+//! `--discovery`, only the discovery filters are profiled instead: newest
+//! first, unwatched and starred, with a third of the titles watched and one
+//! in five starred by the reader.
 use ovl_server::{api, auth::User};
 use rusqlite::{Connection, params_from_iter};
 use serde_json::json;
@@ -55,7 +58,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         User::new(1, true, None, false)
     };
     let mut results = vec![];
+    if std::env::args().any(|v| v == "--discovery") {
+        c.execute(
+            "INSERT OR IGNORE INTO users(id,name,password,admin) VALUES(1,'admin','x',1)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,id FROM items WHERE id%3=0",
+            [viewer.id],
+        )?;
+        c.execute(
+            "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,1+(id/5)%5,id FROM items WHERE id%5=0",
+            [viewer.id],
+        )?;
+        c.execute_batch("ANALYZE")?;
+        for filters in [
+            vec![("sort", "added")],
+            vec![("sort", "added"), ("library", "1")],
+            vec![("watched", "false")],
+            vec![("watched", "true"), ("sort", "added")],
+            vec![("stars", "4")],
+            vec![("stars", "4"), ("q", "Movie")],
+        ] {
+            let mut q: HashMap<String, String> = filters
+                .iter()
+                .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+                .collect();
+            q.insert("offset".into(), "900".into());
+            let mut timings = vec![];
+            let mut ids = vec![];
+            let (mut sql, mut args) = api::item_query(&c, viewer, &q)?;
+            for _ in 0..7 {
+                (sql, args) = api::item_query(&c, viewer, &q)?;
+                let start = Instant::now();
+                ids = c
+                    .prepare(&sql)?
+                    .query_map(params_from_iter(&args), |r| r.get::<_, i64>(0))?
+                    .collect::<Result<Vec<_>, _>>()?;
+                timings.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            let plan = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                .query_map(params_from_iter(&args), |r| r.get::<_, String>(3))?
+                .collect::<Result<Vec<_>, _>>()?;
+            results.push(json!({"variant":"production","filters":q,"plan":plan,"milliseconds":timings,"rows":ids.len(),"first":ids.first()}));
+        }
+    }
     for query in ["", "Movie", "00099999", "NoMatches"] {
+        if std::env::args().any(|v| v == "--discovery") {
+            break;
+        }
         let q = HashMap::from([
             ("q".to_owned(), query.to_owned()),
             ("offset".into(), "900".into()),

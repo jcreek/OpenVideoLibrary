@@ -540,8 +540,34 @@ pub fn item_query(
         .max(0);
     let continuing = q.get("continue").is_some_and(|v| v == "true");
     let favorites = q.get("favorites").is_some_and(|v| v == "true");
+    // Discovery filters: watched state, the reader's own star rating at
+    // least so many, and the newest additions first.
+    let watched = match q.get("watched").map(String::as_str) {
+        None | Some("") => None,
+        Some("true") => Some(true),
+        Some("false") => Some(false),
+        Some(_) => return Err(Error::new(400, "watched must be true or false")),
+    };
+    let stars = match q.get("stars").map(String::as_str) {
+        None | Some("") => None,
+        Some(v) => Some(
+            v.parse::<i64>()
+                .ok()
+                .filter(|v| (1..=5).contains(v))
+                .ok_or_else(|| Error::new(400, "stars must be 1 to 5"))?,
+        ),
+    };
+    let added = match q.get("sort").map(String::as_str) {
+        None | Some("") | Some("title") => false,
+        Some("added") => true,
+        Some(_) => return Err(Error::new(400, "sort must be title or added")),
+    };
+    // Watched state and stars are checks on each row, so they keep the title
+    // and search plans below; newest first has its own order.
+    let discovering = watched.is_some() || stars.is_some() || added;
     if !continuing
         && !favorites
+        && !discovering
         && ["q", "series", "season"]
             .iter()
             .all(|key| q.get(*key).is_none_or(String::is_empty))
@@ -604,16 +630,33 @@ pub fn item_query(
         sql.push_str(" AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=i.id AND ui.favorite=1)");
         args.push(u.id.into());
     }
+    match watched {
+        Some(true) => sql.push_str(" AND coalesce(p.watched,0)=1"),
+        Some(false) => sql.push_str(" AND coalesce(p.watched,0)=0"),
+        None => {}
+    }
+    if let Some(stars) = stars {
+        sql.push_str(" AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=i.id AND ui.stars>=?)");
+        args.extend([u.id.into(), stars.into()]);
+    }
     sql.push_str(" AND ");
     sql.push_str(&crate::ratings::clause("i.id"));
     args.extend(u.rating_args().map(Sql::from));
-    sql.push_str(if q.get("series").is_some_and(|s| !s.is_empty()) {
-        " ORDER BY i.season,i.episode,i.id"
-    } else if continuing {
-        " ORDER BY p.updated DESC,i.id"
-    } else {
-        " ORDER BY i.title,i.id"
-    });
+    // Items keep their id across scans, so a higher id was added later.
+    // Within a library, the (library, item) index then gives the order.
+    sql.push_str(
+        if added && q.get("library").is_some_and(|s| !s.is_empty()) {
+            " ORDER BY f.item_id DESC,f.id DESC"
+        } else if added {
+            " ORDER BY i.id DESC"
+        } else if q.get("series").is_some_and(|s| !s.is_empty()) {
+            " ORDER BY i.season,i.episode,i.id"
+        } else if continuing {
+            " ORDER BY p.updated DESC,i.id"
+        } else {
+            " ORDER BY i.title,i.id"
+        },
+    );
     sql.push_str(" LIMIT ? OFFSET ?");
     args.extend([limit.into(), offset.into()]);
     // The measured unfiltered browse plan otherwise scans every media file and
@@ -627,6 +670,7 @@ pub fn item_query(
         .all(|key| q.get(*key).is_none_or(|v| v.is_empty()))
         && !continuing
         && !favorites
+        && !added
     {
         if let Some(term) = q.get("q").filter(|v| !v.is_empty()) {
             crate::search::plan(c, &format!("\"{}\"*", term.replace('"', "\"\"")))?
@@ -649,6 +693,7 @@ pub fn item_query(
         .all(|key| q.get(*key).is_none_or(|v| v.is_empty()))
         && !continuing
         && !favorites
+        && !added
         && (q.get("q").is_none_or(|v| v.is_empty()) || broad_search)
     {
         sql = sql.replace(

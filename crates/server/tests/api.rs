@@ -9479,7 +9479,8 @@ async fn shared_and_smart_collections_follow_each_readers_access() {
     for body in [
         json!({"Kind":"collection","Name":"x","ItemIDs":[alpha],"Rule":{"Favorites":true}}),
         json!({"Kind":"playlist","Name":"x","ItemIDs":[],"Rule":{"Favorites":true}}),
-        json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Sort":"title"}}),
+        json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Order":"title"}}),
+        json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Sort":"newest"}}),
         json!({"Kind":"collection","Name":"x","ItemIDs":[],"Rule":{"Query":"x".repeat(201)}}),
         json!({"Kind":"queue","Name":"x","ItemIDs":[],"Shared":true}),
     ] {
@@ -11034,4 +11035,234 @@ async fn film_families_skip_other_libraries_deep_files_and_the_library_root() {
     let plan = plan.join("\n");
     assert!(plan.contains("path>? AND path<?"), "{plan}");
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[tokio::test]
+async fn discovery_filters_watched_state_stars_and_newest_first() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("disc");
+    std::fs::create_dir_all(&media).unwrap();
+    for name in ["Alpha.mkv", "Beta.mkv", "Gamma.mkv"] {
+        std::fs::write(media.join(name), b"film").unwrap();
+    }
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Disc","Path":media,"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let library = v["id"].as_i64().unwrap();
+    scan_and_wait(&app).await;
+    // Added later: a new file found by a second scan.
+    std::fs::write(media.join("Delta.mkv"), b"film").unwrap();
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let id = |title: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (alpha, beta, gamma, delta) = (id("Alpha"), id("Beta"), id("Gamma"), id("Delta"));
+    // Newest first: Delta came in a later scan; the first scan's files are
+    // in the order it found them.
+    let mut newest = vec![alpha, beta, gamma];
+    newest.sort_unstable_by(|a, b| b.cmp(a));
+    newest.insert(0, delta);
+    let newest_seen = |hidden: i64| {
+        newest
+            .iter()
+            .copied()
+            .filter(|i| *i != hidden)
+            .collect::<Vec<_>>()
+    };
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[library]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    // The viewer watched Alpha and part of Beta, and starred Beta and Gamma.
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO progress(user_id,item_id,position,watched,updated) VALUES(?,?,0,1,1),(?,?,30,0,2)",
+                rusqlite::params![viewer_id, alpha, viewer_id, beta],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) VALUES(?,?,0,4,1),(?,?,0,2,1)",
+                rusqlite::params![viewer_id, beta, viewer_id, gamma],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        listed(&router, "/api/v1/items?watched=true", &viewer).await,
+        vec![alpha]
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?watched=false", &viewer).await,
+        vec![beta, delta, gamma]
+    );
+    assert_eq!(
+        listed(
+            &router,
+            &format!("/api/v1/items?watched=false&library={library}&q=Gamma"),
+            &viewer
+        )
+        .await,
+        vec![gamma]
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?stars=3", &viewer).await,
+        vec![beta]
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?stars=1", &viewer).await,
+        vec![beta, gamma]
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?sort=added", &viewer).await,
+        newest
+    );
+    assert_eq!(
+        listed(
+            &router,
+            &format!("/api/v1/items?sort=added&library={library}&limit=2"),
+            &viewer
+        )
+        .await,
+        newest[..2].to_vec()
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?sort=added&offset=3", &viewer).await,
+        vec![newest[3]]
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?sort=title", &viewer).await,
+        vec![alpha, beta, delta, gamma]
+    );
+    // Watched state and stars are each account's own.
+    assert_eq!(
+        listed(&router, "/api/v1/items?watched=true", &admin).await,
+        Vec::<i64>::new()
+    );
+    assert!(
+        listed(&router, "/api/v1/items?stars=1", &admin)
+            .await
+            .is_empty()
+    );
+    for bad in [
+        "watched=yes",
+        "watched=1",
+        "stars=0",
+        "stars=6",
+        "stars=x",
+        "sort=random",
+        "sort=ADDED",
+    ] {
+        let (status, _) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{bad}"),
+            Some(&viewer),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    // A parental limit still hides a title under every filter.
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')",
+                [gamma],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        listed(&router, "/api/v1/items?stars=1", &viewer).await,
+        vec![beta]
+    );
+    assert_eq!(
+        listed(&router, "/api/v1/items?sort=added", &viewer).await,
+        newest_seen(gamma)
+    );
+    // Smart collections keep the filters and run them for the reader.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&viewer),
+        Some(json!({"Kind":"collection","Name":"New to me","ItemIDs":[],"Rule":{"Watched":false,"Sort":"added"}})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let list = v["id"].as_i64().unwrap();
+    let (status, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{list}"),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let titles: Vec<&str> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["item"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(titles[0], "Delta");
+    let mut rest = titles[1..].to_vec();
+    rest.sort_unstable();
+    assert_eq!(rest, ["Beta"]);
+    assert_eq!(v["rule"], json!({"Watched":false,"Sort":"added"}));
+    for rule in [
+        json!({"Stars":0}),
+        json!({"Stars":6}),
+        json!({"Sort":"random"}),
+        json!({"Watched":"no"}),
+    ] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            "/api/v1/lists",
+            Some(&viewer),
+            Some(json!({"Kind":"collection","Name":"Bad","ItemIDs":[],"Rule":rule})),
+        )
+        .await;
+        assert_eq!(status, 400, "{rule}");
+    }
+    app.shutdown().await;
 }

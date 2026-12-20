@@ -597,6 +597,36 @@
             }
           },
           {
+            "name": "watched",
+            "in": "query",
+            "description": "Only titles the caller has (true) or has not (false) watched; other values are refused (400).",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "stars",
+            "in": "query",
+            "description": "Only titles the caller rated at least this many stars.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 5
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "added: the newest additions first. Otherwise title order (episode order for a series, recent first for continue).",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "title",
+                "added"
+              ]
+            }
+          },
+          {
             "name": "season",
             "in": "query",
             "schema": {
@@ -5124,6 +5154,24 @@
               "Continue": {
                 "type": "boolean"
               },
+              "Watched": {
+                "type": "boolean",
+                "description": "Only titles the reader has (true) or has not (false) watched."
+              },
+              "Stars": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "Only titles the reader rated at least this many stars."
+              },
+              "Sort": {
+                "type": "string",
+                "enum": [
+                  "title",
+                  "added"
+                ],
+                "description": "added: the newest additions first. Title order otherwise."
+              },
               "Season": {
                 "type": "integer",
                 "minimum": 0,
@@ -5224,6 +5272,24 @@
               },
               "Continue": {
                 "type": "boolean"
+              },
+              "Watched": {
+                "type": "boolean",
+                "description": "Only titles the reader has (true) or has not (false) watched."
+              },
+              "Stars": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 5,
+                "description": "Only titles the reader rated at least this many stars."
+              },
+              "Sort": {
+                "type": "string",
+                "enum": [
+                  "title",
+                  "added"
+                ],
+                "description": "added: the newest additions first. Title order otherwise."
               },
               "Season": {
                 "type": "integer",

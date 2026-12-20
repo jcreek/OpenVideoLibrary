@@ -56,7 +56,8 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   account out everywhere.
 - Collections and playlists their owner shares read-only with every account,
   and smart collections saved from the library's filters (search, library,
-  series, favourites, continue playing) and run for each reader. Both show
+  series, favourites, continue playing, watched state, star rating, newest
+  first) and run for each reader. Both show
   each reader only what its own grants and parental limit allow.
 - Additive list tables preserve the v2 schema and existing backup format. Live WAL
   backup/verified fresh-directory restore preserve list data and revoke sessions.
@@ -116,11 +117,12 @@ VALIDATION.md.
   unrated titles are refused. Live HLS sessions share the stream limit,
   storage reservation, quotas and idle cleanup, keep a rolling six-segment
   window, open only network protocols, and end when access is removed.
-  Verified with local fixtures only; DVR, tuner discovery, channel logos and
-  hardware live transcoding are not implemented.
-- Music/other media, richer discovery and user controls, DVR, DLNA/casting,
-  selected plugin-equivalent integrations and own native clients remain subsequent
-  stages. Recording output will require a dedicated writable destination.
+  Verified with local fixtures only. Channel logos and DVR recordings to a
+  separate configured folder are implemented (see VALIDATION); tuner
+  discovery and hardware live transcoding are not.
+- Other media types, further discovery (genres, years, people) and user
+  controls, DLNA/casting, selected plugin-equivalent integrations and own
+  native clients remain subsequent stages.
 
 No full-parity, Jellyfin speedup, certified stream-capacity or stable-release claim
 has been established. Plugin selection and all later-stage acceptance are explicit

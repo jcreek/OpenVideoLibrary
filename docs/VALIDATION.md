@@ -3726,3 +3726,66 @@ Verification:
   (tested), and the marker and fast-source limits are stated above. No
   findings remain open; the documented limits are the remaining trade-offs.
 
+## Discovery filters — 2026-12-20
+
+The library list (`GET /api/v1/items`) and smart collections take three more
+filters:
+- `watched=true|false`: the reader's own watched state.
+- `stars=1..5`: titles the reader rated at least that many stars.
+- `sort=added`: the newest additions first. Items keep their id across scans,
+  so a higher id was added later; title order stays the default.
+Other values are refused (400), in the query and in a smart collection's
+rule. Each filter runs inside the same query as the existing grant and
+parental checks, so it cannot show a title the reader could not otherwise
+see. The web library view offers them as Watched, Stars and Sort choices, and
+"Save as smart collection" keeps them.
+
+Not done: genres, years, people and studios (the scanner reads no such
+metadata yet) and automated matching.
+
+Tests:
+- `discovery_filters_watched_state_stars_and_newest_first` (API): each filter
+  alone and combined with library, search and paging; another account's
+  watched state and stars do not count; bad values refused; a parental limit
+  still hides a title under every filter; a smart collection keeps and runs
+  the filters for its reader, and refuses bad ones.
+- `shared_and_smart_collections_follow_each_readers_access`: updated, as
+  `Sort` is now a rule field. An unknown field and a bad sort are still
+  refused.
+- Playwright "library filters find unwatched, starred and newest titles and
+  save them" (Chromium as Chrome, Firefox, Playwright WebKit): the view
+  matches the server's answer for each choice, and the saved smart
+  collection keeps `{"Stars":3,"Sort":"added"}`.
+
+Query profile (`cargo run --locked --release --example profile_queries --
+100000 --discovery`, with and without `--restricted`; Apple M4, macOS
+27.2.1, in-memory bundled SQLite; 100,000 items, a third watched and one in
+five starred by the reader; offset 900, limit 100; seven executions per
+query, three runs). Not HTTP, N100 or OS-cold acceptance. Median execution
+across the three runs, in milliseconds:
+
+| Reader | Filters | Median range (ms) |
+| --- | --- | --- |
+| administrator | `sort=added` | 0.28–0.28 |
+| administrator | `library=1&sort=added` | 0.25–0.26 |
+| administrator | `watched=false` | 0.45–0.46 |
+| administrator | `sort=added&watched=true` | 0.77–0.81 |
+| administrator | `stars=4` | 1.90–1.99 |
+| administrator | `q=Movie&stars=4` | 3.71–3.78 |
+| viewer, nine in ten hidden | `sort=added` | 1.51–1.55 |
+| viewer, nine in ten hidden | `library=1&sort=added` | 2.58–2.67 |
+| viewer, nine in ten hidden | `watched=false` | 2.48–2.52 |
+| viewer, nine in ten hidden | `sort=added&watched=true` | 4.48–4.58 |
+| viewer, nine in ten hidden | `stars=4` | 4.12–4.26 |
+| viewer, nine in ten hidden | `q=Movie&stars=4` | 7.67–7.99 |
+
+Newest first within one library first sorted the whole library in a
+temporary B-tree (51 ms); ordering by the media file's item id lets the
+`(library_id, item_id)` index give the order (0.25 ms). A broad search with
+a star filter first fell back to SQLite's search-rowid plan and a sort
+(43 ms); watched state and stars are checks on each row, so they now keep
+the title and search plans (3.7 ms). The default profile's queries are
+unchanged (0.06–0.33 ms). A very selective filter over a broad search or the
+whole library still reads the title index until it fills a page, up to every
+title.
+
