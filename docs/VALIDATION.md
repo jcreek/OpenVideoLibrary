@@ -3470,3 +3470,23 @@ Tests:
 Not tested: a saturated slot pool (503), the 10-second fetch limit and the
 redirect limit. Not done: hardware live transcoding, tuner discovery and
 DVR.
+
+Verification:
+- Locally (Apple M4, macOS) on 7d6d95d: fmt, clippy, workspace tests, the
+  web check and build and the full Playwright suite (110 passed, 1 skipped;
+  Chromium as Chrome, Firefox, Playwright WebKit) pass; the Live TV browser
+  test checks the logo and number stay inside the card at a 420-pixel-wide
+  window. On 2af1c2d the ignored generated-media tests
+  (`OVL_ACCELERATOR=cpu`, 23 tests) pass; later commits change no media code.
+- N100 over SSH on 2af1c2d and again on 7d6d95d: environment, driver
+  override, format, clippy, integration, software media, physical SDR and
+  physical HDR all pass. The 7d6d95d record is in
+  `docs/validation-n100-logos.json`, redacted.
+- Independent adversarial review over two rounds, with no blocking
+  findings. Fixed: logo, playlist and guide fetches sent no User-Agent, so
+  common image hosts would refuse them; cached images could hold up to twice
+  their size in spare capacity, and addresses were not counted; a failed
+  logo stayed hidden until the page was reopened; the channel number
+  disappeared behind a logo; a new client per fetch and a Referer on
+  redirects; the layout of small cards; a client that cannot be built is
+  now logged. No findings remain open.
