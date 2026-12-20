@@ -1096,6 +1096,20 @@ async fn logo_server(
                 let request = String::from_utf8_lossy(&buf[..read]);
                 let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
                 *hits.lock().unwrap().entry(path.clone()).or_insert(0) += 1;
+                // Which agent asked, for checking the server names itself.
+                let agent = request
+                    .lines()
+                    .find_map(|l| {
+                        l.strip_prefix("user-agent: ")
+                            .or_else(|| l.strip_prefix("User-Agent: "))
+                    })
+                    .unwrap_or("")
+                    .to_owned();
+                *hits
+                    .lock()
+                    .unwrap()
+                    .entry(format!("agent:{agent}"))
+                    .or_insert(0) += 1;
                 let (status, body) = routes
                     .iter()
                     .find(|(p, _, _)| *p == path)
@@ -1119,6 +1133,8 @@ async fn channel_logos_are_fetched_checked_and_cached_by_the_server() {
     let (app, router, admin, viewer, viewer_id) = setup(&root).await;
     let png = b"\x89PNG\r\n\x1a\nrest-of-image".to_vec();
     let mut big = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut exact = b"\x89PNG\r\n\x1a\n".to_vec();
+    exact.resize(ovl_server::logos::MAX_LOGO_BYTES, 0);
     big.resize(ovl_server::logos::MAX_LOGO_BYTES + 1, 0);
     let (base, hits) = logo_server(vec![
         ("/logo.png", 200, png.clone()),
@@ -1128,6 +1144,7 @@ async fn channel_logos_are_fetched_checked_and_cached_by_the_server() {
             b"<svg xmlns=\"http://www.w3.org/2000/svg\"><script/></svg>".to_vec(),
         ),
         ("/big.png", 200, big),
+        ("/exact.png", 200, exact.clone()),
         ("/gone.png", 500, png.clone()),
     ])
     .await;
@@ -1144,10 +1161,11 @@ async fn channel_logos_are_fetched_checked_and_cached_by_the_server() {
     std::fs::write(
         &playlist,
         format!(
-            "#EXTM3U\n{}{}{}{}{}{}",
+            "#EXTM3U\n{}{}{}{}{}{}{}",
             entry("Png", &format!("{base}/logo.png")),
             entry("Svg", &format!("{base}/logo.svg")),
             entry("Big", &format!("{base}/big.png")),
+            entry("Exact", &format!("{base}/exact.png")),
             entry("Gone", &format!("{base}/gone.png")),
             entry("Bare", ""),
             entry("Local", &secret.to_string_lossy()),
@@ -1230,6 +1248,18 @@ async fn channel_logos_are_fetched_checked_and_cached_by_the_server() {
         );
     }
     assert_eq!(hits.lock().unwrap()["/logo.png"], 1);
+    let agent = format!("agent:{}", ovl_server::logos::USER_AGENT);
+    assert!(
+        hits.lock().unwrap().contains_key(&agent),
+        "{:?}",
+        hits.lock().unwrap().keys().collect::<Vec<_>>()
+    );
+    // The largest allowed size is accepted.
+    let (status, _, body) = fetch(Some(viewer.clone()), url("Exact")).await;
+    assert_eq!(
+        (status, body.len()),
+        (200, ovl_server::logos::MAX_LOGO_BYTES)
+    );
     // SVG, oversized images and failed answers are refused; a failure is
     // remembered rather than refetched.
     for name in ["Svg", "Big", "Gone", "Gone"] {
@@ -1252,6 +1282,52 @@ async fn channel_logos_are_fetched_checked_and_cached_by_the_server() {
         .0,
         404
     );
+    // A cached logo is still refused once access goes: by a parental
+    // restriction, or by revoking Live TV.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":null,"BlockUnrated":true})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(fetch(Some(viewer.clone()), url("Png")).await.0, 403);
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":null,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(fetch(Some(viewer.clone()), url("Png")).await.0, 200);
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/livetv"),
+        Some(&admin),
+        Some(json!({"Allowed":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(fetch(Some(viewer.clone()), url("Png")).await.0, 403);
+    // A removed tuner's channels have no logos.
+    let png_url = url("Png");
+    let (_, tuners) = request(&router, "GET", "/api/v1/livetv/tuners", Some(&admin), None).await;
+    let tuner = tuners[0]["id"].as_i64().unwrap();
+    let (status, _) = request(
+        &router,
+        "DELETE",
+        &format!("/api/v1/livetv/tuners/{tuner}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(fetch(Some(admin.clone()), png_url).await.0, 404);
     app.shutdown().await;
 }
 

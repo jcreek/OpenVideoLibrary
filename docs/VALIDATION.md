@@ -3424,29 +3424,42 @@ directly would have each browser contact the playlist's image hosts.
 may watch Live TV (others get 403). The server:
 - fetches only `http(s)` logos; a logo naming a local path is never read
   (404), as is a channel without one;
+- uses one HTTP client, named by its User-Agent (`OpenVideoLibrary/<version>`;
+  common image hosts refuse requests without one, and playlist and guide
+  fetches now send it too), with no Referer;
 - allows 10 seconds and 3 redirects per fetch, and 4 fetches at once (a
-  request waits up to 10 seconds for a slot, then gets 503);
+  request waits up to 10 seconds for a slot, then gets 503). A fetch ends
+  with its request: if the client goes away, the slot is freed and nothing
+  is cached, so a slow host is asked again next time;
 - reads at most 512 KiB and serves only PNG, JPEG, GIF or WebP, recognised
   by their signatures and served with that type; SVG and anything else are
   refused (502), so a logo cannot carry script;
 - keeps logos in memory for 24 hours and failures for 10 minutes, within
-  16 MiB and 2,000 entries, evicting the oldest first. A request that waited
+  16 MiB and 2,000 entries, evicting the oldest first. The budget counts
+  each image and its address, and images are stored without spare buffer
+  capacity. A request that waited
   for a slot reuses an answer cached meanwhile, but simultaneous requests
   for the same uncached logo can each fetch it (up to the four slots).
 
 Logo addresses come from playlists an administrator added, so the server
-fetches whatever addresses those playlists name, including private ones,
-as it already does for their streams. Responses keep the API's
+fetches whatever addresses those playlists name, including private ones
+and wherever their redirects lead, as it already does for their streams.
+Any account allowed Live TV can make it fetch every logo the playlists name,
+by viewing the channels; the slots and failure cache bound how often. Responses keep the API's
 `Cache-Control: no-store`, so browsers ask again on each view and the server
-cache answers. The channel list shows the logo, or the channel number when
-there is none or it fails.
+cache answers. The channel list shows the logo beside the channel number, or the number
+alone when there is none or it fails; each reload of the list tries failed
+logos again.
 
 Tests:
 - `channel_logos_are_fetched_checked_and_cached_by_the_server`: 401 and 403
   before Live TV access; a PNG served with its type three times from one
   fetch; SVG, a 512 KiB + 1 byte image and a 500 answer refused with 502,
-  the failure fetched only once; no logo, a local file and an unknown
-  channel get 404.
+  the failure fetched only once; an image of exactly 512 KiB accepted; the
+  fetch names the server in its User-Agent; no logo, a local file and an
+  unknown channel get 404; a cached logo gets 403 once the viewer has a
+  parental block on unrated titles or loses Live TV access; a deleted
+  tuner's channel gets 404.
 - `logo_types_are_recognised_by_signature` and the cache unit test (byte
   and entry budgets, oldest-first eviction, replacement without double
   counting).
@@ -3454,4 +3467,6 @@ Tests:
   source and checks the card shows the decoded 1×1 image (Chromium as
   Chrome, Firefox, Playwright WebKit).
 
-Not done: hardware live transcoding, tuner discovery and DVR.
+Not tested: a saturated slot pool (503), the 10-second fetch limit and the
+redirect limit. Not done: hardware live transcoding, tuner discovery and
+DVR.

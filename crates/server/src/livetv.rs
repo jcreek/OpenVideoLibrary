@@ -405,6 +405,7 @@ fn valid_source(source: &str) -> bool {
 async fn load(app: &App, source: &str) -> std::result::Result<String, String> {
     let bytes = if allowed_stream(source) {
         let client = reqwest::Client::builder()
+            .user_agent(crate::logos::USER_AGENT)
             .timeout(SOURCE_TIMEOUT)
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()

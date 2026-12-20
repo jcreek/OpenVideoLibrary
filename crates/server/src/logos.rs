@@ -53,13 +53,27 @@ struct Entry {
 pub struct Logos {
     entries: std::sync::Mutex<(HashMap<String, Entry>, usize)>,
     fetches: tokio::sync::Semaphore,
+    /// One client, so connections to a logo host are reused.
+    client: Option<reqwest::Client>,
 }
+
+/// How the server names itself to logo, playlist and guide hosts; many
+/// refuse requests without a User-Agent.
+pub const USER_AGENT: &str = concat!("OpenVideoLibrary/", env!("CARGO_PKG_VERSION"));
 
 impl Default for Logos {
     fn default() -> Self {
         Self {
             entries: std::sync::Mutex::new((HashMap::new(), 0)),
             fetches: tokio::sync::Semaphore::new(4),
+            client: reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .timeout(FETCH_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::limited(3))
+                // A redirect target never learns the logo's address.
+                .referer(false)
+                .build()
+                .ok(),
         }
     }
 }
@@ -79,11 +93,12 @@ impl Logos {
     fn store(&self, url: String, logo: Option<Logo>) {
         let mut guard = self.entries.lock().expect("logo cache");
         let (entries, bytes) = &mut *guard;
-        let size = |e: &Entry| e.logo.as_ref().map_or(0, |l| l.body.len());
+        // The address counts as well as the image.
+        let size = |url: &str, e: &Entry| url.len() + e.logo.as_ref().map_or(0, |l| l.body.len());
         if let Some(old) = entries.remove(&url) {
-            *bytes -= size(&old);
+            *bytes -= size(&url, &old);
         }
-        let added = logo.as_ref().map_or(0, |l| l.body.len());
+        let added = url.len() + logo.as_ref().map_or(0, |l| l.body.len());
         // Oldest first until the new entry fits.
         while !entries.is_empty()
             && (*bytes + added > CACHE_BYTES || entries.len() >= CACHE_ENTRIES)
@@ -94,7 +109,7 @@ impl Logos {
                 .map(|(k, _)| k.clone())
                 .expect("non-empty");
             if let Some(old) = entries.remove(&oldest) {
-                *bytes -= size(&old);
+                *bytes -= size(&oldest, &old);
             }
         }
         *bytes += added;
@@ -124,13 +139,8 @@ pub fn image_kind(body: &[u8]) -> Option<&'static str> {
     }
 }
 
-async fn fetch(url: &str) -> Option<Logo> {
-    let client = reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .redirect(reqwest::redirect::Policy::limited(3))
-        .build()
-        .ok()?;
-    let mut response = client.get(url).send().await.ok()?;
+async fn fetch(client: Option<&reqwest::Client>, url: &str) -> Option<Logo> {
+    let mut response = client?.get(url).send().await.ok()?;
     if !response.status().is_success() {
         return None;
     }
@@ -143,7 +153,8 @@ async fn fetch(url: &str) -> Option<Logo> {
     }
     let kind = image_kind(&body)?;
     Some(Logo {
-        body: body.into(),
+        // Copied, so the cache holds exactly the image and no spare capacity.
+        body: Bytes::copy_from_slice(&body),
         kind,
     })
 }
@@ -186,7 +197,7 @@ pub async fn logo(
                 None => {
                     let logo = tokio::select! {
                         _ = app.cancel.cancelled() => return Err(Error::new(503, "server stopping")),
-                        logo = fetch(&url) => logo,
+                        logo = fetch(app.logos.client.as_ref(), &url) => logo,
                     };
                     app.logos.store(url, logo.clone());
                     logo
@@ -222,13 +233,13 @@ mod tests {
                 *bytes <= CACHE_BYTES
                     && *bytes
                         == entries
-                            .values()
-                            .map(|e| e.logo.as_ref().map_or(0, |l| l.body.len()))
+                            .iter()
+                            .map(|(k, e)| k.len() + e.logo.as_ref().map_or(0, |l| l.body.len()))
                             .sum::<usize>()
             );
             assert!(entries.contains_key("u39") && !entries.contains_key("u0"));
         }
-        // Failures take no bytes but count as entries.
+        // Failures count their address and an entry.
         for n in 0..CACHE_ENTRIES + 10 {
             logos.store(format!("f{n}"), None);
         }
@@ -237,7 +248,7 @@ mod tests {
         let logos = Logos::default();
         logos.store("same".into(), logo(1000));
         logos.store("same".into(), logo(10));
-        assert_eq!(logos.entries.lock().unwrap().1, 10);
+        assert_eq!(logos.entries.lock().unwrap().1, 10 + "same".len());
         assert!(logos.cached("same").unwrap().is_some());
         assert!(logos.cached("other").is_none());
     }

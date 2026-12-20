@@ -13,7 +13,8 @@ let hls:{destroy():void}|undefined;
 // Each start supersedes the last; a superseded response's session is stopped.
 let generation=0;
 const time=(t:number)=>new Date(t*1000).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
-async function load(){channels=await api('livetv/channels');if(admin)tuners=await api('livetv/tuners');}
+// Each reload tries every logo again, so a busy or fixed one can return.
+async function load(){channels=await api('livetv/channels');brokenLogos=[];if(admin)tuners=await api('livetv/tuners');}
 async function stop(){
  hls?.destroy();hls=undefined;
  if(video){video.pause();video.removeAttribute('src');video.load();}
@@ -51,7 +52,7 @@ onMount(()=>{void guard(load);});
  <h3>Guide</h3>{#if guide.length}<ol class="guide">{#each guide as p}<li><b>{time(p.start)}–{time(p.stop)}</b> {p.title}{#if p.description}<p>{p.description}</p>{/if}</li>{/each}</ol>{:else}<p class="empty">No guide for this channel.</p>{/if}
 </div>{/if}
 {#if status}<p role="status">{status}</p>{/if}<div class="filters"><label>Live TV mode<select aria-label="Live TV mode" bind:value={mode}><option value="transcode">Convert (most compatible)</option><option value="remux">Copy video (H.264 channels only, less CPU)</option></select></label></div>
-{#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel">{#if c.logo&&!brokenLogos.includes(c.id)}<img class="logo" src={'/api/v1/livetv/channels/'+c.id+'/logo'} alt="" loading="lazy" onerror={()=>{brokenLogos=[...brokenLogos,c.id];}}/>{:else}<b>{c.number||c.name.slice(0,2)}</b>{/if}<span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
+{#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel">{#if c.logo&&!brokenLogos.includes(c.id)}<img class="logo" src={'/api/v1/livetv/channels/'+c.id+'/logo'} alt="" loading="lazy" onerror={()=>{brokenLogos=[...brokenLogos,c.id];}}/>{#if c.number}<b>{c.number}</b>{/if}{:else}<b>{c.number||c.name.slice(0,2)}</b>{/if}<span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
 {:else}<p class="empty">No channels yet.{admin?' Add a tuner below.':''}</p>{/if}
 {#if admin}<details><summary>Manage Live TV</summary>
  <form onsubmit={(e)=>{e.preventDefault();guard(async()=>{const r=await api('livetv/tuners','POST',{Name:name,Playlist:playlist,Guide:guideSource||null});name='';playlist='';guideSource='';await load();status=`Tuner added: ${r.channels} channels, ${r.programmes} programmes.`;});}}>
