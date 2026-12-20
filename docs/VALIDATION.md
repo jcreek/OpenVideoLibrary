@@ -3758,65 +3758,89 @@ Tests:
   collection keeps `{"Stars":3,"Sort":"added"}`.
 
 Query profile (`cargo run --locked --release --example profile_queries --
-100000 --discovery`, with and without `--restricted` and `--sparse`; Apple
-M4, macOS 27.2.1, in-memory bundled SQLite; 100,000 items in one library;
-dense: a third watched and one in five starred by the reader; ten matches:
-ten watched and ten starred, the selective worst case; offset 900, limit
-100; seven executions per query, three runs). Not HTTP, N100 or OS-cold
-acceptance. Median execution range across the three runs, and the median
-before the census below (already with the library fast-path fix, so the
-library rows' earlier full sort is not in this column), in milliseconds:
+100000 --discovery`, with and without `--restricted`, and with `--sparse` or
+`--near`; Apple M4, macOS 27.2.1, in-memory bundled SQLite; 100,000 items in
+one library; another account has progress on every title. Dense: a third
+watched and one in five starred by the reader. Ten matches: ten watched and
+ten starred (five stars). 1,999 matches: just under the census bound.
+Offset 900, limit 100; seven executions per query, three runs. Not HTTP,
+N100 or OS-cold acceptance. Median execution range across the three runs,
+in milliseconds:
 
-| Reader | Data | Filters | Now (ms) | Before (ms) |
-| --- | --- | --- | --- | --- |
-| administrator | dense | `sort=added` | 0.28–0.29 | 0.28 |
-| administrator | dense | `library=1&sort=added` | 0.25–0.26 | 0.25 |
-| administrator | dense | `watched=false` | 0.45–0.47 | 0.45 |
-| administrator | dense | `library=1&watched=false` | 0.36–0.37 | 0.36 |
-| administrator | dense | `watched=true` | 0.86–0.87 | 0.84 |
-| administrator | dense | `library=1&watched=true` | 0.63–0.64 | 0.63 |
-| administrator | dense | `q=Movie&watched=true` | 1.30–1.32 | 1.30 |
-| administrator | dense | `sort=added&watched=true` | 0.81–0.83 | 0.80 |
-| administrator | dense | `stars=4` | 1.96–1.98 | 1.95 |
-| administrator | dense | `library=1&stars=4` | 1.76–1.77 | 1.76 |
-| administrator | dense | `sort=added&stars=4` | 1.84–1.88 | 1.86 |
-| administrator | dense | `q=Movie&stars=4` | 3.77–3.80 | 3.77 |
-| administrator | ten matches | `sort=added` | 0.20–0.20 | 0.20 |
-| administrator | ten matches | `library=1&sort=added` | 0.17–0.17 | 0.18 |
-| administrator | ten matches | `watched=false` | 0.21–0.21 | 0.21 |
-| administrator | ten matches | `library=1&watched=false` | 0.16–0.16 | 0.16 |
-| administrator | ten matches | `watched=true` | 0.05–0.06 | 15.68 |
-| administrator | ten matches | `library=1&watched=true` | 0.06–0.06 | 7.70 |
-| administrator | ten matches | `q=Movie&watched=true` | 12.25–12.40 | 29.83 |
-| administrator | ten matches | `sort=added&watched=true` | 0.05–0.06 | 14.51 |
-| administrator | ten matches | `stars=4` | 0.05–0.05 | 6.04 |
-| administrator | ten matches | `library=1&stars=4` | 0.06–0.06 | 6.33 |
-| administrator | ten matches | `sort=added&stars=4` | 0.04–0.05 | 5.09 |
-| administrator | ten matches | `q=Movie&stars=4` | 12.16–12.39 | 19.47 |
-| viewer, nine in ten hidden | dense | `sort=added` | 1.53–1.55 | 1.53 |
-| viewer, nine in ten hidden | dense | `library=1&sort=added` | 2.61–2.64 | 2.61 |
-| viewer, nine in ten hidden | dense | `watched=false` | 2.50–2.51 | 2.45 |
-| viewer, nine in ten hidden | dense | `library=1&watched=false` | 2.28–2.29 | 2.27 |
-| viewer, nine in ten hidden | dense | `watched=true` | 4.87–4.88 | 4.85 |
-| viewer, nine in ten hidden | dense | `library=1&watched=true` | 4.40–4.44 | 4.37 |
-| viewer, nine in ten hidden | dense | `q=Movie&watched=true` | 9.05–9.71 | 8.99 |
-| viewer, nine in ten hidden | dense | `sort=added&watched=true` | 4.50–4.82 | 4.56 |
-| viewer, nine in ten hidden | dense | `stars=4` | 4.14–4.24 | 4.12 |
-| viewer, nine in ten hidden | dense | `library=1&stars=4` | 3.61–3.68 | 3.56 |
-| viewer, nine in ten hidden | dense | `sort=added&stars=4` | 3.88–3.95 | 3.84 |
-| viewer, nine in ten hidden | dense | `q=Movie&stars=4` | 7.73–7.87 | 7.68 |
-| viewer, nine in ten hidden | ten matches | `sort=added` | 1.43–1.48 | 1.42 |
-| viewer, nine in ten hidden | ten matches | `library=1&sort=added` | 2.46–2.66 | 2.50 |
-| viewer, nine in ten hidden | ten matches | `watched=false` | 1.52–1.56 | 1.56 |
-| viewer, nine in ten hidden | ten matches | `library=1&watched=false` | 1.40–1.41 | 1.41 |
-| viewer, nine in ten hidden | ten matches | `watched=true` | 0.05–0.05 | 14.80 |
-| viewer, nine in ten hidden | ten matches | `library=1&watched=true` | 0.06–0.06 | 12.97 |
-| viewer, nine in ten hidden | ten matches | `q=Movie&watched=true` | 12.29–12.40 | 29.17 |
-| viewer, nine in ten hidden | ten matches | `sort=added&watched=true` | 0.05–0.05 | 13.56 |
-| viewer, nine in ten hidden | ten matches | `stars=4` | 0.05–0.05 | 6.11 |
-| viewer, nine in ten hidden | ten matches | `library=1&stars=4` | 0.05–0.06 | 12.75 |
-| viewer, nine in ten hidden | ten matches | `sort=added&stars=4` | 0.04–0.04 | 5.09 |
-| viewer, nine in ten hidden | ten matches | `q=Movie&stars=4` | 12.24–12.46 | 19.90 |
+| Reader | Data | Filters | Median range (ms) |
+| --- | --- | --- | --- |
+| administrator | dense | `sort=added` | 0.28–0.30 |
+| administrator | dense | `library=1&sort=added` | 0.26–0.27 |
+| administrator | dense | `watched=false` | 0.48–0.49 |
+| administrator | dense | `library=1&watched=false` | 0.39–0.40 |
+| administrator | dense | `watched=true` | 0.90–0.91 |
+| administrator | dense | `library=1&watched=true` | 0.69–0.70 |
+| administrator | dense | `q=Movie&watched=true` | 1.33–1.36 |
+| administrator | dense | `sort=added&watched=true` | 0.83–0.84 |
+| administrator | dense | `stars=4` | 1.95–2.02 |
+| administrator | dense | `library=1&stars=4` | 1.74–1.81 |
+| administrator | dense | `sort=added&stars=4` | 1.85–1.91 |
+| administrator | dense | `q=Movie&stars=4` | 3.70–3.85 |
+| administrator | ten matches | `sort=added` | 0.23–0.24 |
+| administrator | ten matches | `library=1&sort=added` | 0.21–0.21 |
+| administrator | ten matches | `watched=false` | 0.26–0.26 |
+| administrator | ten matches | `library=1&watched=false` | 0.21–0.22 |
+| administrator | ten matches | `watched=true` | 0.05–0.06 |
+| administrator | ten matches | `library=1&watched=true` | 0.06–0.06 |
+| administrator | ten matches | `q=Movie&watched=true` | 33.43–34.67 |
+| administrator | ten matches | `sort=added&watched=true` | 0.05–0.05 |
+| administrator | ten matches | `stars=4` | 0.05–0.06 |
+| administrator | ten matches | `library=1&stars=4` | 0.05–0.06 |
+| administrator | ten matches | `sort=added&stars=4` | 0.04–0.05 |
+| administrator | ten matches | `q=Movie&stars=4` | 19.36–20.25 |
+| administrator | 1,999 matches | `sort=added` | 0.25–0.26 |
+| administrator | 1,999 matches | `library=1&sort=added` | 0.23–0.24 |
+| administrator | 1,999 matches | `watched=false` | 0.28–0.28 |
+| administrator | 1,999 matches | `library=1&watched=false` | 0.24–0.24 |
+| administrator | 1,999 matches | `watched=true` | 1.57–1.58 |
+| administrator | 1,999 matches | `library=1&watched=true` | 1.51–1.56 |
+| administrator | 1,999 matches | `q=Movie&watched=true` | 17.93–18.09 |
+| administrator | 1,999 matches | `sort=added&watched=true` | 0.69–0.70 |
+| administrator | 1,999 matches | `stars=4` | 1.46–1.48 |
+| administrator | 1,999 matches | `library=1&stars=4` | 1.43–1.45 |
+| administrator | 1,999 matches | `sort=added&stars=4` | 0.57–0.57 |
+| administrator | 1,999 matches | `q=Movie&stars=4` | 11.99–12.13 |
+| viewer, nine in ten hidden | dense | `sort=added` | 1.53–1.55 |
+| viewer, nine in ten hidden | dense | `library=1&sort=added` | 2.60–2.65 |
+| viewer, nine in ten hidden | dense | `watched=false` | 2.52–2.57 |
+| viewer, nine in ten hidden | dense | `library=1&watched=false` | 2.27–2.31 |
+| viewer, nine in ten hidden | dense | `watched=true` | 4.84–4.98 |
+| viewer, nine in ten hidden | dense | `library=1&watched=true` | 4.44–4.46 |
+| viewer, nine in ten hidden | dense | `q=Movie&watched=true` | 9.15–9.29 |
+| viewer, nine in ten hidden | dense | `sort=added&watched=true` | 4.58–4.61 |
+| viewer, nine in ten hidden | dense | `stars=4` | 4.18–4.35 |
+| viewer, nine in ten hidden | dense | `library=1&stars=4` | 3.48–3.63 |
+| viewer, nine in ten hidden | dense | `sort=added&stars=4` | 3.91–4.04 |
+| viewer, nine in ten hidden | dense | `q=Movie&stars=4` | 7.78–7.91 |
+| viewer, nine in ten hidden | ten matches | `sort=added` | 1.47–1.53 |
+| viewer, nine in ten hidden | ten matches | `library=1&sort=added` | 2.56–2.64 |
+| viewer, nine in ten hidden | ten matches | `watched=false` | 1.59–1.64 |
+| viewer, nine in ten hidden | ten matches | `library=1&watched=false` | 1.42–1.50 |
+| viewer, nine in ten hidden | ten matches | `watched=true` | 0.05–0.06 |
+| viewer, nine in ten hidden | ten matches | `library=1&watched=true` | 0.06–0.06 |
+| viewer, nine in ten hidden | ten matches | `q=Movie&watched=true` | 29.09–29.82 |
+| viewer, nine in ten hidden | ten matches | `sort=added&watched=true` | 0.04–0.05 |
+| viewer, nine in ten hidden | ten matches | `stars=4` | 0.05–0.06 |
+| viewer, nine in ten hidden | ten matches | `library=1&stars=4` | 0.05–0.06 |
+| viewer, nine in ten hidden | ten matches | `sort=added&stars=4` | 0.04–0.04 |
+| viewer, nine in ten hidden | ten matches | `q=Movie&stars=4` | 20.05–20.42 |
+| viewer, nine in ten hidden | 1,999 matches | `sort=added` | 1.49–1.51 |
+| viewer, nine in ten hidden | 1,999 matches | `library=1&sort=added` | 2.58–2.59 |
+| viewer, nine in ten hidden | 1,999 matches | `watched=false` | 1.62–1.64 |
+| viewer, nine in ten hidden | 1,999 matches | `library=1&watched=false` | 1.49–1.49 |
+| viewer, nine in ten hidden | 1,999 matches | `watched=true` | 1.49–1.53 |
+| viewer, nine in ten hidden | 1,999 matches | `library=1&watched=true` | 1.34–1.38 |
+| viewer, nine in ten hidden | 1,999 matches | `q=Movie&watched=true` | 29.37–30.15 |
+| viewer, nine in ten hidden | 1,999 matches | `sort=added&watched=true` | 0.71–0.72 |
+| viewer, nine in ten hidden | 1,999 matches | `stars=4` | 1.46–1.52 |
+| viewer, nine in ten hidden | 1,999 matches | `library=1&stars=4` | 1.32–1.53 |
+| viewer, nine in ten hidden | 1,999 matches | `sort=added&stars=4` | 0.66–0.68 |
+| viewer, nine in ten hidden | 1,999 matches | `q=Movie&stars=4` | 24.76–25.72 |
 
 Plans:
 - Newest first within one library first sorted the whole library in a
@@ -3826,15 +3850,19 @@ Plans:
   title index or search plan gives the order. An independent review found
   that a library combined with Unwatched or Stars had fallen back to a sort
   of the whole library (7.6 ms on 50,000 titles in its measurement); the
-  library index now applies to them too (0.36 ms dense).
-- When the reader has few watched or starred titles, reading every title
-  to find them costs most (5–16 ms for ten matches, up to 30 ms with a
-  broad search). A bounded census (at most 2,001 of the reader's own rows)
-  picks a plan that starts from those rows and sorts them below 2,000
-  (0.05 ms), checking a search per row. A broad search combined with very
-  few matches remains the slowest measured case (about 12 ms): the
-  synthetic search term matches every title. Unwatched with nearly
-  everything watched has no such plan and reads every title.
+  library index now applies to them too.
+- Without a search, when the reader has fewer than 2,000 watched or starred
+  titles (a census that stops at that count; it reads the reader's own
+  progress rows until then, as the index has no watched column), the query
+  starts from those rows and sorts them: ten matches went from 5–16 ms to
+  0.05 ms, and 1,999 take about 1.5 ms. Other accounts' rows are not read.
+- With a search, the search's own plans are kept and each row is checked.
+  A first version also started from the reader's rows with a search, but
+  the follow-up review measured the per-row search at about 1.3 ms a row:
+  2.5 s just under the bound. That was removed. The slowest measured case
+  is now a broad search over 100,000 titles with ten matches (about 34 ms,
+  reading every title), with no step at the bound. Unwatched with nearly
+  everything watched also reads every title.
 - The default profile's queries are unchanged (0.06–0.33 ms).
 
 Notes:

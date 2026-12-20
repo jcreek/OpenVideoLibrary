@@ -5,7 +5,10 @@
 //! `--discovery`, only the discovery filters are profiled instead: newest
 //! first, unwatched and starred, with a third of the titles watched and one
 //! in five starred by the reader. With `--sparse` as well, only ten titles
-//! are watched and ten starred (five stars), the selective worst case.
+//! are watched and ten starred (five stars); with `--near`, 1999 of each,
+//! just under the bound where the plan starts from the reader's rows.
+//! Another account has progress on every title, so plans that read other
+//! accounts' rows show.
 use ovl_server::{api, auth::User};
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::json;
@@ -64,7 +67,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "INSERT OR IGNORE INTO users(id,name,password,admin) VALUES(1,'admin','x',1)",
             [],
         )?;
-        if std::env::args().any(|v| v == "--sparse") {
+        c.execute(
+            "INSERT OR IGNORE INTO users(id,name,password,admin) VALUES(3,'other','x',0)",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT 3,id,0,id%2,id FROM items",
+            [],
+        )?;
+        if std::env::args().any(|v| v == "--near") {
+            c.execute(
+                "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,id FROM items WHERE id%50=7 LIMIT 1999",
+                [viewer.id],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,5,id FROM items WHERE id%50=3 LIMIT 1999",
+                [viewer.id],
+            )?;
+        } else if std::env::args().any(|v| v == "--sparse") {
             c.execute(
                 "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,id FROM items WHERE id%(?/10)=7",
                 params![viewer.id, count],

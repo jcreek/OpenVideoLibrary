@@ -568,8 +568,8 @@ pub fn item_query(
     // Watched state and stars are checked on each row, keeping the library,
     // title and search plans below, unless the reader has few such titles:
     // then reading every title to find them costs more than sorting them,
-    // so the query starts from the reader's own rows instead. A bounded
-    // census tells the two apart, as for search.
+    // so the query starts from the reader's own rows instead. A census that
+    // stops at the bound tells the two apart, as for search.
     let few = |sql: &str, args: Vec<Sql>| -> Result<bool> {
         Ok(c.query_row(
             &format!("SELECT count(*)<{SELECTIVE} FROM ({sql} LIMIT {SELECTIVE})"),
@@ -577,18 +577,22 @@ pub fn item_query(
             |r| r.get::<_, bool>(0),
         )?)
     };
-    let selective = (watched == Some(true)
-        && few(
-            "SELECT 1 FROM progress WHERE user_id=? AND watched=1",
-            vec![u.id.into()],
-        )?)
-        || match stars {
-            Some(stars) => few(
-                "SELECT 1 FROM ovl_user_items WHERE user_id=? AND stars>=?",
-                vec![u.id.into(), stars.into()],
-            )?,
-            None => false,
-        };
+    // Not with a search: checking each of up to 2000 rows against it costs
+    // about a millisecond a row, far more than the search's own plans.
+    let searching = q.get("q").is_some_and(|v| !v.is_empty());
+    let selective = !searching
+        && ((watched == Some(true)
+            && few(
+                "SELECT 1 FROM progress WHERE user_id=? AND watched=1",
+                vec![u.id.into()],
+            )?)
+            || match stars {
+                Some(stars) => few(
+                    "SELECT 1 FROM ovl_user_items WHERE user_id=? AND stars>=?",
+                    vec![u.id.into(), stars.into()],
+                )?,
+                None => false,
+            });
     // Newest first has its own order.
     if !continuing
         && !favorites
@@ -724,14 +728,6 @@ pub fn item_query(
     } else {
         crate::search::Plan::Sparse
     };
-    // With few titles to check, matching each against the search beats
-    // reading every match (correlated search is only right here).
-    if selective {
-        sql = sql.replace(
-            "i.id IN(SELECT rowid FROM search WHERE search MATCH ?)",
-            "EXISTS(SELECT 1 FROM search WHERE search MATCH ? AND rowid=i.id)",
-        );
-    }
     if let crate::search::Plan::Cached(id) = plan {
         sql=sql.replace("i.id IN(SELECT rowid FROM search WHERE search MATCH ?)","EXISTS(SELECT 1 FROM ovl_query_cache.entries ce WHERE ce.query_id=? AND ce.item_id=i.id)");
         args[3] = id.into();
