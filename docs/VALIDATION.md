@@ -3154,7 +3154,12 @@ bundled SQLite, and not on the N100:
 - the reviewer measured the totals query over 100,000 rows across 30 days
   and 50 accounts: median 20.8 ms (19.8–22.6 ms over 20 runs). It holds the
   single database thread for that long, so it is cached for 60 seconds.
-  The N100 is likely several times slower.
+  The N100 is likely several times slower;
+- the repeat check on each start, over 100,000 rows: the reviewer measured
+  a full table scan at a median of 2.41 ms (1.88–4.14 ms over 30 runs)
+  without an index on `(user_id, last_seen)`, and 0.004 ms with it. The
+  index is in place. The check runs off the request path, on the database
+  thread.
 
 Tests:
 - `administrators_see_and_stop_sessions_and_history_is_bounded`:

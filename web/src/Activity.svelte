@@ -38,7 +38,7 @@ onDestroy(()=>{clearInterval(timer);generation++;});
 
 <section>
 <div class="heading"><h2>Activity</h2><button onclick={()=>guard(load)}>Refresh activity</button></div>
-{#if status}<p role="status">{status}</p>{/if}{#if stale}<p class="note">Activity could not be refreshed; showing the last answer.</p>{/if}
+{#if status}<p role="status">{status}</p>{/if}{#if stale}<p role="status" class="note">Activity could not be refreshed; showing the last answer.</p>{/if}
 {#if activity}
  <h3>Server sessions</h3>
  <p class="note">Sessions the server is converting or copying, and Live TV. Direct play sends the file as it is, without a session, so it is not listed here; it is counted in plays below.</p>
