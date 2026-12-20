@@ -1963,7 +1963,7 @@ test('an administrator records a programme from the guide and manages recordings
  try{
   await page.goto('/');await page.getByRole('button',{name:'Live TV',exact:true}).click();
   await page.locator('.card').filter({has:page.getByRole('heading',{name,exact:true})}).click();
-  await page.getByRole('button',{name:'Record Short programme',exact:true}).click();
+  await page.getByRole('button',{name:/^Record Short programme at /}).click();
   await expect(page.getByRole('status')).toContainText('Recording scheduled: Short programme');
   const recordings=page.locator('details.recordings');
   const row=recordings.locator('li').filter({hasText:'Short programme'});
@@ -1973,18 +1973,30 @@ test('an administrator records a programme from the guide and manages recordings
   await expect(row).toContainText('Recorded',{timeout:60000});
   const done=(await (await page.request.get('/api/v1/livetv/recordings')).json()).recordings.find((r:{title:string})=>r.title==='Short programme');
   expect(done.status).toBe('completed');expect(done.bytes).toBeGreaterThan(0);
-  await row.getByRole('button',{name:'Delete Short programme',exact:true}).click();
+  await row.getByRole('button',{name:/^Delete Short programme, /}).click();
   await expect(row).toHaveCount(0);
-  // A recording of the next hour can be cancelled before it is done with.
+  // The next hour, stopped early while it records: what was recorded stays.
   await page.locator('.card').filter({has:page.getByRole('heading',{name,exact:true})}).click();
   await page.getByRole('button',{name:'Record the next hour',exact:true}).click();
-  const hour=recordings.locator('li').filter({hasText:name});
-  await expect(hour.getByRole('button',{name:new RegExp(`^(Cancel|Stop recording) ${name}$`)})).toBeVisible();
-  await hour.getByRole('button',{name:new RegExp(`^(Cancel|Stop recording) ${name}$`)}).click();
   await page.getByRole('button',{name:'Stop live TV',exact:true}).click();
-  await expect(hour.getByRole('button',{name:`Delete ${name}`,exact:true})).toBeVisible({timeout:20000});
-  await hour.getByRole('button',{name:`Delete ${name}`,exact:true}).click();
+  const hour=recordings.locator('li').filter({hasText:name});
+  await expect(hour).toContainText('Recording now',{timeout:15000});
+  await page.waitForTimeout(2000);
+  await hour.getByRole('button',{name:new RegExp(`^Stop recording ${name}, `)}).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(hour).toContainText('stopped early',{timeout:20000});
+  await hour.getByRole('button',{name:new RegExp(`^Delete ${name}, `)}).click();
   await expect(hour).toHaveCount(0);
+  // A later recording is cancelled before it starts.
+  const later=Math.floor(Date.now()/1000)+3600;
+  const channelID=(await (await page.request.get('/api/v1/livetv/channels')).json()).find((c:{name:string})=>c.name===name).id;
+  expect((await page.request.post('/api/v1/livetv/recordings',{headers,data:{ChannelID:channelID,Start:later,Stop:later+600,Title:'Later show'}})).status()).toBe(201);
+  await page.reload();await page.getByRole('button',{name:'Live TV',exact:true}).click();
+  const laterRow=recordings.locator('li').filter({hasText:'Later show'});
+  await laterRow.getByRole('button',{name:/^Cancel Later show, /}).click();
+  await expect(laterRow).toContainText('Cancelled');
+  await laterRow.getByRole('button',{name:/^Delete Later show, /}).click();
+  await expect(laterRow).toHaveCount(0);
  }finally{
   source.close();
   const tuners=await (await page.request.get('/api/v1/livetv/tuners')).json();

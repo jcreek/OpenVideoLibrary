@@ -9,6 +9,14 @@
 //! against the free-space reserve before and during recording, and stopped
 //! when its owner loses Live TV. A recording cut short by a restart is kept
 //! as interrupted and continued in a new recording if its end is still ahead.
+//!
+//! The folder may itself be a library's folder, so recordings can be browsed
+//! and played: that is the one library folder the server writes to, and only
+//! because an administrator made it both. While recording, a file has a
+//! `.partial` suffix, which the scanner ignores; it is renamed when done. A
+//! marker file (`.ovl-recordings`) is created in the folder with its first
+//! recording; once recordings exist, a folder without it (an unmounted share,
+//! say) is treated as unavailable rather than recorded into or cleaned up.
 use crate::{
     App,
     auth::{self, User},
@@ -39,6 +47,20 @@ pub const MAX_AHEAD: i64 = 30 * 86400;
 pub const MAX_PENDING: i64 = 100;
 /// Recordings a list returns, newest first.
 const LIST_LIMIT: i64 = 500;
+/// Recordings of any status one account may have; finished ones count until
+/// deleted or expired.
+pub const MAX_PER_ACCOUNT: i64 = 1000;
+/// Bytes of a title kept in a file name.
+const NAME_BYTES: usize = 150;
+/// The marker that shows the configured folder is the one recorded into.
+pub const MARKER: &str = ".ovl-recordings";
+/// The suffix of a file being recorded.
+pub const PARTIAL: &str = ".partial";
+/// How long a filesystem check of the folder may take before it counts as
+/// unavailable (a hung network share).
+const FS_TIMEOUT: Duration = Duration::from_secs(10);
+/// Seconds after its end that a recording FFmpeg has not finished is ended.
+const END_GRACE: u64 = 30;
 /// Characters of a title kept.
 const TITLE_MAX: usize = 200;
 /// How often a running recording checks free space and its owner's access.
@@ -48,6 +70,7 @@ const CHECK_EVERY: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Reason {
     Stopped,
+    Ended,
     Full,
     Revoked,
 }
@@ -65,9 +88,6 @@ pub struct Dvr {
 }
 
 impl Dvr {
-    fn running(&self) -> usize {
-        self.active.lock().unwrap_or_else(|e| e.into_inner()).len()
-    }
     fn stop(&self, id: i64, reason: Reason) -> bool {
         let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
         let Some(entry) = active.get(&id) else {
@@ -80,23 +100,39 @@ impl Dvr {
     }
 }
 
+/// Runs blocking filesystem work off the executor, bounded by
+/// [`FS_TIMEOUT`]; a stalled share counts as unavailable.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    tokio::time::timeout(FS_TIMEOUT, tokio::task::spawn_blocking(f))
+        .await
+        .ok()?
+        .ok()
+}
+
 /// The configured recording folder, checked: it exists, is a folder, is
-/// separate from the data folder and does not lie inside a library's folder
-/// (a library may be the recording folder itself, to browse recordings).
+/// separate from the data folder, does not lie inside a library's folder
+/// (it may be one), and carries the marker once recordings exist.
 async fn destination(app: &Arc<App>) -> Result<PathBuf> {
     let Some(configured) = app.config.recordings.clone() else {
         return Err(Error::new(409, "recordings are not configured"));
     };
     let data = app.config.data.clone();
-    let roots: Vec<String> = app
+    let (roots, recorded): (Vec<String>, bool) = app
         .db
         .call(|c| {
-            Ok(c.prepare("SELECT path FROM libraries")?
+            let roots = c
+                .prepare("SELECT path FROM libraries")?
                 .query_map([], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?)
+                .collect::<rusqlite::Result<_>>()?;
+            let recorded = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM ovl_recordings WHERE file IS NOT NULL)",
+                [],
+                |r| r.get(0),
+            )?;
+            Ok((roots, recorded))
         })
         .await?;
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let unavailable = || Error::new(503, "recording folder unavailable");
         let dest = std::fs::canonicalize(&configured).map_err(|_| unavailable())?;
         if !std::fs::metadata(&dest)
@@ -114,6 +150,7 @@ async fn destination(app: &Arc<App>) -> Result<PathBuf> {
         }
         for root in roots {
             let root = PathBuf::from(root);
+            let root = std::fs::canonicalize(&root).unwrap_or(root);
             if dest.starts_with(&root) && dest != root {
                 return Err(Error::new(
                     409,
@@ -121,17 +158,52 @@ async fn destination(app: &Arc<App>) -> Result<PathBuf> {
                 ));
             }
         }
+        let marker = dest.join(MARKER);
+        match std::fs::symlink_metadata(&marker) {
+            Ok(meta) if meta.is_file() => {}
+            Ok(_) => return Err(unavailable()),
+            Err(_) if recorded => {
+                return Err(Error::new(
+                    503,
+                    "recording folder unavailable: its marker file is missing (is it mounted?)",
+                ));
+            }
+            Err(_) => {
+                use std::io::Write;
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&marker)
+                    .map_err(|_| unavailable())?;
+                let _ = file.write_all(b"OpenVideoLibrary recordings folder\n");
+            }
+        }
         Ok(dest)
     })
     .await
-    .map_err(|_| Error::new(500, "recording folder check failed"))?
+    .unwrap_or_else(|| Err(Error::new(503, "recording folder unavailable")))
+}
+
+/// The configured folder's canonical path, if it resolves; for refusing a
+/// library that would contain it.
+pub async fn configured_folder(app: &App) -> Option<PathBuf> {
+    let configured = app.config.recordings.clone()?;
+    blocking(move || std::fs::canonicalize(configured).ok())
+        .await
+        .flatten()
 }
 
 async fn free_space(dest: PathBuf) -> Option<u64> {
-    tokio::task::spawn_blocking(move || fs2::available_space(dest).ok())
+    blocking(move || fs2::available_space(dest).ok())
         .await
-        .ok()
         .flatten()
+}
+
+async fn size_of(path: PathBuf) -> i64 {
+    blocking(move || std::fs::symlink_metadata(path).map(|m| m.len() as i64).ok())
+        .await
+        .flatten()
+        .unwrap_or(0)
 }
 
 /// Removes a recording's file: a regular file directly in the folder, by
@@ -141,7 +213,11 @@ async fn remove_file(dest: &std::path::Path, name: &str) -> Result<()> {
         return Err(Error::new(500, "recording file name rejected"));
     }
     let path = dest.join(name);
-    match tokio::fs::symlink_metadata(&path).await {
+    let checked = path.clone();
+    let Some(found) = blocking(move || std::fs::symlink_metadata(checked)).await else {
+        return Err(Error::new(503, "recording folder unavailable"));
+    };
+    match found {
         Ok(meta) if meta.is_file() => Ok(tokio::fs::remove_file(&path).await?),
         Ok(_) => {
             tracing::warn!(
@@ -167,9 +243,15 @@ pub fn file_name(id: i64, title: &str, start: i64) -> String {
                 '_'
             }
         })
-        .take(80)
         .collect();
-    let clean = clean.trim();
+    let mut end = 0;
+    for (at, c) in clean.char_indices() {
+        if at + c.len_utf8() > NAME_BYTES {
+            break;
+        }
+        end = at + c.len_utf8();
+    }
+    let clean = clean[..end].trim();
     let when = humantime::format_rfc3339_seconds(
         std::time::UNIX_EPOCH + Duration::from_secs(start.max(0) as u64),
     )
@@ -267,8 +349,14 @@ pub async fn list(
 pub struct NewRecording {
     #[serde(rename = "ChannelID")]
     channel_id: i64,
-    start: i64,
-    stop: i64,
+    #[serde(default)]
+    start: Option<i64>,
+    #[serde(default)]
+    stop: Option<i64>,
+    /// Instead of Start and Stop: record from now for this long, so a
+    /// client's clock does not matter.
+    #[serde(default)]
+    seconds: Option<i64>,
     #[serde(default)]
     title: Option<String>,
 }
@@ -285,14 +373,23 @@ pub async fn create(
     // Unconfigured, unavailable or misplaced folders are reported at once.
     destination(&app).await?;
     let now = auth::now();
-    let start = b.start.max(now);
-    if b.stop <= start {
+    let (start, stop) = match (b.start, b.stop, b.seconds) {
+        (Some(start), Some(stop), None) => (start.max(now), stop),
+        (None, None, Some(seconds)) if seconds > 0 => (now, now.saturating_add(seconds)),
+        _ => {
+            return Err(Error::new(
+                400,
+                "give Start and Stop, or a positive Seconds alone",
+            ));
+        }
+    };
+    if stop <= start {
         return Err(Error::new(
             400,
             "a recording must end after it starts and in the future",
         ));
     }
-    if b.stop - start > MAX_DURATION {
+    if stop - start > MAX_DURATION {
         return Err(Error::new(400, "a recording may be at most 12 hours long"));
     }
     if start > now + MAX_AHEAD {
@@ -320,33 +417,40 @@ pub async fn create(
                 .query_row("SELECT name FROM ovl_channels WHERE id=?", [b.channel_id], |r| r.get(0))
                 .optional()?
                 .ok_or_else(|| Error::new(404, "channel not found"))?;
-            let pending: i64 = tx.query_row(
-                "SELECT count(*) FROM ovl_recordings WHERE user_id=? AND status='scheduled'",
+            let (pending, total): (i64, i64) = tx.query_row(
+                "SELECT count(*) FILTER (WHERE status='scheduled'),count(*) FROM ovl_recordings WHERE user_id=?",
                 [u.id],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )?;
             if pending >= MAX_PENDING {
                 return Err(Error::new(409, "too many scheduled recordings"));
             }
+            if total >= MAX_PER_ACCOUNT {
+                return Err(Error::new(
+                    409,
+                    "too many recordings; delete some first",
+                ));
+            }
             let busy: Vec<(i64, i64)> = tx
                 .prepare("SELECT start,stop FROM ovl_recordings WHERE status IN ('scheduled','recording') AND start<? AND stop>?")?
-                .query_map(params![b.stop, start], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map(params![stop, start], |r| Ok((r.get(0)?, r.get(1)?)))?
                 .collect::<rusqlite::Result<_>>()?;
-            if peak(&busy, start, b.stop) > max {
+            if peak(&busy, start, stop) > max {
                 return Err(Error::new(
                     409,
                     format!("{max} recordings are already scheduled at that time"),
                 ));
             }
             let title: String = title
-                .unwrap_or_else(|| channel.clone())
+                .or_else(|| Some(channel.trim().to_owned()).filter(|c| !c.is_empty()))
+                .unwrap_or_else(|| "Recording".to_owned())
                 .chars()
                 .take(TITLE_MAX)
                 .collect();
             let channel: String = channel.chars().take(200).collect();
             tx.execute(
                 "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,created) VALUES(?,?,?,?,?,?,'scheduled',?)",
-                params![u.id, b.channel_id, channel, title, start, b.stop, now],
+                params![u.id, b.channel_id, channel, title, start, stop, now],
             )?;
             let id = tx.last_insert_rowid();
             let created = tx.query_row(
@@ -379,7 +483,8 @@ async fn owned(app: &App, u: User, id: i64) -> Result<(String, Option<String>)> 
 }
 
 /// `POST /livetv/recordings/{id}/stop`: cancels a scheduled recording, or
-/// ends a running one early and keeps what was recorded.
+/// ends a running one early and keeps what was recorded (it finishes
+/// shortly after the answer).
 pub async fn stop(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -404,7 +509,7 @@ pub async fn stop(
             app.dvr.wake.notify_one();
             Ok(StatusCode::NO_CONTENT)
         }
-        "recording" if app.dvr.stop(id, Reason::Stopped) => Ok(StatusCode::ACCEPTED),
+        "recording" if app.dvr.stop(id, Reason::Stopped) => Ok(StatusCode::NO_CONTENT),
         _ => Err(Error::new(409, "the recording is not scheduled or running")),
     }
 }
@@ -480,10 +585,10 @@ pub fn start(app: Arc<App>) {
     });
 }
 
-/// Recordings a restart cut short become interrupted (their file kept); one
-/// whose end is still ahead continues in a new recording.
+/// Recordings a restart cut short become interrupted, their partial file
+/// renamed and kept (or removed when empty); one whose end is more than a
+/// minute ahead continues in a new recording.
 async fn recover(app: &Arc<App>) -> Result<()> {
-    let dest = destination(app).await.ok();
     let cut: Vec<(i64, Option<String>)> = app
         .db
         .call(|c| {
@@ -494,25 +599,26 @@ async fn recover(app: &Arc<App>) -> Result<()> {
             )
         })
         .await?;
-    let mut sizes = Vec::new();
+    if cut.is_empty() {
+        return Ok(());
+    }
+    let dest = destination(app).await.ok();
+    let mut results = Vec::new();
     for (id, file) in cut {
-        let bytes = match (&dest, file) {
-            (Some(dest), Some(file)) => tokio::fs::symlink_metadata(dest.join(file))
-                .await
-                .map(|m| m.len() as i64)
-                .unwrap_or(0),
-            _ => 0,
+        let (file, bytes) = match (&dest, file) {
+            (Some(dest), Some(file)) => settle(dest, &file).await,
+            (_, file) => (file, 0),
         };
-        sizes.push((id, bytes));
+        results.push((id, file, bytes));
     }
     let now = auth::now();
     app.db
         .call(move |c| {
             let tx = c.transaction()?;
-            for (id, bytes) in sizes {
+            for (id, file, bytes) in results {
                 tx.execute(
-                    "UPDATE ovl_recordings SET status='interrupted',bytes=?,error='interrupted by a restart' WHERE id=?",
-                    params![bytes, id],
+                    "UPDATE ovl_recordings SET status='interrupted',file=?,bytes=?,error='interrupted by a restart' WHERE id=?",
+                    params![file, bytes, id],
                 )?;
                 tx.execute(
                     "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,created)
@@ -526,6 +632,39 @@ async fn recover(app: &Arc<App>) -> Result<()> {
         .await
 }
 
+/// Finishes a recording's file: the partial file is renamed to its name
+/// when it has content, or removed when empty. Returns the name kept, if
+/// any, and its size.
+async fn settle(dest: &std::path::Path, name: &str) -> (Option<String>, i64) {
+    let partial = format!("{name}{PARTIAL}");
+    let bytes = size_of(dest.join(&partial)).await;
+    if bytes == 0 {
+        let _ = remove_file(dest, &partial).await;
+        // A file already renamed (a restart after the rename) is kept.
+        let done = size_of(dest.join(name)).await;
+        return if done > 0 {
+            (Some(name.to_owned()), done)
+        } else {
+            (None, 0)
+        };
+    }
+    let (from, to) = (dest.join(&partial), dest.join(name));
+    let renamed = blocking(move || {
+        // Never replace an existing file of that name.
+        if std::fs::symlink_metadata(&to).is_ok() {
+            return false;
+        }
+        std::fs::rename(from, to).is_ok()
+    })
+    .await
+    .unwrap_or(false);
+    if renamed {
+        (Some(name.to_owned()), bytes)
+    } else {
+        (Some(partial), bytes)
+    }
+}
+
 struct Due {
     id: i64,
     user: i64,
@@ -535,15 +674,16 @@ struct Due {
     stop: i64,
 }
 
-/// Fails missed recordings, starts due ones, and returns how long until the
-/// next one is due (at most a minute).
+/// Fails recordings whose end passed before they could start, starts due
+/// ones while there is room (others wait for a running one to end), and
+/// returns how long until the next one is due (at most a minute).
 async fn run_due(app: &Arc<App>) -> Result<Duration> {
     let now = auth::now();
     let (due, next): (Vec<Due>, Option<i64>) = app
         .db
         .call(move |c| {
             c.execute(
-                "UPDATE ovl_recordings SET status='failed',error='missed while the server was stopped or busy' WHERE status='scheduled' AND stop<=?",
+                "UPDATE ovl_recordings SET status='failed',error='not recorded: the server was stopped, or too many recordings were running' WHERE status='scheduled' AND stop<=?",
                 [now],
             )?;
             let due = c
@@ -573,16 +713,20 @@ async fn run_due(app: &Arc<App>) -> Result<Duration> {
             .await;
             continue;
         }
-        if app.dvr.running() >= app.config.max_recordings {
-            finish(
-                app,
-                id,
-                "failed",
-                Some("too many recordings at once".into()),
-                None,
-            )
-            .await;
-            continue;
+        let active = Active {
+            cancel: app.cancel.child_token(),
+            reason: Arc::new(Mutex::new(None)),
+        };
+        let (cancel, reason) = (active.cancel.clone(), active.reason.clone());
+        {
+            let mut running = app.dvr.active.lock().unwrap_or_else(|e| e.into_inner());
+            // Full: it waits, and a running recording's end wakes the
+            // scheduler. It fails only if its own end passes first.
+            if running.len() >= app.config.max_recordings {
+                break;
+            }
+            // Registered before it is claimed, so a stop in between finds it.
+            running.insert(id, active);
         }
         let claimed = app
             .db
@@ -592,20 +736,16 @@ async fn run_due(app: &Arc<App>) -> Result<Duration> {
                     [id],
                 )?)
             })
-            .await?;
-        if claimed == 0 {
+            .await;
+        if !matches!(claimed, Ok(1)) {
+            app.dvr
+                .active
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&id);
+            claimed?;
             continue;
         }
-        let active = Active {
-            cancel: app.cancel.child_token(),
-            reason: Arc::new(Mutex::new(None)),
-        };
-        let (cancel, reason) = (active.cancel.clone(), active.reason.clone());
-        app.dvr
-            .active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(id, active);
         let task = app.clone();
         app.tasks.spawn(async move {
             let app = task;
@@ -616,7 +756,14 @@ async fn run_due(app: &Arc<App>) -> Result<Duration> {
                 .unwrap_or_else(|e| e.into_inner())
                 .remove(&id);
             if let Some((status, error, file, bytes)) = outcome {
-                finish(&app, id, status, error, Some((file, bytes))).await;
+                let saved = finish(&app, id, status, error, Some((file.clone(), bytes))).await;
+                // Its record is gone (its owner was deleted): so is the file.
+                if saved == Some(0)
+                    && let Some(file) = file
+                    && let Ok(dest) = destination(&app).await
+                {
+                    let _ = remove_file(&dest, &file).await;
+                }
             }
             app.dvr.wake.notify_one();
         });
@@ -625,39 +772,52 @@ async fn run_due(app: &Arc<App>) -> Result<Duration> {
     Ok(Duration::from_secs(wait as u64))
 }
 
+/// Saves a recording's result, retrying a busy database. Returns the rows
+/// changed, or `None` when it could not be saved (recovery at the next start
+/// settles it).
 async fn finish(
     app: &Arc<App>,
     id: i64,
     status: &'static str,
     error: Option<String>,
     file: Option<(Option<String>, i64)>,
-) {
+) -> Option<usize> {
     let error = error.map(|e| e.chars().take(500).collect::<String>());
-    let result = app
-        .db
-        .call(move |c| {
-            match file {
-                Some((file, bytes)) => c.execute(
-                    "UPDATE ovl_recordings SET status=?,error=?,file=?,bytes=? WHERE id=?",
-                    params![status, error, file, bytes, id],
-                )?,
-                None => c.execute(
-                    "UPDATE ovl_recordings SET status=?,error=? WHERE id=?",
-                    params![status, error, id],
-                )?,
-            };
-            Ok(())
-        })
-        .await;
-    if let Err(error) = result {
-        tracing::warn!(%error, recording = id, "recording result not saved");
+    for attempt in 0..3 {
+        let (error, file) = (error.clone(), file.clone());
+        let result = app
+            .db
+            .call(move |c| {
+                Ok(match file {
+                    Some((file, bytes)) => c.execute(
+                        "UPDATE ovl_recordings SET status=?,error=?,file=?,bytes=? WHERE id=?",
+                        params![status, error, file, bytes, id],
+                    )?,
+                    None => c.execute(
+                        "UPDATE ovl_recordings SET status=?,error=? WHERE id=?",
+                        params![status, error, id],
+                    )?,
+                })
+            })
+            .await;
+        match result {
+            Ok(changed) => return Some(changed),
+            Err(error) => {
+                tracing::warn!(%error, recording = id, attempt, "recording result not saved");
+                if app.cancel.is_cancelled() {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_secs(1 << attempt)).await;
+            }
+        }
     }
+    None
 }
 
 type Outcome = Option<(&'static str, Option<String>, Option<String>, i64)>;
 
-/// Runs one recording. `None` when the server is stopping: the row stays
-/// `recording` for recovery at the next start.
+/// Runs one recording until its end by the clock. `None` when the server is
+/// stopping: the row stays `recording` for recovery at the next start.
 async fn record(
     app: &Arc<App>,
     due: &Due,
@@ -703,10 +863,10 @@ async fn record(
         return failed("the recording folder is full");
     }
     let name = file_name(due.id, &due.title, due.start);
-    let path = dest.join(&name);
+    let partial = format!("{name}{PARTIAL}");
     let created = {
-        let path = path.clone();
-        tokio::task::spawn_blocking(move || {
+        let path = dest.join(&partial);
+        blocking(move || {
             std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -715,7 +875,7 @@ async fn record(
         .await
     };
     let file = match created {
-        Ok(Ok(file)) => file,
+        Some(Ok(file)) => file,
         _ => return failed("the recording file could not be created"),
     };
     let id = due.id;
@@ -731,18 +891,23 @@ async fn record(
         .await
         .is_err()
     {
-        let _ = remove_file(&dest, &name).await;
+        let _ = remove_file(&dest, &partial).await;
         return failed("the recording could not be saved");
     }
     let remaining = (due.stop - auth::now()).max(1);
     let mut args = crate::playback::live_input_args(&url);
+    // One video and one audio track, as live playback takes: an HLS master
+    // playlist is otherwise downloaded in every variant at once. FFmpeg ends
+    // the recording at its length (and so writes out what it holds); a
+    // stream that stalls or jumps in time is ended by the clock, a little
+    // after its end, below.
     args.extend([
         "-t".to_owned(),
         remaining.to_string(),
         "-map".into(),
-        "0:v?".into(),
+        "0:v:0?".into(),
         "-map".into(),
-        "0:a?".into(),
+        "0:a:0?".into(),
         "-c".into(),
         "copy".into(),
         "-f".into(),
@@ -760,12 +925,17 @@ async fn record(
         vec![file],
     );
     tokio::pin!(process);
+    let end = tokio::time::Instant::now() + Duration::from_secs(remaining as u64 + END_GRACE);
     let mut tick = tokio::time::interval(CHECK_EVERY);
     tick.tick().await;
     let mut ticks = 0u32;
     let result = loop {
         tokio::select! {
             result = &mut process => break result,
+            _ = tokio::time::sleep_until(end), if !cancel.is_cancelled() => {
+                reason.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(Reason::Ended);
+                cancel.cancel();
+            }
             _ = tick.tick() => {
                 ticks += 1;
                 let mut why = None;
@@ -791,29 +961,27 @@ async fn record(
     if why.is_none() && app.cancel.is_cancelled() {
         return None;
     }
-    let bytes = tokio::fs::symlink_metadata(&path)
-        .await
-        .map(|m| m.len() as i64)
-        .unwrap_or(0);
-    let file = if bytes == 0 {
-        let _ = remove_file(&dest, &name).await;
-        None
-    } else {
-        Some(name)
-    };
+    let (file, bytes) = settle(&dest, &name).await;
     let (status, error) = match (why, result) {
+        (Some(Reason::Ended), _) => ("completed", None),
         (Some(Reason::Stopped), _) => ("completed", Some("stopped early".to_owned())),
         (Some(Reason::Full), _) => ("failed", Some("the recording folder is full".to_owned())),
         (Some(Reason::Revoked), _) => ("failed", Some("live TV access was removed".to_owned())),
         (None, Ok(_)) if auth::now() >= due.stop - 5 => ("completed", None),
-        (None, Ok(_)) => ("failed", Some("the stream ended early".to_owned())),
+        // A source sent faster than real time reaches the length early too,
+        // so the file is kept as recorded, with a note.
+        (None, Ok(_)) => (
+            "completed",
+            Some("the stream ended before the scheduled end".to_owned()),
+        ),
         (None, Err(e)) => ("failed", Some(format!("recording failed: {}", e.1))),
     };
     Some((status, error, file, bytes))
 }
 
 /// Deletes finished recordings, and their files, older than the configured
-/// retention.
+/// retention; one whose file cannot be removed is skipped, not retried
+/// before the rest.
 async fn retain(app: &Arc<App>) -> Result<()> {
     let Some(keep) = app.config.recording_keep else {
         return Ok(());
@@ -822,27 +990,34 @@ async fn retain(app: &Arc<App>) -> Result<()> {
         return Ok(());
     };
     let before = auth::now() - keep.as_secs() as i64;
-    let old: Vec<(i64, Option<String>)> = app
-        .db
-        .call(move |c| {
-            Ok(c.prepare("SELECT id,file FROM ovl_recordings WHERE status IN ('completed','failed','cancelled','interrupted') AND stop<? ORDER BY stop LIMIT 100")?
-                .query_map([before], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?)
-        })
-        .await?;
-    for (id, file) in old {
-        if let Some(file) = file
-            && let Err(error) = remove_file(&dest, &file).await
-        {
-            tracing::warn!(%error, recording = id, "old recording not removed");
-            continue;
-        }
-        app.db
+    let mut after = (i64::MIN, i64::MIN);
+    for _ in 0..10 {
+        let old: Vec<(i64, i64, Option<String>)> = app
+            .db
             .call(move |c| {
-                c.execute("DELETE FROM ovl_recordings WHERE id=?", [id])?;
-                Ok(())
+                Ok(c.prepare("SELECT id,stop,file FROM ovl_recordings WHERE status IN ('completed','failed','cancelled','interrupted') AND stop<? AND (stop,id)>(?,?) ORDER BY stop,id LIMIT 100")?
+                    .query_map(params![before, after.0, after.1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<rusqlite::Result<_>>()?)
             })
             .await?;
+        let Some(&(last, stop, _)) = old.last() else {
+            break;
+        };
+        after = (stop, last);
+        for (id, _, file) in old {
+            if let Some(file) = file
+                && let Err(error) = remove_file(&dest, &file).await
+            {
+                tracing::warn!(%error, recording = id, "old recording not removed");
+                continue;
+            }
+            app.db
+                .call(move |c| {
+                    c.execute("DELETE FROM ovl_recordings WHERE id=?", [id])?;
+                    Ok(())
+                })
+                .await?;
+        }
     }
     Ok(())
 }
@@ -870,6 +1045,9 @@ mod tests {
         );
         assert_eq!(file_name(8, "../..", 0), "_____ 1970-01-01-00-00 [8].ts");
         assert_eq!(file_name(9, "", 0), "Recording 1970-01-01-00-00 [9].ts");
-        assert!(file_name(1, &"x".repeat(500), 0).len() < 120);
+        assert!(file_name(1, &"x".repeat(500), 0).len() < 200);
+        // Long names in other scripts stay within a file name's 255 bytes.
+        let cjk = file_name(123_456, &"録".repeat(200), 1_800_000_000);
+        assert!(cjk.len() <= 200 && cjk.starts_with("録"), "{cjk}");
     }
 }

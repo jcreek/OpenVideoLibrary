@@ -14,9 +14,13 @@ let refresher:ReturnType<typeof setInterval>|undefined;
 const day=(t:number)=>new Date(t*1000).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
 const size=(b:number)=>b>=1<<30?(b/(1<<30)).toFixed(1)+' GB':(b/(1<<20)).toFixed(1)+' MB';
 const label:{[k:string]:string}={scheduled:'Scheduled',recording:'Recording now',completed:'Recorded',failed:'Failed',cancelled:'Cancelled',interrupted:'Interrupted'};
-async function loadRecordings(){const r:Recordings=await api('livetv/recordings');recordingOn=r.configured;maxRecordings=r.max_recordings;recordings=r.recordings;}
-async function record(channel:Channel,start:number,stop:number,title:string){
- const r:Recording=await api('livetv/recordings','POST',{ChannelID:channel.id,Start:start,Stop:stop,Title:title});
+// Only the latest list read applies, so a slow poll cannot undo an action.
+let listRead=0;
+async function loadRecordings(){const mine=++listRead;const r:Recordings=await api('livetv/recordings');if(mine!==listRead)return;recordingOn=r.configured;maxRecordings=r.max_recordings;recordings=r.recordings;}
+// Times come from the guide; "the next hour" is a length, so this device's
+// clock does not matter.
+async function record(channel:Channel,when:{Start:number,Stop:number}|{Seconds:number},title:string){
+ const r:Recording=await api('livetv/recordings','POST',{ChannelID:channel.id,...when,Title:title});
  await loadRecordings();status=`Recording scheduled: ${r.title}, ${day(r.start)}.`;
 }
 let video=$state<HTMLVideoElement>();
@@ -58,10 +62,10 @@ onMount(()=>{void guard(load);refresher=setInterval(()=>{if(recordings.some(r=>r
 </script>
 
 <section class="livetv">
-{#if current}<div class="player"><div class="heading"><h2>{current.number?current.number+' ':''}{current.name}</h2><button onclick={()=>guard(close)}>Stop live TV</button>{#if recordingOn}<button onclick={()=>{const c=current;if(c){const t=Math.floor(Date.now()/1000);void guard(()=>record(c,t,t+3600,c.name));}}}>Record the next hour</button>{/if}</div>
+{#if current}<div class="player"><div class="heading"><h2>{current.number?current.number+' ':''}{current.name}</h2><button onclick={()=>guard(close)}>Stop live TV</button>{#if recordingOn}<button onclick={()=>{const c=current;if(c)void guard(()=>record(c,{Seconds:3600},c.name));}}>Record the next hour</button>{/if}</div>
  <!-- svelte-ignore a11y_media_has_caption -->
  <video bind:this={video} controls playsinline></video>
- <h3>Guide</h3>{#if guide.length}<ol class="guide">{#each guide as p}<li><b>{time(p.start)}–{time(p.stop)}</b> {p.title}{#if recordingOn&&p.stop>Date.now()/1000} <button class="small" onclick={()=>{const c=current;if(c)void guard(()=>record(c,p.start,p.stop,p.title));}}>Record {p.title}</button>{/if}{#if p.description}<p>{p.description}</p>{/if}</li>{/each}</ol>{:else}<p class="empty">No guide for this channel.</p>{/if}
+ <h3>Guide</h3>{#if guide.length}<ol class="guide">{#each guide as p}<li><b>{time(p.start)}–{time(p.stop)}</b> {p.title}{#if recordingOn&&p.stop>Date.now()/1000} <button class="small" aria-label={`Record ${p.title} at ${time(p.start)}`} onclick={()=>{const c=current;if(c)void guard(()=>record(c,{Start:p.start,Stop:p.stop},p.title));}}>Record</button>{/if}{#if p.description}<p>{p.description}</p>{/if}</li>{/each}</ol>{:else}<p class="empty">No guide for this channel.</p>{/if}
 </div>{/if}
 {#if status}<p role="status">{status}</p>{/if}<div class="filters"><label>Live TV mode<select aria-label="Live TV mode" bind:value={mode}><option value="transcode">Convert (most compatible)</option><option value="remux">Copy video (H.264 channels only, less CPU)</option></select></label></div>
 {#if channels.length}<div class="grid">{#each channels as c}<button class="card" onclick={()=>guard(()=>watch(c))}><div class="poster channel">{#if c.logo&&!brokenLogos.includes(c.id)}<div class="mark"><img class="logo" src={'/api/v1/livetv/channels/'+c.id+'/logo'} alt="" loading="lazy" onerror={()=>{brokenLogos=[...brokenLogos,c.id];}}/>{#if c.number}<b class="number">{c.number}</b>{/if}</div>{:else}<b>{c.number||c.name.slice(0,2)}</b>{/if}<span>{c.group}</span></div><h2>{c.name}</h2><p>{c.now?`Now: ${c.now.title} (until ${time(c.now.stop)})`:'No guide information'}</p></button>{/each}</div>
@@ -69,9 +73,9 @@ onMount(()=>{void guard(load);refresher=setInterval(()=>{if(recordings.some(r=>r
 {#if recordingOn||recordings.length}<details class="recordings" open><summary>Recordings ({recordings.length})</summary>
  {#if !recordingOn}<p class="empty">No recording folder is configured, so nothing new is recorded.</p>{:else}<p class="note">Up to {maxRecordings} at once. Recordings are saved to the server's recording folder.</p>{/if}
  {#if recordings.length}<ul>{#each recordings as r (r.id)}<li><b>{r.title}</b> <span>{r.channel_name} · {day(r.start)}–{time(r.stop)}</span> <span class="state">{label[r.status]??r.status}{r.bytes?', '+size(r.bytes):''}{r.error?' ('+r.error+')':''}{admin?' · '+r.owner:''}</span>
-  {#if r.status==='scheduled'}<button onclick={()=>guard(async()=>{await api('livetv/recordings/'+r.id+'/stop','POST');await loadRecordings();})}>Cancel {r.title}</button>
-  {:else if r.status==='recording'}<button onclick={()=>guard(async()=>{await api('livetv/recordings/'+r.id+'/stop','POST');status=`Stopping ${r.title}…`;await loadRecordings();})}>Stop recording {r.title}</button>
-  {:else}<button onclick={()=>guard(async()=>{await api('livetv/recordings/'+r.id,'DELETE');await loadRecordings();})}>Delete {r.title}</button>{/if}</li>{/each}</ul>{:else}<p class="empty">No recordings yet. Use Record in a channel's guide.</p>{/if}
+  {#if r.status==='scheduled'}<button aria-label={`Cancel ${r.title}, ${day(r.start)}`} onclick={()=>guard(async()=>{await api('livetv/recordings/'+r.id+'/stop','POST');await loadRecordings();})}>Cancel</button>
+  {:else if r.status==='recording'}<button aria-label={`Stop recording ${r.title}, ${day(r.start)}`} onclick={()=>guard(async()=>{await api('livetv/recordings/'+r.id+'/stop','POST');status=`Stopping ${r.title}…`;await loadRecordings();})}>Stop</button>
+  {:else}<button aria-label={`Delete ${r.title}, ${day(r.start)}`} onclick={()=>guard(async()=>{await api('livetv/recordings/'+r.id,'DELETE');await loadRecordings();})}>Delete</button>{/if}</li>{/each}</ul>{:else}<p class="empty">No recordings yet. Use Record in a channel's guide.</p>{/if}
 </details>{/if}
 {#if admin}<details><summary>Manage Live TV</summary>
  <form onsubmit={(e)=>{e.preventDefault();guard(async()=>{const r=await api('livetv/tuners','POST',{Name:name,Playlist:playlist,Guide:guideSource||null});name='';playlist='';guideSource='';await load();status=`Tuner added: ${r.channels} channels, ${r.programmes} programmes.`;});}}>

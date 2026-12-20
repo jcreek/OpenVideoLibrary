@@ -225,6 +225,17 @@ async fn add_library(
     if !tokio::fs::metadata(&path).await?.is_dir() {
         return Err(Error::new(400, "library directory unavailable"));
     }
+    // Recordings are written into their folder: a library may be that
+    // folder, to browse recordings, but must not contain it.
+    if let Some(recordings) = crate::dvr::configured_folder(&app).await
+        && recordings.starts_with(&path)
+        && recordings != path
+    {
+        return Err(Error::new(
+            409,
+            "the library would contain the recording folder",
+        ));
+    }
     let out = app
         .db
         .call(move |c| {

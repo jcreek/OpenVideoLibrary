@@ -408,6 +408,16 @@
           },
           "403": {
             "description": "Insufficient access"
+          },
+          "409": {
+            "description": "Library exists, roots overlap, or the library would contain the recording folder",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "requestBody": {
@@ -3010,7 +3020,7 @@
         }
       },
       "post": {
-        "summary": "Schedule a recording of a channel. Written as an MPEG-TS stream copy into the configured recording folder, which must be separate from the data folder and not inside a library's folder. Recordings that overlap may number at most max_recordings at any moment.",
+        "summary": "Schedule a recording of a channel. Written as an MPEG-TS stream copy into the configured recording folder, which must be separate from the data folder and not inside a library's folder. Recordings that overlap may number at most max_recordings at any moment. The folder may itself be a library's folder (recordings are written with a .partial suffix until done); a library may not contain it. A marker file (.ovl-recordings) is written with the first recording; once recordings exist, a folder without it is unavailable.",
         "operationId": "post__livetv_recordings",
         "requestBody": {
           "required": true,
@@ -3034,7 +3044,7 @@
             }
           },
           "400": {
-            "description": "Invalid times, title or body",
+            "description": "Invalid times, title or body (Start with Stop, or Seconds alone)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3067,7 +3077,7 @@
             }
           },
           "409": {
-            "description": "Recording not configured, recording folder misplaced, too many recordings at that time, or 100 already waiting for this account",
+            "description": "Recording not configured, recording folder misplaced, too many recordings at that time, or 100 waiting or 1,000 in all for this account",
             "content": {
               "application/json": {
                 "schema": {
@@ -3077,7 +3087,7 @@
             }
           },
           "503": {
-            "description": "Recording folder unavailable, or database busy",
+            "description": "Recording folder unavailable or missing its marker, or database busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -3141,7 +3151,17 @@
             }
           },
           "503": {
-            "description": "Recording folder unavailable, or database busy",
+            "description": "Recording folder unavailable (including a folder missing its marker file once recordings exist), or database busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The file could not be removed",
             "content": {
               "application/json": {
                 "schema": {
@@ -3155,7 +3175,7 @@
     },
     "/api/v1/livetv/recordings/{id}/stop": {
       "post": {
-        "summary": "Cancel a scheduled recording (204), or end a running one early and keep what was recorded (202).",
+        "summary": "Cancel a scheduled recording, or end a running one early and keep what was recorded (it finishes shortly after the answer).",
         "operationId": "post__livetv_recordings_id_stop",
         "parameters": [
           {
@@ -3168,11 +3188,8 @@
           }
         ],
         "responses": {
-          "202": {
-            "description": "Stopping"
-          },
           "204": {
-            "description": "Cancelled"
+            "description": "Cancelled or stopping"
           },
           "401": {
             "description": "Authentication required"
@@ -3199,6 +3216,16 @@
           },
           "409": {
             "description": "Already finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database busy",
             "content": {
               "application/json": {
                 "schema": {
@@ -4439,7 +4466,7 @@
               "string",
               "null"
             ],
-            "description": "The file's name inside the recording folder."
+            "description": "The file's name inside the recording folder. While recording it is written with a .partial suffix, renamed when done."
           },
           "bytes": {
             "type": "integer"
@@ -4448,7 +4475,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "description": "Why it failed or stopped, or a note on a completed one (stopped early, or the stream ended before the scheduled end)."
           },
           "owner": {
             "type": "string",
@@ -4504,11 +4532,16 @@
           },
           "Start": {
             "type": "integer",
-            "description": "Unix seconds; a time in the past means now. At most 30 days ahead."
+            "description": "Unix seconds; a time in the past means now. At most 30 days ahead. Give with Stop, or give Seconds instead."
           },
           "Stop": {
             "type": "integer",
             "description": "Unix seconds, after Start and in the future; at most 12 hours after the start."
+          },
+          "Seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Instead of Start and Stop: record from now for this long (at most 12 hours), whatever the client's clock."
           },
           "Title": {
             "type": [
@@ -4519,9 +4552,7 @@
           }
         },
         "required": [
-          "ChannelID",
-          "Start",
-          "Stop"
+          "ChannelID"
         ],
         "additionalProperties": false
       },

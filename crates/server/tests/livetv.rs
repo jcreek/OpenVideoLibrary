@@ -1441,7 +1441,22 @@ async fn recordings_are_scheduled_within_their_limits_and_permissions() {
         Some(json!({"Name":"Media","Path":library,"Kind":"movie"})),
     )
     .await;
-    assert_eq!(status, 201, "{v}");
+    assert_eq!(
+        status, 409,
+        "a library may not contain the recording folder: {v}"
+    );
+    // One registered before recording was configured.
+    let registered = std::fs::canonicalize(&library).unwrap();
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO libraries(name,path,kind) VALUES('Media',?,'movie')",
+                [registered.to_string_lossy()],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
     let channel = news_channel(&router, &admin, root.path(), "http://127.0.0.1:9/news.ts").await;
     let (status, v) = request(
         &router,
@@ -1455,6 +1470,83 @@ async fn recordings_are_scheduled_within_their_limits_and_permissions() {
     assert!(
         v["error"].as_str().unwrap().contains("inside a library"),
         "{v}"
+    );
+    app.shutdown().await;
+
+    // The data folder and the recording folder must be apart, either way.
+    for inside_data in [true, false] {
+        let root = TempDir::new().unwrap();
+        let mut cfg = config(root.path());
+        if inside_data {
+            cfg.recordings = Some(cfg.data.join("recordings"));
+        } else {
+            cfg.recordings = Some(root.path().to_path_buf());
+        }
+        let (app, router, admin, _, _) = setup_with(cfg.clone()).await;
+        std::fs::create_dir_all(cfg.recordings.as_ref().unwrap()).unwrap();
+        let channel =
+            news_channel(&router, &admin, root.path(), "http://127.0.0.1:9/news.ts").await;
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/livetv/recordings",
+            Some(&admin),
+            Some(json!({"ChannelID":channel,"Seconds":60})),
+        )
+        .await;
+        assert_eq!(status, 409, "inside data {inside_data}: {v}");
+        assert!(v["error"].as_str().unwrap().contains("data folder"), "{v}");
+        app.shutdown().await;
+    }
+
+    // A folder reached through a link is used where it resolves, and a
+    // library that would contain it is refused (it may be one itself).
+    let root = TempDir::new().unwrap();
+    let real = root.path().join("media").join("dvr");
+    std::fs::create_dir_all(&real).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, root.path().join("dvr-link")).unwrap();
+    let mut cfg = config(root.path());
+    cfg.recordings = Some(if cfg!(unix) {
+        root.path().join("dvr-link")
+    } else {
+        real.clone()
+    });
+    let (app, router, admin, _, _) = setup_with(cfg).await;
+    let channel = news_channel(&router, &admin, root.path(), "http://127.0.0.1:9/news.ts").await;
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/recordings",
+        Some(&admin),
+        Some(json!({"ChannelID":channel,"Seconds":60})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    assert!(
+        real.join(".ovl-recordings").is_file(),
+        "the marker is written where the link leads"
+    );
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Media","Path":root.path().join("media"),"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 409, "{v}");
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Recordings","Path":real,"Kind":"tv"})),
+    )
+    .await;
+    assert_eq!(
+        status, 201,
+        "the recording folder itself may be a library: {v}"
     );
     app.shutdown().await;
 
@@ -1531,6 +1623,10 @@ async fn recordings_are_scheduled_within_their_limits_and_permissions() {
             400,
         ),
         (json!({"ChannelID":999_999,"Start":t,"Stop":t+60}), 404),
+        (json!({"ChannelID":channel,"Start":t}), 400),
+        (json!({"ChannelID":channel,"Seconds":0}), 400),
+        (json!({"ChannelID":channel,"Seconds":60,"Start":t}), 400),
+        (json!({"ChannelID":channel,"Seconds":12*3600+1}), 400),
     ] {
         assert_eq!(post(viewer.clone(), body.clone()).await.0, want, "{body}");
     }
@@ -1702,6 +1798,23 @@ async fn recordings_are_scheduled_within_their_limits_and_permissions() {
     )
     .await;
     assert_eq!(status, 409, "{v}");
+    // And at most 1,000 of any status, until some are deleted.
+    app.db
+        .call(move |c| {
+            c.execute("UPDATE ovl_recordings SET status='cancelled' WHERE user_id=?", [viewer_id])?;
+            for n in 0..900 {
+                c.execute(
+                    "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,created) VALUES(?,?,'News One','old',?,?,'completed',0)",
+                    rusqlite::params![viewer_id, channel, n * 100, n * 100 + 50],
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, v) = post(viewer.clone(), json!({"ChannelID":channel,"Seconds":60})).await;
+    assert_eq!(status, 409, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("delete some"), "{v}");
     // Losing Live TV loses the list.
     let (status, _) = request(
         &router,
@@ -1737,6 +1850,9 @@ async fn recordings_recover_after_a_restart_and_old_ones_are_removed_safely() {
     std::fs::write(dest.join("cut.ts"), b"12345").unwrap();
     std::fs::write(dest.join("old.ts"), b"old").unwrap();
     std::fs::write(dest.join("mine.ts"), b"mine").unwrap();
+    std::fs::write(dest.join(".ovl-recordings"), b"").unwrap();
+    std::fs::write(dest.join("part.ts.partial"), b"1234567").unwrap();
+    std::fs::write(dest.join("empty.ts.partial"), b"").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, dest.join("link.ts")).unwrap();
     let mut cfg = config(root.path());
@@ -1757,6 +1873,8 @@ async fn recordings_recover_after_a_restart_and_old_ones_are_removed_safely() {
                 ("Linked", t - 90_000, t - 86_400, "completed", Some("link.ts")),
                 ("Mine", t - 600, t - 60, "completed", Some("mine.ts")),
                 ("Ended", t - 900, t - 30, "recording", None),
+                ("Partial", t - 900, t - 20, "recording", Some("part.ts")),
+                ("Empty", t - 900, t - 20, "recording", Some("empty.ts")),
             ] {
                 c.execute(
                     "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,created) VALUES(1,424242,'Gone',?,?,?,?,?,0)",
@@ -1764,6 +1882,14 @@ async fn recordings_recover_after_a_restart_and_old_ones_are_removed_safely() {
                 )?;
                 ids.push(c.last_insert_rowid());
             }
+            // A channel whose address is not a network stream is refused
+            // when its recording starts.
+            c.execute("INSERT INTO ovl_tuners(id,name,playlist) VALUES(77,'Odd','/nowhere.m3u')", [])?;
+            c.execute("INSERT INTO ovl_channels(id,tuner_id,position,guide_id,name,number,logo,grp,url) VALUES(7700,77,0,'','Odd','','','','file:///etc/hosts')", [])?;
+            c.execute(
+                "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,created) VALUES(1,7700,'Odd','Local file',?,?,'scheduled',0)",
+                rusqlite::params![t - 5, t + 600],
+            )?;
             Ok(ids)
         })
         .await
@@ -1793,7 +1919,7 @@ async fn recordings_recover_after_a_restart_and_old_ones_are_removed_safely() {
             && recordings
                 .iter()
                 .any(|r| r["title"] == "Cut short (continued)")
-            && recordings.len() == 5
+            && recordings.len() == 8
         {
             break recordings;
         }
@@ -1835,6 +1961,21 @@ async fn recordings_recover_after_a_restart_and_old_ones_are_removed_safely() {
         by("Ended")["status"],
         "interrupted",
         "no continuation once its end has passed"
+    );
+    // A partial file is renamed and kept; an empty one is removed.
+    let part = by("Partial");
+    assert_eq!(
+        (part["file"].as_str(), part["bytes"].as_i64()),
+        (Some("part.ts"), Some(7))
+    );
+    assert!(dest.join("part.ts").is_file() && !dest.join("part.ts.partial").exists());
+    assert_eq!(by("Empty")["file"], Value::Null);
+    assert!(!dest.join("empty.ts.partial").exists());
+    let odd = by("Local file");
+    assert_eq!(odd["status"], "failed");
+    assert!(
+        odd["error"].as_str().unwrap().contains("not allowed"),
+        "{odd}"
     );
     // Retention removed the old recording and its file, and the old record
     // whose file is a link: the link's target is untouched.
@@ -1936,7 +2077,9 @@ async fn a_recording_copies_the_channel_and_stops_on_request() {
     std::fs::create_dir_all(&dest).unwrap();
     let mut cfg = config(root.path());
     cfg.recordings = Some(dest.clone());
-    let (app, router, admin, _, _) = setup_with(cfg).await;
+    // One at a time, so back-to-back recordings hand the slot over.
+    cfg.max_recordings = 1;
+    let (app, router, admin, viewer, viewer_id) = setup_with(cfg).await;
     let channel = news_channel(&router, &admin, root.path(), &url).await;
     app.background();
     let recording = |id: i64| {
@@ -1995,6 +2138,37 @@ async fn a_recording_copies_the_channel_and_stops_on_request() {
     let bytes = std::fs::read(&file).unwrap();
     assert!(!bytes.is_empty() && bytes[0] == 0x47, "an MPEG-TS file");
     assert_eq!(short["bytes"].as_u64(), Some(bytes.len() as u64));
+    assert!(
+        !dest
+            .join(format!("{}.partial", short["file"].as_str().unwrap()))
+            .exists()
+    );
+    // Back to back with one slot: the second starts as the first ends.
+    let t = now() + 2;
+    let mut pair = Vec::new();
+    for (title, start) in [("First", t), ("Second", t + 4)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/livetv/recordings",
+            Some(&admin),
+            Some(json!({"ChannelID":channel,"Start":start,"Stop":start+4,"Title":title})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        pair.push(v["id"].as_i64().unwrap());
+    }
+    for id in pair {
+        let done = wait(id, |r| {
+            r["status"] != "scheduled" && r["status"] != "recording"
+        })
+        .await;
+        assert_eq!(
+            (done["status"].as_str(), done["error"].as_str()),
+            (Some("completed"), None),
+            "{done}"
+        );
+    }
     // A long one stops early on request and keeps what it recorded.
     let t = now();
     let (_, v) = request(
@@ -2010,7 +2184,8 @@ async fn a_recording_copies_the_channel_and_stops_on_request() {
         r["status"] == "recording" && r["file"].is_string()
     })
     .await;
-    let file = dest.join(running["file"].as_str().unwrap());
+    // Written under a temporary name, which the scanner ignores.
+    let file = dest.join(format!("{}.partial", running["file"].as_str().unwrap()));
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0) == 0 {
         assert!(std::time::Instant::now() < deadline);
@@ -2039,7 +2214,7 @@ async fn a_recording_copies_the_channel_and_stops_on_request() {
         )
         .await
         .0,
-        202
+        204
     );
     let stopped = wait(long, |r| r["status"] != "recording").await;
     assert_eq!(
@@ -2048,6 +2223,46 @@ async fn a_recording_copies_the_channel_and_stops_on_request() {
         "{stopped}"
     );
     assert!(stopped["bytes"].as_i64().unwrap() > 0);
+    // A viewer who loses Live TV mid-recording loses the recording too,
+    // keeping what was recorded.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/livetv"),
+        Some(&admin),
+        Some(json!({"Allowed":true})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/recordings",
+        Some(&viewer),
+        Some(json!({"ChannelID":channel,"Seconds":600,"Title":"Viewer"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let theirs = v["id"].as_i64().unwrap();
+    wait(theirs, |r| {
+        r["status"] == "recording" && r["file"].is_string()
+    })
+    .await;
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/livetv"),
+        Some(&admin),
+        Some(json!({"Allowed":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let revoked = wait(theirs, |r| r["status"] != "recording").await;
+    assert_eq!(
+        (revoked["status"].as_str(), revoked["error"].as_str()),
+        (Some("failed"), Some("live TV access was removed")),
+        "{revoked}"
+    );
     // Shutting down mid-recording ends FFmpeg and leaves the record for
     // recovery.
     let t = now();
@@ -2075,4 +2290,71 @@ async fn a_recording_copies_the_channel_and_stops_on_request() {
         )
         .unwrap();
     assert_eq!(status, "recording");
+}
+
+#[tokio::test]
+async fn a_recording_folder_without_its_marker_is_left_alone() {
+    // As an unmounted share leaves its mount point: an empty folder.
+    let root = TempDir::new().unwrap();
+    let dest = root.path().join("recordings");
+    std::fs::create_dir_all(&dest).unwrap();
+    let mut cfg = config(root.path());
+    cfg.recordings = Some(dest.clone());
+    cfg.recording_keep = Some(Duration::from_secs(3600));
+    let (app, router, admin, _, _) = setup_with(cfg).await;
+    let channel = news_channel(&router, &admin, root.path(), "http://127.0.0.1:9/news.ts").await;
+    let t = now();
+    let id: i64 = app
+        .db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,created) VALUES(1,?,'News One','On the share',?,?,'completed','share.ts',0)",
+                rusqlite::params![channel, t - 90_000, t - 86_400],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+        .await
+        .unwrap();
+    app.background();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/recordings",
+        Some(&admin),
+        Some(json!({"ChannelID":channel,"Seconds":60})),
+    )
+    .await;
+    assert_eq!(status, 503, "{v}");
+    assert!(v["error"].as_str().unwrap().contains("marker"), "{v}");
+    assert_eq!(
+        request(
+            &router,
+            "DELETE",
+            &format!("/api/v1/livetv/recordings/{id}"),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        503
+    );
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (_, list) = request(
+        &router,
+        "GET",
+        "/api/v1/livetv/recordings",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(
+        list["recordings"].as_array().unwrap().len(),
+        1,
+        "retention keeps the record too"
+    );
+    assert!(
+        !dest.join(".ovl-recordings").exists(),
+        "and nothing is written there"
+    );
+    app.shutdown().await;
 }
