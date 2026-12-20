@@ -98,7 +98,7 @@ let userDataReady=false,userDataBusy=false,userDataSeq=0;
 // One change at a time; a failure shows the server's values again.
 function setUserData(change:{Favorite?:boolean,Stars?:number|null}){
  const item=selected;if(!item||userDataBusy)return;userDataBusy=true;const token=++userDataSeq;
- const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);}};
+ const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);userDataReady=true;}};
  void guard(async()=>{try{show(await api('items/'+item.id+'/user-data','PUT',change));}catch(e){await api('items/'+item.id+'/user-data').then(show,()=>{});throw e;}finally{if(token===userDataSeq)userDataBusy=false;}});
 }
 async function retryLoad(){await refresh();loadFailed=false;ready=true;}
@@ -209,7 +209,9 @@ async function open(item:Item,fromQueue=false){
  const generation=++playerGeneration;if(!fromQueue)playingQueue=null;
  const saving=save().catch(saveFailed),cleanup=stopPlayer();
  selected={...item};info=null;lyrics=null;lyricPosition=0;busy=true;audio=0;subtitle='off';editTitle=item.title;editOverview=item.overview;savedRating=editRating=item.official_rating_source==='manual'?item.official_rating??'':'';nfoRating=item.official_rating_source==='nfo'?item.official_rating??'':'';tmdbID='';favorite=false;stars='';userDataReady=false;userDataBusy=false;
- {const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id&&!userDataBusy){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);userDataReady=true;}};
+ // A read only applies if no change has been sent since it was issued: an
+ // older read finishing after a save must not undo it.
+ {const issued=userDataSeq;const show=(d:{favorite:boolean,stars:number|null})=>{if(selected?.id===item.id&&!userDataBusy&&userDataSeq===issued){favorite=d.favorite;stars=d.stars===null?'':String(d.stars);userDataReady=true;}};
  // One retry after a transient failure; a hidden item (404) stays disabled.
  api('items/'+item.id+'/user-data').then(show,(e)=>{if(e instanceof ApiError&&e.status===404)return;setTimeout(()=>{if(selected?.id===item.id)api('items/'+item.id+'/user-data').then(show,()=>{});},1000);});}
  try{
