@@ -845,7 +845,7 @@ pub const GENRES_SQL: &str = "WITH RECURSIVE names(genre,n) AS (
         SELECT (SELECT genre FROM ovl_item_genres ORDER BY genre LIMIT 1),0
         UNION ALL
         SELECT (SELECT genre FROM ovl_item_genres WHERE genre>names.genre ORDER BY genre LIMIT 1),n+1
-        FROM names WHERE names.genre IS NOT NULL AND n<20000
+        FROM names WHERE names.genre IS NOT NULL AND n<19999
     )
     SELECT shown FROM (
         SELECT (SELECT g.genre FROM ovl_item_genres g JOIN media_files f ON f.item_id=g.item_id
@@ -855,6 +855,50 @@ pub const GENRES_SQL: &str = "WITH RECURSIVE names(genre,n) AS (
             LIMIT 1) AS shown
         FROM names WHERE names.genre IS NOT NULL
     ) WHERE shown IS NOT NULL LIMIT 500";
+/// Files a reader may open (?1 library or NULL, ?2 administrator, ?3 user),
+/// counted up to [`GENRE_TITLES`].
+/// The libraries are listed once, so only their files are read.
+pub const GENRE_CENSUS_SQL: &str = "SELECT count(*) FROM (SELECT 1 FROM media_files f
+    WHERE f.library_id IN(SELECT l.id FROM libraries l WHERE (?1 IS NULL OR l.id=?1)
+        AND (?2 OR l.id IN(SELECT a.library_id FROM access a WHERE a.user_id=?3)))
+    LIMIT 5000)";
+/// Below this many files a reader may open, the genre list starts from
+/// those titles' own genres instead of walking every name.
+pub const GENRE_TITLES: i64 = 5000;
+/// The genres of the titles a reader may see, read from those titles (for
+/// a small library or few grants), with the parameters of [`GENRES_SQL`].
+/// The parental check is on the file's title, so it runs once a title.
+pub const GENRES_BY_TITLE_SQL: &str = "SELECT g.genre FROM media_files f JOIN ovl_item_genres g ON g.item_id=f.item_id
+    WHERE f.library_id IN(SELECT l.id FROM libraries l WHERE (?1 IS NULL OR l.id=?1)
+        AND (?2 OR l.id IN(SELECT a.library_id FROM access a WHERE a.user_id=?3)))
+    AND (?4>=1000 OR coalesce((SELECT coalesce(r.age,?5) FROM ovl_item_ratings r WHERE r.item_id=f.item_id),?6)<=?7)
+    GROUP BY g.genre ORDER BY g.genre LIMIT 500";
+/// The genre names a reader may see, and which plan found them ("titles"
+/// or "names"). Walking every name costs a read of each name's rows when
+/// none is visible, so readers who can open few files start from those.
+pub fn genre_names(
+    c: &rusqlite::Connection,
+    u: User,
+    library: Option<i64>,
+) -> rusqlite::Result<(Vec<String>, &'static str)> {
+    let files: i64 = c.query_row(GENRE_CENSUS_SQL, params![library, u.admin, u.id], |r| {
+        r.get(0)
+    })?;
+    let (sql, plan) = if files < GENRE_TITLES {
+        (GENRES_BY_TITLE_SQL, "titles")
+    } else {
+        (GENRES_SQL, "names")
+    };
+    let [limit, unknown, unrated, _] = u.rating_args();
+    let names = c
+        .prepare_cached(sql)?
+        .query_map(
+            params![library, u.admin, u.id, limit, unknown, unrated, limit],
+            |r| r.get::<_, String>(0),
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((names, plan))
+}
 /// `GET /genres`: the genres of the titles the reader may see, optionally
 /// in one library.
 async fn genres(
@@ -872,15 +916,10 @@ async fn genres(
     Ok(Json(
         app.db
             .call(move |c| {
-                let [limit, unknown, unrated, _] = u.rating_args();
-                let mut s = c.prepare_cached(GENRES_SQL)?;
-                let out = s
-                    .query_map(
-                        params![library, u.admin, u.id, limit, unknown, unrated, limit],
-                        |r| Ok(json!({"genre": r.get::<_, String>(0)?})),
-                    )?
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                Ok(Value::Array(out))
+                let (names, _) = genre_names(c, u, library)?;
+                Ok(Value::Array(
+                    names.into_iter().map(|g| json!({ "genre": g })).collect(),
+                ))
             })
             .await?,
     ))

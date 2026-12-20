@@ -12159,3 +12159,98 @@ async fn a_music_nfo_removed_clears_its_genres() {
     assert_eq!(years().await, 0);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn both_genre_list_plans_name_the_same_visible_genres() {
+    let root = TempDir::new().unwrap();
+    let (app, _router, _admin) = setup(&root).await;
+    // Library 1: 5,000 files, past the bound where the list walks names.
+    // Library 2: not granted. Some titles in library 1 are rated R.
+    let (titles, names) = app
+        .db
+        .call(|c| {
+            let tx = c.transaction()?;
+            tx.execute("INSERT INTO libraries(id,name,path,kind) VALUES(1,'Big','/big','movie'),(2,'Other','/other','movie')", [])?;
+            tx.execute("INSERT OR IGNORE INTO users(id,name,password,admin) VALUES(7,'reader','x',0),(8,'none','x',0)", [])?;
+            tx.execute("INSERT INTO access(user_id,library_id) VALUES(7,1)", [])?;
+            tx.execute("INSERT INTO ovl_parental(user_id,max_age,block_unrated) VALUES(7,13,0)", [])?;
+            for n in 0..5100i64 {
+                let library = if n < 5000 { 1 } else { 2 };
+                tx.execute("INSERT INTO items(title) VALUES(?)", [format!("T{n}")])?;
+                let item = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,0,0)",
+                    rusqlite::params![item, library, format!("/x/{n}.mkv")],
+                )?;
+                // Common genres; "Secret" only in library 2; "Adult" only
+                // on rated titles; "Mixed" on both; spellings differ.
+                let genre = match n {
+                    n if n >= 5000 => "Secret",
+                    n if n % 100 == 1 => "Adult",
+                    n if n % 100 == 2 => "MIXED",
+                    n if n % 100 == 3 => "mixed",
+                    n => ["Drama", "comedy", "Action"][(n % 3) as usize],
+                };
+                tx.execute("INSERT INTO ovl_item_genres(item_id,genre) VALUES(?,?)", rusqlite::params![item, genre])?;
+                if n % 100 == 1 || n % 100 == 2 {
+                    tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')", [item])?;
+                }
+            }
+            tx.commit()?;
+            let reader = |id| {
+                c.query_row(
+                    "SELECT id,admin FROM users WHERE id=?",
+                    [id],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+                )
+            };
+            let mut titles = vec![];
+            let mut names = vec![];
+            for (id, limit, library) in [(7, Some(13), None), (7, Some(13), Some(1)), (7, Some(13), Some(2)), (8, None, None), (1, None, None), (1, None, Some(2))] {
+                let (id, admin) = reader(id).unwrap_or((id, id == 1));
+                let user = ovl_server::auth::User::new(id, admin || id == 1, limit, false);
+                let (found, plan) = ovl_server::api::genre_names(c, user, library)?;
+                let [l, unknown, unrated, _] = user.rating_args();
+                let by_title: Vec<String> = c
+                    .prepare(ovl_server::api::GENRES_BY_TITLE_SQL)?
+                    .query_map(rusqlite::params![library, user.admin, user.id, l, unknown, unrated, l], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let by_name: Vec<String> = c
+                    .prepare(ovl_server::api::GENRES_SQL)?
+                    .query_map(rusqlite::params![library, user.admin, user.id, l, unknown, unrated, l], |r| r.get(0))?
+                    .collect::<rusqlite::Result<_>>()?;
+                let fold = |v: &[String]| v.iter().map(|g| g.to_ascii_lowercase()).collect::<Vec<_>>();
+                assert_eq!(fold(&by_title), fold(&by_name), "{id} {library:?}");
+                assert_eq!(fold(&found), fold(&by_name), "{id} {library:?}");
+                titles.push((id, library, plan, fold(&found)));
+                // The reader's "Mixed" is the visible (unrated) spelling.
+                if id == 7 && library != Some(2) {
+                    assert!(by_title.contains(&"mixed".to_owned()) && by_name.contains(&"mixed".to_owned()), "{by_title:?} {by_name:?}");
+                }
+                names.push(plan);
+            }
+            Ok((titles, names))
+        })
+        .await
+        .unwrap();
+    let expect = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(
+        titles[0].3,
+        expect(&["action", "comedy", "drama", "mixed"]),
+        "{titles:?}"
+    );
+    assert_eq!(titles[1].3, titles[0].3);
+    assert!(titles[2].3.is_empty(), "{titles:?}");
+    assert!(titles[3].3.is_empty(), "{titles:?}");
+    assert_eq!(
+        titles[4].3,
+        expect(&["action", "adult", "comedy", "drama", "mixed", "secret"])
+    );
+    assert_eq!(titles[5].3, expect(&["secret"]));
+    // Large reach walks names; a small or no grant reads titles.
+    assert_eq!(
+        names,
+        ["names", "names", "titles", "titles", "names", "titles"]
+    );
+    app.shutdown().await;
+}

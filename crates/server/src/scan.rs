@@ -61,7 +61,7 @@ fn file_year(stem: &str) -> Option<i64> {
 /// formatting (zero-width, direction overrides, byte-order marks).
 fn hidden(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        || matches!(c, '\u{ad}' | '\u{34f}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{206f}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff9}'..='\u{fffb}' | '\u{e0000}'..='\u{e007f}')
 }
 fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
     use quick_xml::{Reader, events::Event};
@@ -505,7 +505,6 @@ pub(crate) async fn library(
             app.db.call(move|c|{
                 let tx=c.transaction()?;
                 let known=tx.query_row("SELECT item_id,mtime,size FROM media_files WHERE path=?",[&f.path],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).optional()?;
-                let new=known.is_none();
                 let item=if let Some((item,mtime,size))=known{if mtime!=f.mtime||size!=f.size{tx.execute("UPDATE media_files SET mtime=?,size=? WHERE path=?",params![f.mtime,f.size,f.path])?;}item}
                 else {tx.execute("INSERT INTO items(title,series,season,episode,overview) VALUES(?,?,?,?,?)",params![f.title,f.series,f.season,f.episode,f.overview])?;let item=tx.last_insert_rowid();tx.execute("INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,?,?)",params![item,id,f.path,f.mtime,f.size])?;item};
                 // The NFO's rating follows the NFO; a manual rating is kept.
@@ -538,8 +537,9 @@ pub(crate) async fn library(
                             for genre in genres { tx.execute("INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)",params![item,genre])?; }
                         }
                     }
-                    // A new title with an unreadable NFO still has its name's year.
-                    Details::Keep(Some(year)) if new => { tx.execute("INSERT OR IGNORE INTO ovl_item_details(item_id,year) VALUES(?,?)",params![item,year])?; }
+                    // A title with no stored year and an unreadable NFO still
+                    // gets its name's year.
+                    Details::Keep(Some(year)) => { tx.execute("INSERT OR IGNORE INTO ovl_item_details(item_id,year) VALUES(?,?)",params![item,year])?; }
                     Details::Keep(_) => {}
                 }
                 match probe {

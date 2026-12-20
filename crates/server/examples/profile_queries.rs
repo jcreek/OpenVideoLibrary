@@ -161,37 +161,54 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             )?;
         }
         c.execute_batch("ANALYZE")?;
-        for library in [None, Some(1)] {
-            let mut timings = vec![];
-            let mut rows = 0;
-            for _ in 0..7 {
-                let [limit, unknown, unrated, _] = viewer.rating_args();
-                let start = Instant::now();
-                rows = c
-                    .prepare(api::GENRES_SQL)?
-                    .query_map(
-                        params![
-                            library,
-                            viewer.admin,
-                            viewer.id,
-                            limit,
-                            unknown,
-                            unrated,
-                            limit
-                        ],
-                        |r| r.get::<_, String>(0),
-                    )?
-                    .collect::<Result<Vec<_>, _>>()?
-                    .len();
-                timings.push(start.elapsed().as_secs_f64() * 1000.0);
+        // The Elsewhere titles get the same pool genres; a fourth account
+        // may open only that small library.
+        for k in 1..=extra {
+            c.execute(
+                "INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) SELECT id,'Genre '||((id*7+?*31)%300) FROM items WHERE id>?",
+                params![k, count],
+            )?;
+        }
+        c.execute(
+            "INSERT INTO users(id,name,password,admin) VALUES(4,'small','x',0)",
+            [],
+        )?;
+        c.execute("INSERT INTO access(user_id,library_id) VALUES(4,2)", [])?;
+        let small = User::new(4, false, None, false);
+        for (who, user, library) in [
+            ("viewer", viewer, None),
+            ("viewer", viewer, Some(1)),
+            ("viewer", viewer, Some(2)),
+            ("small-library reader", small, None),
+        ] {
+            // The chosen plan, and the name walk alone for comparison.
+            for forced in [false, true] {
+                let mut timings = vec![];
+                let mut rows = 0;
+                let mut chosen = "names";
+                for _ in 0..7 {
+                    let start = Instant::now();
+                    if forced {
+                        let [limit, unknown, unrated, _] = user.rating_args();
+                        rows = c
+                            .prepare_cached(api::GENRES_SQL)?
+                            .query_map(
+                                params![
+                                    library, user.admin, user.id, limit, unknown, unrated, limit
+                                ],
+                                |r| r.get::<_, String>(0),
+                            )?
+                            .collect::<Result<Vec<_>, _>>()?
+                            .len();
+                    } else {
+                        let (names, plan) = api::genre_names(&c, user, library)?;
+                        rows = names.len();
+                        chosen = plan;
+                    }
+                    timings.push(start.elapsed().as_secs_f64() * 1000.0);
+                }
+                results.push(json!({"variant":if forced {"genre-list-names-only"} else {"genre-list"},"reader":who,"library":library,"plan":chosen,"milliseconds":timings,"rows":rows}));
             }
-            let plan = c
-                .prepare(&format!("EXPLAIN QUERY PLAN {}", api::GENRES_SQL))?
-                .query_map(params![library, viewer.admin, viewer.id, 0, 0, 0, 0], |r| {
-                    r.get::<_, String>(3)
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            results.push(json!({"variant":"genre-list","library":library,"plan":plan,"milliseconds":timings,"rows":rows}));
         }
         for filters in [
             vec![("sort", "added")],

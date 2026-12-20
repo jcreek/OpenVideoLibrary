@@ -3894,11 +3894,12 @@ element count, so an `<actor>`'s or a set's nested elements do not:
 - Genres: each `<genre>`, also split at `/`, `|` and `;`, with whitespace
   collapsed. Duplicates are dropped ignoring ASCII case (as the stored
   column compares them). Each genre is at most 64 characters, with no
-  control or invisible formatting characters. A value holding markup is
+  control characters or the invisible formatting characters listed in
+  `scan::hidden`. A value holding markup is
   dropped. A title keeps at most 20.
 - An NFO that cannot be read or parsed (for example not UTF-8, a symlink,
-  over 1 MiB, or cut short) keeps what is stored, like the rating. A new
-  title still gets its file name's year. A title with no NFO has no genres
+  over 1 MiB, or cut short) keeps what is stored, like the rating. A title
+  with no stored year still gets its file name's year. A title with no NFO has no genres
   and keeps only its file name's year (none for music).
 - They are written only when they change: genres are compared as exact sets.
   The write happens in the same transaction as the file's other updates.
@@ -3924,8 +3925,8 @@ see has:
 - no counts: counting read every genre row of every title, 58–110 ms at three
   genres a title and 350–660 ms at twenty, as the review found.
 
-The web library view adds a Genre choice (for the chosen library) and From/To
-year boxes, and shows the year on film cards. "Save as smart collection"
+The web library view adds a Genre choice (for the chosen library; a chosen
+genre the new library lacks is dropped) and From/To year boxes, and shows the year on film cards. "Save as smart collection"
 keeps them. Rolling back to an earlier build makes a smart collection saved
 with these fields unreadable (500 for that list only), as for `Sort`.
 
@@ -3934,7 +3935,11 @@ the library and title plans stay. When a genre or a year range has under
 2,000 titles (a census stopping at the bound) and there is no search, the
 query starts from that genre's or range's rows instead. The genre list walks
 the genre index one name at a time. For each name it looks for the first
-visible title.
+visible title. A reader who may open fewer than 5,000 files (a bounded
+census over the granted, or chosen, library) is answered from those
+titles' own genres instead. Walking names costs a read of every row of
+each name the reader cannot see. Before this choice, that cost 98–1,070 ms
+for a small library or a reader granted only one.
 
 Measured with the in-memory profiler
 (`cargo run --locked --release --example profile_queries -- 100000
@@ -3944,7 +3949,8 @@ Measured with the in-memory profiler
 - Every title has a year and three genres from 305 names (twenty with
   `--many-genres`).
 - "Rare" has 10 titles (1,999 with `--near`).
-- "Elsewhere" has 3,000 titles, all in a second library.
+- "Elsewhere" has 3,000 titles, all in a second library, with the same
+  pool genres. A fourth account may open only that library.
 - `--restricted` hides nine titles in ten from the reader.
 
 This is SQL only, not HTTP and not the N100.
@@ -3960,12 +3966,14 @@ This is SQL only, not HTTP and not the N100.
 | A year range of eleven years | 1.3–1.5; 7.3–8.2 restricted |
 | One year (833 titles) | 0.9–1.4 |
 | One year with a broad search | 24–25 |
-| The genre list, all libraries or one | 0.4–0.9; 7.3–8.2 restricted at twenty genres a title; 35 restricted at three |
+| The genre list, all libraries or the large one | 0.5–1.0; 7.6–8.3 restricted at twenty genres a title; 39–64 restricted at three |
+| The genre list, the small library or the reader granted only it | 2.0–2.3; 12.4–12.7 at twenty genres a title |
 
-Each genre the reader cannot see costs a full read of that genre's rows. In
-the restricted profile 243 of 305 genres are hidden, which gives 35 ms. A very
-large genre made entirely of hidden titles is the list's worst case: it costs
-one read of its rows. The slowest filters are a sparse filter with a search
+Over a large reach, each genre the reader cannot see costs a full read of
+that genre's rows. In the restricted profile most genres are hidden by the
+parental limit, which gives 64 ms. A library made mostly of titles hidden by
+a parental limit, with many genres, is the list's remaining worst case: it
+costs one read of each hidden genre's rows. The slowest filters are a sparse filter with a search
 that matches every title (up to about 34 ms). This is the same shape and
 bound as the stars-with-search case above. The profiler times the production
 SQL (`api::item_query`, `api::GENRES_SQL`) and records each plan.
@@ -3997,6 +4005,14 @@ Tests:
   - An unchanged rescan writes no genre rows, counted by a temporary
     trigger. Comparing sorted lists, as before the review, wrote six rows
     and fails it.
+- `both_genre_list_plans_name_the_same_visible_genres` (API) covers:
+  - 5,000 files in a granted library, plus an ungranted one, to force the
+    name walk;
+  - for six reader, grant and parental cases, the chosen plan and both
+    plans name the same genres;
+  - the visible spelling is shown, never the hidden one;
+  - the plan chosen in each case is asserted.
+  - Removing the parental check from the name walk fails it.
 - `a_music_nfo_removed_clears_its_genres` (API): a music NFO removed clears
   its genres and year, and no year is taken from a music file's name.
 - `discovery_filters_answer_alike_for_few_and_many_matches_and_follow_grants`
@@ -4024,6 +4040,16 @@ Independent review: no blocking findings. Disposition:
   - Minor: whitespace-only genres.
   - Minor: the web genre list not following the chosen library.
   - Minor: the untested parental paths and worst cases.
+- Follow-up review: no blocking findings. Fixed:
+  - Important: small libraries and readers with few grants still walked
+    every name; they are now answered from their titles (above).
+  - Minor: a chosen genre that the new list lacks is dropped.
+  - Minor: more invisible characters are refused.
+  - Minor: a rule's genre is counted after trimming.
+  - Minor: the bound is 20,000 names exactly.
+  - Minor: an existing title with no stored year gets its file name's year.
+  - Recorded, not fixed: for a visible name, the name walk runs its check
+    twice.
 - Recorded: case is folded for ASCII only; the list picks any visible
   title's spelling; `tvshow.nfo` is not read; a list saved with these fields
   is unreadable after a rollback; the genre list is not refreshed after a

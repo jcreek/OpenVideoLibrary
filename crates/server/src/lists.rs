@@ -86,7 +86,7 @@ impl Rule {
             && !self.series.chars().any(char::is_control)
             && self.stars.is_none_or(|stars| (1..=5).contains(&stars))
             && ["", "title", "added"].contains(&self.sort.as_str())
-            && self.genre.chars().count() <= crate::scan::GENRE_CHARS
+            && self.genre.trim().chars().count() <= crate::scan::GENRE_CHARS
             && !self.genre.chars().any(char::is_control)
             && [self.year_from, self.year_to]
                 .iter()
