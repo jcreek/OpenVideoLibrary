@@ -166,3 +166,16 @@ CREATE INDEX IF NOT EXISTS ovl_recordings_due ON ovl_recordings(status,start);
 CREATE INDEX IF NOT EXISTS ovl_recordings_user ON ovl_recordings(user_id,start);
 -- ovl_recordings_folder is created in db.rs, after a table made before the
 -- folder column was added has gained it.
+-- A title's year and genres, from its NFO or file name, kept by the scan.
+-- Additive: older builds ignore them.
+CREATE TABLE IF NOT EXISTS ovl_item_details (
+ item_id INTEGER PRIMARY KEY REFERENCES items(id) ON DELETE CASCADE,
+ year INTEGER NOT NULL CHECK(year BETWEEN 1800 AND 2200)
+);
+CREATE INDEX IF NOT EXISTS ovl_item_details_year ON ovl_item_details(year,item_id);
+CREATE TABLE IF NOT EXISTS ovl_item_genres (
+ item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ genre TEXT NOT NULL COLLATE NOCASE CHECK(length(genre) BETWEEN 1 AND 64),
+ PRIMARY KEY(item_id,genre)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ovl_item_genres_genre ON ovl_item_genres(genre,item_id);

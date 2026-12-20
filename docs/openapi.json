@@ -615,6 +615,35 @@
             }
           },
           {
+            "name": "genre",
+            "in": "query",
+            "description": "Only titles with this genre (from their NFO <genre> elements), matched without regard to case. At most 64 characters, without control characters; others are refused (400).",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "year_from",
+            "in": "query",
+            "description": "Only titles whose year (the NFO's <year>, else the year of its <premiered>, else a \"(YYYY)\" in the file name) is at least this. Titles with no year are left out. 1800 to 2200 and not after year_to; others are refused (400).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1800,
+              "maximum": 2200
+            }
+          },
+          {
+            "name": "year_to",
+            "in": "query",
+            "description": "Only titles whose year is at most this. Titles with no year are left out. 1800 to 2200; others are refused (400).",
+            "schema": {
+              "type": "integer",
+              "minimum": 1800,
+              "maximum": 2200
+            }
+          },
+          {
             "name": "sort",
             "in": "query",
             "description": "added: the newest additions first (by when each file path was first found), taking precedence over the series and continue orders; the web client leaves it out within a series. title or absent: title order (episode order for a series, recent first for continue). Other values are refused (400).",
@@ -1544,6 +1573,55 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/genres": {
+      "get": {
+        "summary": "List the genres of accessible titles",
+        "description": "Each genre, in one spelling, with how many titles the caller may see (library grants and parental limits) have it; at most 500, alphabetically.",
+        "operationId": "get__genres",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "query",
+            "description": "Only titles in this library.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Genre"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
           }
         }
       }
@@ -3797,6 +3875,10 @@
             "type": ["string", "null"],
             "enum": ["nfo", "manual", null],
             "description": "Where official_rating came from."
+          },
+          "year": {
+            "type": ["integer", "null"],
+            "description": "The title's year: the NFO's <year>, else the year of its <premiered>, else a \"(YYYY)\" in the file name."
           }
         },
         "required": [
@@ -3809,6 +3891,22 @@
           "overview",
           "position",
           "watched"
+        ],
+        "additionalProperties": false
+      },
+      "Genre": {
+        "type": "object",
+        "properties": {
+          "genre": {
+            "type": "string"
+          },
+          "titles": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "genre",
+          "titles"
         ],
         "additionalProperties": false
       },
@@ -5199,6 +5297,23 @@
                 ],
                 "description": "added: the newest additions first. Title order otherwise."
               },
+              "Genre": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "Only titles with this genre, matched without regard to case."
+              },
+              "YearFrom": {
+                "type": "integer",
+                "minimum": 1800,
+                "maximum": 2200,
+                "description": "Only titles from this year or later; not after YearTo."
+              },
+              "YearTo": {
+                "type": "integer",
+                "minimum": 1800,
+                "maximum": 2200,
+                "description": "Only titles from this year or earlier."
+              },
               "Season": {
                 "type": "integer",
                 "minimum": 0,
@@ -5317,6 +5432,23 @@
                   "added"
                 ],
                 "description": "added: the newest additions first. Title order otherwise."
+              },
+              "Genre": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "Only titles with this genre, matched without regard to case."
+              },
+              "YearFrom": {
+                "type": "integer",
+                "minimum": 1800,
+                "maximum": 2200,
+                "description": "Only titles from this year or later; not after YearTo."
+              },
+              "YearTo": {
+                "type": "integer",
+                "minimum": 1800,
+                "maximum": 2200,
+                "description": "Only titles from this year or earlier."
               },
               "Season": {
                 "type": "integer",

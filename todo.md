@@ -189,8 +189,9 @@ Audit the complete inventory against the pinned release before claiming parity.
   failure-preservation behavior. Done (20 December): library and smart
   collection filters for watched state, the reader's own stars and newest
   first, under the same access and parental checks (evidence in
-  VALIDATION). Not done: genres, years, people and studios, which need
-  metadata the scanner does not yet read, and automated matching.
+  VALIDATION). Also done: genre and year filters and a genre list, from
+  NFO `<genre>`, `<year>` and `<premiered>` and a "(YYYY)" in the file
+  name. Not done: people and studios, and automated matching.
 - [x] Add official ratings and per-viewer parental limits enforced across
   browse, search, series, music, lists, media and existing playback sessions
   (19 December). API, browser and query-profile evidence in VALIDATION.

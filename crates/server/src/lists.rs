@@ -65,6 +65,12 @@ struct Rule {
     /// "added" for the newest first; empty for title order.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     sort: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    genre: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    year_from: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    year_to: Option<i64>,
 }
 
 /// Most titles a smart collection shows.
@@ -80,6 +86,13 @@ impl Rule {
             && !self.series.chars().any(char::is_control)
             && self.stars.is_none_or(|stars| (1..=5).contains(&stars))
             && ["", "title", "added"].contains(&self.sort.as_str())
+            && self.genre.chars().count() <= crate::scan::GENRE_CHARS
+            && !self.genre.chars().any(char::is_control)
+            && [self.year_from, self.year_to]
+                .iter()
+                .flatten()
+                .all(|y| (1800..=2200).contains(y))
+            && self.year_from.unwrap_or(1800) <= self.year_to.unwrap_or(2200)
     }
     fn params(&self) -> std::collections::HashMap<String, String> {
         let mut q = std::collections::HashMap::new();
@@ -100,6 +113,13 @@ impl Rule {
             q.insert("stars".into(), stars.to_string());
         }
         q.insert("sort".into(), self.sort.clone());
+        q.insert("genre".into(), self.genre.clone());
+        if let Some(year) = self.year_from {
+            q.insert("year_from".into(), year.to_string());
+        }
+        if let Some(year) = self.year_to {
+            q.insert("year_to".into(), year.to_string());
+        }
         q.insert("limit".into(), SMART_LIMIT.to_string());
         q
     }

@@ -25,6 +25,8 @@ test.beforeAll(async()=>{
  writeFileSync(join(media,'Example.S01E01.srt'),'1\n00:00:00,000 --> 00:00:04,000\nA local subtitle\n');
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-i',join(media,'Example.S01E01.srt'),'-t','12','-c:v','libx264','-preset','ultrafast','-g','48','-sc_threshold','0','-c:a','aac','-c:s','mov_text',join(media,'Example.S01E01.mp4')]);
  copyFileSync(join(media,'Example.S01E01.mp4'),join(media,'Example.S01E02.mp4'));
+ // A year and a genre, with no title, so the episode keeps its name.
+ writeFileSync(join(media,'Example.S01E02.nfo'),'<episodedetails><year>1999</year><genre>Fixture Mystery</genre></episodedetails>');
 
  music=join(root,'music');mkdirSync(music);
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','sine=frequency=440','-t','4',
@@ -1796,15 +1798,31 @@ test('library filters find unwatched, starred and newest titles and save them',a
   await page.getByLabel('Watched',{exact:true}).selectOption('');
   await page.getByLabel('Sort',{exact:true}).selectOption('added');
   await expect.poll(async()=>(await cards.allTextContents()).join('|')).toBe((await titlesFor('stars=3&sort=added')).join('|'));
+  // A genre and a year from the second episode's NFO narrow it to that one.
+  const narrowed='stars=3&sort=added&genre=Fixture%20Mystery&year_from=1999&year_to=1999';
+  expect(await titlesFor(narrowed)).toEqual([second.title]);
+  await expect(page.getByLabel('Genre',{exact:true}).locator('option',{hasText:'Fixture Mystery'})).toHaveText('Fixture Mystery (1)');
+  await page.getByLabel('Genre',{exact:true}).selectOption('Fixture Mystery');
+  await page.getByLabel('From year',{exact:true}).fill('1999');
+  await page.getByLabel('To year',{exact:true}).fill('1999');
+  await page.getByLabel('To year',{exact:true}).press('Enter');
+  await expect.poll(async()=>(await cards.allTextContents()).join('|')).toBe(second.title);
+  await page.getByLabel('From year',{exact:true}).fill('2000');
+  await page.getByLabel('From year',{exact:true}).press('Enter');
+  await expect(page.getByText('year_from must not be after year_to')).toBeVisible();
+  await page.getByLabel('From year',{exact:true}).fill('1999');
+  await page.getByLabel('From year',{exact:true}).press('Enter');
+  await expect.poll(async()=>(await cards.allTextContents()).join('|')).toBe(second.title);
   await page.getByRole('button',{name:'Save as smart collection',exact:true}).click();
   const heading=page.locator('h3').filter({hasText:/^Smart: /});
   await expect(heading).toContainText('3★ and up');
   await expect(heading).toContainText('Newest first');
+  await expect(heading).toContainText('Fixture Mystery · 1999 ·');
   const saved=((await (await page.request.get('/api/v1/lists')).json()) as {id:number,smart:boolean}[]).find(l=>l.smart&&!before.has(l.id));
   expect(saved).toBeDefined();
   const list=await (await page.request.get('/api/v1/lists/'+saved!.id)).json();
-  expect(list.rule).toEqual({Stars:3,Sort:'added'});
-  expect(list.entries.map((e:{item:{title:string}})=>e.item.title)).toEqual(await titlesFor('stars=3&sort=added'));
+  expect(list.rule).toEqual({Stars:3,Genre:'Fixture Mystery',YearFrom:1999,YearTo:1999,Sort:'added'});
+  expect(list.entries.map((e:{item:{title:string}})=>e.item.title)).toEqual([second.title]);
  }finally{
   for(const e of [first,second])await page.request.put('/api/v1/items/'+e.id+'/user-data',{headers,data:{Stars:null}});
   for(const l of (await (await page.request.get('/api/v1/lists')).json()) as {id:number}[])if(!before.has(l.id))await page.request.delete('/api/v1/lists/'+l.id,{headers});

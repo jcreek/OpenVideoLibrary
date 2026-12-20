@@ -21,6 +21,141 @@ struct Found {
     mtime: i64,
     size: i64,
     rating: NfoRating,
+    details: Details,
+}
+/// Most genres kept for a title, and the longest genre name.
+pub(crate) const MAX_GENRES: usize = 20;
+pub(crate) const GENRE_CHARS: usize = 64;
+/// A title's year and genres as the scan found them.
+#[derive(Debug, PartialEq)]
+enum Details {
+    /// The NFO could not be read or parsed: what is stored stays.
+    Keep,
+    /// From the NFO (or the file name, for the year); empty clears.
+    Set {
+        year: Option<i64>,
+        genres: Vec<String>,
+    },
+}
+/// A year a title may have.
+fn plausible_year(year: i64) -> Option<i64> {
+    (1800..=2200).contains(&year).then_some(year)
+}
+/// The last "(YYYY)" in a file name, as in "Name (2001)".
+fn file_year(stem: &str) -> Option<i64> {
+    let bytes = stem.as_bytes();
+    (0..bytes.len().saturating_sub(5)).rev().find_map(|i| {
+        (bytes[i] == b'('
+            && bytes[i + 5] == b')'
+            && bytes[i + 1..i + 5].iter().all(u8::is_ascii_digit))
+        .then(|| stem[i + 1..i + 5].parse().ok())
+        .flatten()
+        .and_then(plausible_year)
+    })
+}
+/// `<year>` (or the year of `<premiered>`) and `<genre>` elements directly
+/// under the NFO's root, read separately from the title and plot like the
+/// rating. Broken or truncated XML keeps what is stored.
+fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
+    use quick_xml::{Reader, events::Event};
+    if data.trim().is_empty() {
+        return Details::Keep;
+    }
+    let mut reader = Reader::from_str(data);
+    let mut depth = 0usize;
+    // The child of the root being read, and its text so far.
+    let mut field: Option<(Vec<u8>, String)> = None;
+    let (mut year, mut premiered, mut genres) = (None, None, Vec::<String>::new());
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e)) => {
+                depth += 1;
+                let name = e.name().as_ref().to_vec();
+                if depth == 2 && matches!(name.as_slice(), b"year" | b"premiered" | b"genre") {
+                    field = Some((name, String::new()));
+                } else if depth > 2 && field.is_some() {
+                    // Markup inside a field: not a plain value.
+                    field = None;
+                }
+            }
+            Ok(Event::Text(t)) => {
+                if let Some((_, text)) = field.as_mut() {
+                    match t.decode() {
+                        Ok(value) => text.push_str(&value),
+                        Err(_) => return Details::Keep,
+                    }
+                }
+            }
+            Ok(Event::CData(t)) => {
+                if let Some((_, text)) = field.as_mut() {
+                    match t.decode() {
+                        Ok(value) => text.push_str(&value),
+                        Err(_) => return Details::Keep,
+                    }
+                }
+            }
+            Ok(Event::GeneralRef(r)) => {
+                if let Some((_, text)) = field.as_mut() {
+                    let resolved = match r.resolve_char_ref() {
+                        Ok(Some(c)) => Some(c),
+                        _ => match r.decode().as_deref() {
+                            Ok("amp") => Some('&'),
+                            Ok("lt") => Some('<'),
+                            Ok("gt") => Some('>'),
+                            Ok("quot") => Some('"'),
+                            Ok("apos") => Some('\''),
+                            _ => None,
+                        },
+                    };
+                    match resolved {
+                        Some(c) => text.push(c),
+                        None => return Details::Keep,
+                    }
+                }
+            }
+            Ok(Event::End(_)) => {
+                if depth == 2
+                    && let Some((name, text)) = field.take()
+                {
+                    let text = text.trim();
+                    match name.as_slice() {
+                        b"year" if year.is_none() => {
+                            year = text.parse().ok().and_then(plausible_year);
+                        }
+                        b"premiered" if premiered.is_none() => {
+                            premiered = text
+                                .get(..4)
+                                .and_then(|y| y.parse().ok())
+                                .and_then(plausible_year);
+                        }
+                        b"genre" => {
+                            for genre in text.split(['/', '|', ';']) {
+                                let genre = genre.split_whitespace().collect::<Vec<_>>().join(" ");
+                                if !genre.is_empty()
+                                    && genre.chars().count() <= GENRE_CHARS
+                                    && !genre.chars().any(char::is_control)
+                                    && genres.len() < MAX_GENRES
+                                    && !genres.iter().any(|g| g.eq_ignore_ascii_case(&genre))
+                                {
+                                    genres.push(genre);
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                depth = depth.saturating_sub(1);
+            }
+            Ok(Event::Eof) if depth > 0 => return Details::Keep,
+            Ok(Event::Eof) => break,
+            Err(_) => return Details::Keep,
+            _ => {}
+        }
+    }
+    Details::Set {
+        year: year.or(premiered).or(name_year),
+        genres,
+    }
 }
 /// Video file extensions a library indexes.
 pub(crate) const VIDEO_EXTENSIONS: &[&str] = &["mkv", "mp4", "m4v", "avi", "mov", "ts", "webm"];
@@ -259,7 +394,8 @@ fn discover(
         }
         let nfo = p.with_extension("nfo");
         let mut overview = String::new();
-        let rating = match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
+        let name_year = (!music).then(|| file_year(&stem)).flatten();
+        let (rating, details) = match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
             Ok(data) => {
                 if let Ok(n) = quick_xml::de::from_str::<Nfo>(&data) {
                     if !n.title.is_empty() {
@@ -267,11 +403,21 @@ fn discover(
                     }
                     overview = n.plot;
                 }
-                nfo_rating(&data)
+                (nfo_rating(&data), nfo_details(&data, name_year))
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => NfoRating::Absent,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (
+                NfoRating::Absent,
+                if music {
+                    Details::Keep
+                } else {
+                    Details::Set {
+                        year: name_year,
+                        genres: Vec::new(),
+                    }
+                },
+            ),
             // Unreadable, a symlink, oversized or not a regular file.
-            Err(_) => NfoRating::Unknown,
+            Err(_) => (NfoRating::Unknown, Details::Keep),
         };
         let mtime = m
             .modified()?
@@ -290,6 +436,7 @@ fn discover(
                 mtime,
                 size: m.len().min(i64::MAX as u64) as i64,
                 rating,
+                details,
             })
             .is_err()
         {
@@ -368,6 +515,21 @@ pub(crate) async fn library(
                     Ok(()) => {}
                     Err(rusqlite::Error::SqliteFailure(e,_)) if e.code==rusqlite::ErrorCode::ConstraintViolation => tracing::warn!(path=%f.path,"NFO rating not stored; existing rating kept"),
                     Err(error) => return Err(error.into()),
+                }
+                // Year and genres follow the NFO (or the file name), written
+                // only when they change.
+                if let Details::Set { year, genres } = &f.details {
+                    match year {
+                        Some(year) => tx.execute("INSERT INTO ovl_item_details(item_id,year) VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET year=excluded.year WHERE year IS NOT excluded.year",params![item,year])?,
+                        None => tx.execute("DELETE FROM ovl_item_details WHERE item_id=?",[item])?,
+                    };
+                    let stored:Vec<String>=tx.prepare_cached("SELECT genre FROM ovl_item_genres WHERE item_id=? ORDER BY genre COLLATE NOCASE")?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                    let mut wanted=genres.clone();
+                    wanted.sort_by_key(|g| g.to_lowercase());
+                    if stored!=wanted {
+                        tx.execute("DELETE FROM ovl_item_genres WHERE item_id=?",[item])?;
+                        for genre in genres { tx.execute("INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)",params![item,genre])?; }
+                    }
                 }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,
@@ -483,7 +645,83 @@ pub async fn start(app: Arc<App>) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{NfoRating, nfo_rating};
+    use super::{Details, NfoRating, file_year, nfo_details, nfo_rating};
+
+    #[test]
+    fn nfo_years_and_genres_are_bounded_and_fail_closed() {
+        let set = |year: Option<i64>, genres: &[&str]| Details::Set {
+            year,
+            genres: genres.iter().map(|g| (*g).to_owned()).collect(),
+        };
+        assert_eq!(
+            nfo_details(
+                "<movie><year>1999</year><genre>Science Fiction</genre><genre>Action / Thriller</genre><genre>action</genre></movie>",
+                None
+            ),
+            set(Some(1999), &["Science Fiction", "Action", "Thriller"])
+        );
+        // Premiered gives the year when <year> is missing or implausible; the
+        // file name's year is last.
+        assert_eq!(
+            nfo_details(
+                "<movie><premiered>2004-05-06</premiered></movie>",
+                Some(2001)
+            ),
+            set(Some(2004), &[])
+        );
+        assert_eq!(
+            nfo_details("<movie><year>12</year></movie>", Some(2001)),
+            set(Some(2001), &[])
+        );
+        assert_eq!(
+            nfo_details("<movie><title>x</title></movie>", None),
+            set(None, &[])
+        );
+        // Only direct children of the root count.
+        assert_eq!(
+            nfo_details(
+                "<movie><actor><genre>Nope</genre><year>1950</year></actor><genre>Drama &amp; Crime</genre></movie>",
+                None
+            ),
+            set(None, &["Drama & Crime"])
+        );
+        // Markup inside a field, control characters, overlong names.
+        assert_eq!(
+            nfo_details("<movie><genre>A<b>B</b></genre></movie>", None),
+            set(None, &[])
+        );
+        assert_eq!(
+            nfo_details("<movie><genre>Bad\u{7}</genre></movie>", None),
+            set(None, &[])
+        );
+        let long = format!("<movie><genre>{}</genre></movie>", "x".repeat(65));
+        assert_eq!(nfo_details(&long, None), set(None, &[]));
+        let many: String = (0..30).map(|i| format!("<genre>G{i}</genre>")).collect();
+        match nfo_details(&format!("<movie>{many}</movie>"), None) {
+            Details::Set { genres, .. } => assert_eq!(genres.len(), super::MAX_GENRES),
+            other => panic!("{other:?}"),
+        }
+        // Broken or cut-short XML keeps what is stored.
+        assert_eq!(
+            nfo_details("<movie><genre>Drama</genre>", None),
+            Details::Keep
+        );
+        assert_eq!(
+            nfo_details("<movie><genre>&bogus;</genre></movie>", None),
+            Details::Keep
+        );
+        assert_eq!(nfo_details("  ", None), Details::Keep);
+    }
+
+    #[test]
+    fn file_names_give_a_year_in_brackets() {
+        assert_eq!(file_year("Heat (1995)"), Some(1995));
+        assert_eq!(file_year("Heat (1995) - Director's Cut (2017)"), Some(2017));
+        assert_eq!(file_year("Heat 1995"), None);
+        assert_eq!(file_year("(12345)"), None);
+        assert_eq!(file_year("Old (1066)"), None);
+        assert_eq!(file_year("(1995)"), Some(1995));
+    }
 
     #[test]
     fn nfo_ratings_fail_closed_on_bad_input() {

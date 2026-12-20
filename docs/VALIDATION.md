@@ -3740,8 +3740,8 @@ parental checks, so it cannot show a title the reader could not otherwise
 see. The web library view offers them as Watched, Stars and Sort choices, and
 "Save as smart collection" keeps them.
 
-Not done: genres, years, people and studios (the scanner reads no such
-metadata yet) and automated matching.
+Genres and years were added afterwards (next section). Not done: people
+and studios, and automated matching.
 
 Tests:
 - `discovery_filters_watched_state_stars_and_newest_first` (API): each filter
@@ -3882,6 +3882,96 @@ Notes:
   checks both plans (2,100 more titles pass the census bound) give the
   same titles, with two libraries, searches, newest first and grant
   removal. A mutation breaking the row-by-row watched check fails it.
+
+## Genre and year filters — 2026-12-20
+
+The scan reads a title's year and genres from its sidecar NFO, read through
+the existing anchored, size-bounded open. Only direct children of the root
+element count, so an `<actor>`'s or a set's nested elements do not:
+- Year: `<year>`, else the year of `<premiered>`, else the last "(YYYY)" in
+  the video's file name (not for music); 1800 to 2200, otherwise none.
+- Genres: each `<genre>`, also split at `/`, `|` and `;`, with whitespace
+  collapsed. Duplicates are dropped ignoring case. Each genre is at most 64
+  characters with no control characters, and a title keeps at most 20.
+- An NFO that cannot be read or parsed, or is cut short, keeps what is
+  stored, like the rating. A title with no NFO has no genres and keeps
+  the file name's year.
+- They are written only when they change, in the same transaction as the
+  file's other updates. They are stored in the additive
+  `ovl_item_details` and `ovl_item_genres` tables, which cascade with the
+  item. `user_version` stays 2. An existing library gets them at its next
+  scan.
+
+`GET /api/v1/items` and smart collection rules take `genre` (matched without
+regard to case) and `year_from`/`year_to` (`Genre`, `YearFrom`, `YearTo` in
+a rule). Other values are refused (400): out of range, from after to, or a
+genre over 64 characters. Items carry `year`. `GET /api/v1/genres` lists
+each genre once (in its capitalised spelling, if any title has one) with how
+many titles the caller may see. Library grants and parental limits apply, at
+most 500 genres, optionally in one library. The web library view adds a
+Genre choice and From/To year boxes, shows the year on film cards, and
+"Save as smart collection" keeps them.
+
+Query plans follow the earlier filters. A filter is checked on each row, so
+the library and title plans stay. When a genre or a year range has under
+2,000 titles (a census stopping at the bound) and there is no search, the
+query starts from that genre's or range's rows instead.
+
+Measured with the in-memory profiler
+(`cargo run --locked --release --example profile_queries -- 100000
+--discovery`, plus `--sparse`, `--near`, `--restricted`, and `--restricted
+--sparse`). Setup: Apple M4, macOS, 100,000 titles, offset 900, seven runs
+each. Every title has one of four genres and a year; "Rare" has 10 titles
+(1,999 with `--near`). This is SQL only, not HTTP and not the N100.
+
+| Query | Median, ms (range across modes) |
+| --- | --- |
+| A common genre (a quarter of titles), alone or in one library | 0.6–0.9; 2.8–3.8 restricted |
+| A common genre with a broad search | 1.4–1.5; 6.6 restricted |
+| A rare genre (10 titles), alone, in one library or newest first | 0.05–0.06 |
+| A rare genre near the bound (1,999 titles) | 0.6–1.6 |
+| A rare genre with a broad search | 13.5–27 |
+| A year range of eleven years | 1.3–1.5; 7.3–8.0 restricted |
+| One year (833 titles) | 0.9–1.3 |
+| One year with a broad search | 23.5–25 |
+| The genre list (all libraries; one library) | 21–23; 30–31 (15–16 restricted) |
+
+The worst cases are a sparse filter with a search matching every title (up
+to about 27 ms). This is the same shape and bound as the stars-with-search
+case above. The genre list runs on each sign-in and library refresh. All
+plans and timings are in the profiler output; the profiler times the
+production SQL (`api::item_query`, `api::GENRES_SQL`).
+
+Tests:
+- `nfo_years_and_genres_are_bounded_and_fail_closed` and
+  `file_names_give_a_year_in_brackets` (unit) cover:
+  - the year order and implausible years;
+  - nested elements ignored;
+  - splitting, de-duplication, and the length, count and control-character
+    limits;
+  - broken, truncated and unknown-entity NFOs keeping what is stored.
+- `genres_and_years_come_from_nfos_and_file_names_and_follow_access` (API)
+  covers:
+  - two libraries, one not granted;
+  - genre case, nested genres ignored, years from `<year>`, `<premiered>` and
+    the file name, combined filters and `year` on rows;
+  - 400s;
+  - the genre list for a reader and an administrator, and per library;
+  - a parental limit hiding a title from the list and the counts;
+  - a smart collection's rule, and bad rules refused;
+  - rescans that change, keep (broken NFO) and clear (NFO removed) them.
+- `discovery_filters_answer_alike_for_few_and_many_matches_and_follow_grants`
+  (API) now also checks genre and year filters, alone, in a library, with a
+  search and newest first, both under and past the census bound. Replacing
+  the many-match genre clause with no check fails it ("few: genre=Noir&
+  q=Films").
+- Playwright (Chromium as Chrome, Firefox, WebKit), "library filters find
+  unwatched, starred and newest titles and save them", adds:
+  - a fixture NFO giving the second episode a genre and year;
+  - the Genre choice with its count, and the year boxes narrowing the view
+    to that episode;
+  - a from-after-to range showing the server's error;
+  - the saved rule.
 
 ## Daily schedule times — 2026-12-20
 

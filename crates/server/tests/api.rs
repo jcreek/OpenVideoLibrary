@@ -11390,6 +11390,15 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
                 "INSERT OR REPLACE INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,5,1 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
                 [viewer_id],
             )?;
+            // The same titles have a genre and a year.
+            c.execute(
+                "INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) SELECT id,'Noir' FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [],
+            )?;
+            c.execute(
+                "INSERT OR REPLACE INTO ovl_item_details(item_id,year) SELECT id,1950 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [],
+            )?;
             Ok(count)
         })
     };
@@ -11432,6 +11441,30 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
         assert_eq!(
             titles("/api/v1/items?watched=false", &viewer).await,
             ["Films Fresh"],
+            "{label}"
+        );
+        for query in [
+            "genre=noir".to_owned(),
+            format!("genre=Noir&library={films}"),
+            "year_from=1950&year_to=1950".to_owned(),
+            format!("year_to=1960&library={films}"),
+            "genre=Noir&q=Films".to_owned(),
+            "year_from=1900&q=Seen".to_owned(),
+            "genre=Noir&year_to=1950&sort=added".to_owned(),
+        ] {
+            assert_eq!(
+                titles(&format!("/api/v1/items?{query}"), &viewer).await,
+                ["Films Seen"],
+                "{label}: {query}"
+            );
+        }
+        assert_eq!(
+            titles(
+                &format!("/api/v1/items?genre=Noir&library={other}"),
+                &viewer
+            )
+            .await,
+            Vec::<String>::new(),
             "{label}"
         );
     };
@@ -11728,5 +11761,265 @@ async fn mislabelled_music_has_no_embedded_lyrics_rather_than_an_error() {
     )
     .await;
     assert_eq!((status, body), (StatusCode::OK, json!({"lines":[]})));
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn genres_and_years_come_from_nfos_and_file_names_and_follow_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let (open, closed) = (root.path().join("open"), root.path().join("closed"));
+    std::fs::create_dir_all(&open).unwrap();
+    std::fs::create_dir_all(&closed).unwrap();
+    for (dir, name) in [
+        (&open, "Alpha.mkv"),
+        (&open, "Beta.mkv"),
+        (&open, "Heat (1995).mkv"),
+        (&closed, "Gamma.mkv"),
+    ] {
+        std::fs::write(dir.join(name), b"film").unwrap();
+    }
+    std::fs::write(
+        open.join("Alpha.nfo"),
+        "<movie><title>Alpha</title><year>2001</year><genre>Drama / Crime</genre><actor><genre>Nope</genre></actor></movie>",
+    )
+    .unwrap();
+    std::fs::write(
+        open.join("Beta.nfo"),
+        "<movie><title>Beta</title><premiered>2010-04-01</premiered><genre>drama</genre></movie>",
+    )
+    .unwrap();
+    std::fs::write(
+        closed.join("Gamma.nfo"),
+        "<movie><title>Gamma</title><year>2003</year><genre>Horror</genre><genre>Drama</genre></movie>",
+    )
+    .unwrap();
+    let mut libraries = vec![];
+    for (name, path) in [("Open", &open), ("Closed", &closed)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":"movie"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        libraries.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[libraries[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let titles = async |token: &str, query: &str| -> Vec<String> {
+        let (status, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{query}"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{query}: {v}");
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Genres match without regard to case, only from the root's children.
+    assert_eq!(titles(&viewer, "genre=DRAMA").await, ["Alpha", "Beta"]);
+    assert_eq!(
+        titles(&admin, "genre=drama").await,
+        ["Alpha", "Beta", "Gamma"]
+    );
+    assert_eq!(
+        titles(&viewer, &format!("genre=Drama&library={}", libraries[0])).await,
+        ["Alpha", "Beta"]
+    );
+    assert!(titles(&admin, "genre=Nope").await.is_empty());
+    assert!(titles(&viewer, "genre=Horror").await.is_empty());
+    // Years: the NFO's <year>, then <premiered>, then "(YYYY)" in the name.
+    assert_eq!(
+        titles(&viewer, "year_from=2000&year_to=2005").await,
+        ["Alpha"]
+    );
+    assert_eq!(
+        titles(&viewer, &format!("year_to=1999&library={}", libraries[0])).await,
+        ["Heat (1995)"]
+    );
+    assert_eq!(titles(&viewer, "year_from=2005").await, ["Beta"]);
+    assert_eq!(
+        titles(&admin, "year_from=2002&genre=Drama&sort=added").await,
+        ["Gamma", "Beta"]
+    );
+    let (_, rows) = request(
+        &router,
+        "GET",
+        "/api/v1/items?genre=Crime",
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(rows[0]["year"], 2001);
+    for query in [
+        "year_from=1799",
+        "year_to=2201",
+        "year_from=x",
+        "year_from=2005&year_to=2000",
+        &format!("genre={}", "x".repeat(65)),
+    ] {
+        let (status, _) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{query}"),
+            Some(&viewer),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{query}");
+    }
+    // The genre list counts only titles the reader may see.
+    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&viewer), None).await;
+    assert_eq!(
+        genres,
+        json!([{"genre":"Crime","titles":1},{"genre":"Drama","titles":2}])
+    );
+    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&admin), None).await;
+    assert_eq!(
+        genres,
+        json!([{"genre":"Crime","titles":1},{"genre":"Drama","titles":3},{"genre":"Horror","titles":1}])
+    );
+    let (_, genres) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/genres?library={}", libraries[1]),
+        Some(&viewer),
+        None,
+    )
+    .await;
+    assert_eq!(genres, json!([]));
+    assert_eq!(
+        request(
+            &router,
+            "GET",
+            "/api/v1/genres?library=x",
+            Some(&viewer),
+            None
+        )
+        .await
+        .0,
+        400
+    );
+    // Parental limits hide rated titles from the counts as from the list.
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let alpha = request(
+        &router,
+        "GET",
+        "/api/v1/items?genre=Crime",
+        Some(&admin),
+        None,
+    )
+    .await
+    .1[0]["id"]
+        .as_i64()
+        .unwrap();
+    let (status, v) = request(
+        &router,
+        "PATCH",
+        &format!("/api/v1/items/{alpha}"),
+        Some(&admin),
+        Some(json!({"Title":"Alpha","Overview":"","OfficialRating":"Rated R"})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, genres) = request(&router, "GET", "/api/v1/genres", Some(&viewer), None).await;
+    // Only Beta's spelling is left to show.
+    assert_eq!(genres, json!([{"genre":"drama","titles":1}]));
+    assert_eq!(titles(&viewer, "genre=Drama").await, ["Beta"]);
+    // A smart collection keeps the genre and years.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&admin),
+        Some(json!({"Kind":"collection","Name":"Old drama","ItemIDs":[],"Rule":{"Genre":"drama","YearTo":2005}})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let list = v["id"].as_i64().unwrap();
+    let (_, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{list}"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    let entries: Vec<&str> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["item"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(entries, ["Alpha", "Gamma"], "{v}");
+    for rule in [
+        json!({"YearFrom":2005,"YearTo":2000}),
+        json!({"YearFrom":1700}),
+        json!({"Genre":"x".repeat(65)}),
+    ] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            "/api/v1/lists",
+            Some(&admin),
+            Some(json!({"Kind":"collection","Name":"Bad","ItemIDs":[],"Rule":rule})),
+        )
+        .await;
+        assert_eq!(status, 400, "{rule}");
+    }
+    // A rescan follows the NFO; a broken NFO keeps what is stored, and one
+    // removed leaves the name's year (none here) and no genres.
+    std::fs::write(
+        open.join("Beta.nfo"),
+        "<movie><title>Beta</title><year>1980</year><genre>Comedy</genre></movie>",
+    )
+    .unwrap();
+    std::fs::write(
+        open.join("Alpha.nfo"),
+        "<movie><title>Alpha</title><genre>Western",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(titles(&admin, "genre=Comedy&year_to=1985").await, ["Beta"]);
+    assert_eq!(
+        titles(&admin, "genre=Crime&year_from=2001&year_to=2001").await,
+        ["Alpha"]
+    );
+    std::fs::remove_file(open.join("Beta.nfo")).unwrap();
+    scan_and_wait(&app).await;
+    assert!(titles(&admin, "genre=Comedy").await.is_empty());
+    let (_, rows) = request(&router, "GET", "/api/v1/items?q=Beta", Some(&admin), None).await;
+    assert_eq!(rows[0]["year"], Value::Null, "{rows}");
     app.shutdown().await;
 }

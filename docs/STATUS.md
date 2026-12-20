@@ -121,7 +121,11 @@ VALIDATION.md.
   Verified with local fixtures only. Channel logos and DVR recordings to a
   separate configured folder are implemented (see VALIDATION); tuner
   discovery and hardware live transcoding are not.
-- Other media types, further discovery (genres, years, people) and user
+- Library filters cover watched state, the reader's stars, newest first,
+  and genre and year read from NFOs (and a year in brackets in the file
+  name), in the library view and smart collections.
+- Other media types, further discovery (people, studios, automated
+  matching) and user
   controls, DLNA/casting, selected plugin-equivalent integrations and own
   native clients remain subsequent stages.
 

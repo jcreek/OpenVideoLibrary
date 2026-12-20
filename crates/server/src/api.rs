@@ -89,6 +89,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/livetv/channels/{id}/playback", post(playback::start_live))
         .route("/items", get(items))
         .route("/series", get(series))
+        .route("/genres", get(genres))
         .route("/music/albums", get(crate::music::albums))
         .route("/music/artists", get(crate::music::artists))
         .route("/music/tracks", get(crate::music::tracks))
@@ -455,13 +456,17 @@ async fn password(
 /// SQL for an item row's optional rating column, read by [`item_row`].
 pub const RATING_COLUMN: &str =
     "(SELECT r.label FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating,
-    (SELECT r.source FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating_source";
+    (SELECT r.source FROM ovl_item_ratings r WHERE r.item_id=i.id) AS official_rating_source,
+    (SELECT d.year FROM ovl_item_details d WHERE d.item_id=i.id) AS year";
 pub fn item_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Value> {
     let mut row = json!({"id":r.get::<_,i64>(0)?,"library_id":r.get::<_,i64>(1)?,"title":r.get::<_,String>(2)?,"series":r.get::<_,String>(3)?,"season":r.get::<_,i64>(4)?,"episode":r.get::<_,i64>(5)?,"overview":r.get::<_,String>(6)?,"position":r.get::<_,f64>(7)?,"watched":r.get::<_,bool>(8)?});
     for column in ["official_rating", "official_rating_source"] {
         if let Ok(index) = r.as_ref().column_index(column) {
             row[column] = json!(r.get::<_, Option<String>>(index)?);
         }
+    }
+    if let Ok(index) = r.as_ref().column_index("year") {
+        row["year"] = json!(r.get::<_, Option<i64>>(index)?);
     }
     Ok(row)
 }
@@ -565,6 +570,39 @@ pub fn item_query(
         Some("added") => true,
         Some(_) => return Err(Error::new(400, "sort must be title or added")),
     };
+    // A genre (matched without regard to case) and a range of years, from
+    // the titles' NFOs or file names.
+    let genre = match q.get("genre").map(String::as_str) {
+        None | Some("") => None,
+        Some(g)
+            if g.chars().count() <= crate::scan::GENRE_CHARS
+                && !g.chars().any(char::is_control) =>
+        {
+            Some(g.to_owned())
+        }
+        Some(_) => return Err(Error::new(400, "genre must be at most 64 characters")),
+    };
+    let year = |key: &str| -> Result<Option<i64>> {
+        match q.get(key).map(String::as_str) {
+            None | Some("") => Ok(None),
+            Some(v) => v
+                .parse::<i64>()
+                .ok()
+                .filter(|y| (1800..=2200).contains(y))
+                .map(Some)
+                .ok_or_else(|| Error::new(400, "years must be 1800 to 2200")),
+        }
+    };
+    let years = match (year("year_from")?, year("year_to")?) {
+        (None, None) => None,
+        (from, to) => {
+            let (from, to) = (from.unwrap_or(1800), to.unwrap_or(2200));
+            if from > to {
+                return Err(Error::new(400, "year_from must not be after year_to"));
+            }
+            Some((from, to))
+        }
+    };
     // Watched state and stars are checked on each row, keeping the library,
     // title and search plans below, unless the reader has few such titles:
     // then reading every title to find them costs more than sorting them,
@@ -579,20 +617,40 @@ pub fn item_query(
     };
     // Not with a search: checking each of up to 2000 rows against it costs
     // about a millisecond a row, far more than the search's own plans.
+    // Each filter with few matches is read from its own rows; the others
+    // stay checks on each row.
     let searching = q.get("q").is_some_and(|v| !v.is_empty());
-    let selective = !searching
-        && ((watched == Some(true)
-            && few(
-                "SELECT 1 FROM progress WHERE user_id=? AND watched=1",
-                vec![u.id.into()],
-            )?)
-            || match stars {
-                Some(stars) => few(
-                    "SELECT 1 FROM ovl_user_items WHERE user_id=? AND stars>=?",
-                    vec![u.id.into(), stars.into()],
-                )?,
-                None => false,
-            });
+    let watched_few = !searching
+        && watched == Some(true)
+        && few(
+            "SELECT 1 FROM progress WHERE user_id=? AND watched=1",
+            vec![u.id.into()],
+        )?;
+    let stars_few = !searching
+        && match stars {
+            Some(stars) => few(
+                "SELECT 1 FROM ovl_user_items WHERE user_id=? AND stars>=?",
+                vec![u.id.into(), stars.into()],
+            )?,
+            None => false,
+        };
+    let genre_few = !searching
+        && match &genre {
+            Some(genre) => few(
+                "SELECT 1 FROM ovl_item_genres WHERE genre=?",
+                vec![genre.clone().into()],
+            )?,
+            None => false,
+        };
+    let years_few = !searching
+        && match years {
+            Some((from, to)) => few(
+                "SELECT 1 FROM ovl_item_details WHERE year BETWEEN ? AND ?",
+                vec![from.into(), to.into()],
+            )?,
+            None => false,
+        };
+    let selective = watched_few || stars_few || genre_few || years_few;
     // Newest first has its own order.
     if !continuing
         && !favorites
@@ -615,6 +673,14 @@ pub fn item_query(
         if let Some(stars) = stars {
             discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=b.item_id AND ui.stars>=?)");
             discovery_args.extend([u.id.into(), stars.into()]);
+        }
+        if let Some(genre) = &genre {
+            discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_genres g WHERE g.item_id=b.item_id AND g.genre=?)");
+            discovery_args.push(genre.clone().into());
+        }
+        if let Some((from, to)) = years {
+            discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_details d WHERE d.item_id=b.item_id AND d.year BETWEEN ? AND ?)");
+            discovery_args.extend([from.into(), to.into()]);
         }
         let sql = format!("WITH page AS MATERIALIZED (
             SELECT b.item_id AS id,b.library_id,b.title,b.file_id
@@ -670,7 +736,7 @@ pub fn item_query(
         args.push(u.id.into());
     }
     match watched {
-        Some(true) if selective => {
+        Some(true) if watched_few => {
             sql.push_str(" AND coalesce(p.watched,0)=1 AND i.id IN(SELECT item_id FROM progress WHERE user_id=? AND watched=1)");
             args.push(u.id.into());
         }
@@ -679,12 +745,28 @@ pub fn item_query(
         None => {}
     }
     if let Some(stars) = stars {
-        sql.push_str(if selective {
+        sql.push_str(if stars_few {
             " AND i.id IN(SELECT item_id FROM ovl_user_items WHERE user_id=? AND stars>=?)"
         } else {
             " AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=i.id AND ui.stars>=?)"
         });
         args.extend([u.id.into(), stars.into()]);
+    }
+    if let Some(genre) = &genre {
+        sql.push_str(if genre_few {
+            " AND i.id IN(SELECT item_id FROM ovl_item_genres WHERE genre=?)"
+        } else {
+            " AND EXISTS(SELECT 1 FROM ovl_item_genres g WHERE g.item_id=i.id AND g.genre=?)"
+        });
+        args.push(genre.clone().into());
+    }
+    if let Some((from, to)) = years {
+        sql.push_str(if years_few {
+            " AND i.id IN(SELECT item_id FROM ovl_item_details WHERE year BETWEEN ? AND ?)"
+        } else {
+            " AND EXISTS(SELECT 1 FROM ovl_item_details d WHERE d.item_id=i.id AND d.year BETWEEN ? AND ?)"
+        });
+        args.extend([from.into(), to.into()]);
     }
     sql.push_str(" AND ");
     sql.push_str(&crate::ratings::clause("i.id"));
@@ -751,6 +833,43 @@ pub fn item_query(
         );
     }
     Ok((sql, args))
+}
+/// The genres of titles a reader may see in one library (?1) or all (NULL),
+/// for an administrator (?2) or a reader (?3), with the parental check of
+/// ratings::clause as numbered parameters ?4 to ?7 (`User::rating_args`).
+pub const GENRES_SQL: &str = "SELECT min(g.genre COLLATE BINARY),count(DISTINCT g.item_id) FROM ovl_item_genres g
+                     WHERE EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=g.item_id AND (?1 IS NULL OR f.library_id=?1)
+                       AND (?2 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?3)))
+                     AND (?4>=1000 OR coalesce((SELECT coalesce(r.age,?5) FROM ovl_item_ratings r WHERE r.item_id=g.item_id),?6)<=?7)
+                     GROUP BY g.genre COLLATE NOCASE ORDER BY g.genre COLLATE NOCASE LIMIT 500";
+/// `GET /genres`: the genres of the titles the reader may see, with how
+/// many titles have each, optionally in one library.
+async fn genres(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>> {
+    let library = match q.get("library").map(String::as_str) {
+        None | Some("") => None,
+        Some(v) => Some(
+            v.parse::<i64>()
+                .map_err(|_| Error::new(400, "invalid library"))?,
+        ),
+    };
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                let [limit, unknown, unrated, _] = u.rating_args();
+                let mut s = c.prepare_cached(GENRES_SQL)?;
+                let out = s
+                    .query_map(params![library, u.admin, u.id, limit, unknown, unrated, limit], |r| {
+                        Ok(json!({"genre": r.get::<_, String>(0)?, "titles": r.get::<_, i64>(1)?}))
+                    })?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                Ok(Value::Array(out))
+            })
+            .await?,
+    ))
 }
 async fn series(State(app): State<Arc<App>>, Extension(u): Extension<User>) -> Result<Json<Value>> {
     Ok(Json(app.db.call(move|c|{let [limit,unknown,unrated,_]=u.rating_args();let mut s=c.prepare(&format!("SELECT f.library_id,i.series,count(*),count(DISTINCT i.season),sum(coalesce(p.watched,0)) FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE i.series<>'' AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?)) AND {} GROUP BY f.library_id,i.series ORDER BY i.series,f.library_id LIMIT 1000",crate::ratings::clause("i.id")))?;

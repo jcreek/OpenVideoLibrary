@@ -8,7 +8,9 @@
 //! are watched and ten starred (five stars); with `--near`, 1999 of each,
 //! just under the bound where the plan starts from the reader's rows.
 //! Another account has progress on every title, so plans that read other
-//! accounts' rows show.
+//! accounts' rows show. Every title has one of four genres and a year from
+//! 1900 to 2019; ten titles also have the genre "Rare" (1999 with
+//! `--near`). The genre list's query is timed too.
 use ovl_server::{api, auth::User};
 use rusqlite::{Connection, params, params_from_iter};
 use serde_json::json;
@@ -103,7 +105,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 [viewer.id],
             )?;
         }
+        c.execute(
+            "INSERT INTO ovl_item_genres(item_id,genre) SELECT id,CASE id%4 WHEN 0 THEN 'Drama' WHEN 1 THEN 'Comedy' WHEN 2 THEN 'Action' ELSE 'Horror' END FROM items",
+            [],
+        )?;
+        c.execute(
+            "INSERT INTO ovl_item_details(item_id,year) SELECT id,1900+id%120 FROM items",
+            [],
+        )?;
+        if std::env::args().any(|v| v == "--near") {
+            c.execute(
+                "INSERT INTO ovl_item_genres(item_id,genre) SELECT id,'Rare' FROM items WHERE id%50=11 LIMIT 1999",
+                [],
+            )?;
+        } else {
+            c.execute(
+                "INSERT INTO ovl_item_genres(item_id,genre) SELECT id,'Rare' FROM items WHERE id%(?/10)=11",
+                [count],
+            )?;
+        }
         c.execute_batch("ANALYZE")?;
+        for library in [None, Some(1)] {
+            let mut timings = vec![];
+            let mut rows = 0;
+            for _ in 0..7 {
+                let [limit, unknown, unrated, _] = viewer.rating_args();
+                let start = Instant::now();
+                rows = c
+                    .prepare(api::GENRES_SQL)?
+                    .query_map(
+                        params![
+                            library,
+                            viewer.admin,
+                            viewer.id,
+                            limit,
+                            unknown,
+                            unrated,
+                            limit
+                        ],
+                        |r| r.get::<_, String>(0),
+                    )?
+                    .count();
+                timings.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+            results.push(json!({"variant":"genre-list","library":library,"milliseconds":timings,"rows":rows}));
+        }
         for filters in [
             vec![("sort", "added")],
             vec![("sort", "added"), ("library", "1")],
@@ -117,6 +163,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             vec![("stars", "4"), ("library", "1")],
             vec![("stars", "4"), ("sort", "added")],
             vec![("stars", "4"), ("q", "Movie")],
+            vec![("genre", "Drama")],
+            vec![("genre", "Drama"), ("library", "1")],
+            vec![("genre", "Drama"), ("q", "Movie")],
+            vec![("genre", "Rare")],
+            vec![("genre", "Rare"), ("library", "1")],
+            vec![("genre", "Rare"), ("q", "Movie")],
+            vec![("genre", "Rare"), ("sort", "added")],
+            vec![("year_from", "1950"), ("year_to", "1960")],
+            vec![("year_from", "1950"), ("year_to", "1960"), ("library", "1")],
+            vec![("year_from", "1950"), ("year_to", "1950")],
+            vec![("year_from", "1950"), ("year_to", "1950"), ("q", "Movie")],
+            vec![
+                ("genre", "Drama"),
+                ("year_from", "1950"),
+                ("year_to", "1950"),
+            ],
+            vec![
+                ("genre", "Rare"),
+                ("year_from", "1950"),
+                ("year_to", "1960"),
+                ("q", "Movie"),
+            ],
         ] {
             let mut q: HashMap<String, String> = filters
                 .iter()
