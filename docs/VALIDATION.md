@@ -4504,3 +4504,14 @@ Recorded, not fixed:
 - No API test checks the JSON shape over HTTP. The unit test and the
   generated types cover it.
 - The browser test does not check the underline style.
+
+Verification of enhanced LRC lyrics:
+- Locally (Apple M4, macOS) on ec175e0, all passed:
+  - fmt, clippy and the workspace tests;
+  - the Python regressions (40) and the ignored generated-media tests (26);
+  - the web check and build;
+  - Playwright: 119 passed, 1 skipped.
+- N100 over SSH on ec175e0: all eight checks pass. The redacted record is in
+  `docs/validation-n100-lyrics.json`.
+- Runs on b2bcfed were stopped before they finished, once the follow-up
+  review found the stamp-limit fault. They are not counted.
