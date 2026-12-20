@@ -61,7 +61,7 @@ async function setDaily(t:ScheduledTask,at:string|null){
 async function setInterval_(t:ScheduledTask,seconds:number|null){
  const next=await api('admin/schedules/'+t.name,'PUT',{interval_seconds:seconds});
  delete minutes[t.name];
- status=`${labels[t.name]??t.name} now runs ${every(next.interval_seconds)}.`;
+ status=next.daily_at?`${labels[t.name]??t.name} runs daily at ${next.daily_at} server time; its interval is now ${every(next.interval_seconds)}.`:`${labels[t.name]??t.name} now runs ${every(next.interval_seconds)}.`;
  await load();
 }
 let timer:ReturnType<typeof setInterval>|undefined;

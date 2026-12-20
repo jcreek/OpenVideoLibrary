@@ -3898,17 +3898,32 @@ table, `ovl_schedule_times`; a build without it runs every task by its
 interval.
 
 Behaviour:
-- Library scan: the next daily time is worked out from the wall clock each
-  minute (the maintenance tick), so clock and zone changes apply within a
-  minute. A slot runs once: the next is always after the last slot run,
-  even if the clock steps back. A scan already running when the time comes
-  is retried each minute, as for intervals. While a daily time is set the
-  interval scan does not run; clearing it returns to the interval, which
-  runs at once if overdue.
+- Library scan: on every pass of its loop (at least each minute, through
+  the maintenance tick, and when woken at the daily time) the latest daily
+  slot is worked out from the wall clock; a slot that has passed since the
+  last one run runs at once, so a late wake (a busy minute, a resumed
+  suspend) still runs it, and a clock stepping back repeats nothing. Several
+  missed slots run once. Slots that passed before the server started or the
+  time was set are not run late: a server that is off at the daily time
+  scans at the next one (or by the watcher). A scan already running when
+  the time comes is retried each minute, as for intervals. While a daily
+  time is set the interval scan does not run; clearing it returns to the
+  interval, which runs at once if overdue. Wall-clock changes apply within a
+  minute; a change of the system time zone may need a restart, as the C
+  library may keep the zone it read.
 - Live TV refresh: tuners not loaded since the latest daily time are
-  refreshed, checked hourly and woken at the next daily time.
+  refreshed, checked hourly and woken at the next daily time. Unlike the
+  scan, this catches up after downtime, as each tuner records when it was
+  loaded.
 - A time a clock change skips or repeats (daylight saving) runs once, at
-  about that time.
+  about that time. The independent review checked SQLite's mapping by hand:
+  Europe/London 2026-03-29 01:00 and 01:30 map an hour early, America/New
+  York 2026-03-08 02:00 and 02:30 an hour late, America/Santiago 2026-09-06
+  00:00 and 00:30 to 01:00 and 01:30, Australia/Lord_Howe 2026-10-04 02:00
+  to 01:30: each a single run. No test pins these dates.
+- The container image now installs `tzdata`, so `TZ` names a zone there
+  (without zone data, glibc treats an unknown `TZ` as UTC). The image was
+  not rebuilt here; see the platform image checks.
 
 Tests:
 - `schedule::tests::daily_slots_fall_at_the_local_time_around_now`: for
@@ -3917,15 +3932,25 @@ Tests:
   with `TZ=Europe/London`, `TZ=America/St_Johns` (half-hour offset) and
   `TZ=Pacific/Chatham` (45-minute offset): all pass.
   `times_of_day_are_strict`: HH:MM only, 00:00 to 23:59.
+  `each_passed_daily_slot_runs_once`: not run late when set or started
+  after a slot; a slot noticed late runs once; a clock stepping back
+  repeats nothing; several missed slots run once; a new time, or a return
+  to the interval, starts afresh.
 - `administrators_set_a_daily_time_that_survives_a_restart`: administrators
   only; malformed times, extra fields, an empty body and a bad interval
   beside a good time refused, storing nothing; setting keeps the interval;
   `next_run` is at the local time and within a day; kept across a restart;
   cleared alone or together with the interval.
 - `a_daily_refresh_time_refreshes_tuners_not_loaded_since_it`: a tuner
-  loaded after today's time is left (though a one-hour interval would
+  loaded after the latest slot is left (though a one-hour interval would
   refresh it), and one loaded before it is refreshed when the change wakes
-  the check.
+  the check. The load times are set from the slot the server computes, so
+  the test holds across clock changes (also run with
+  `TZ=America/New_York` and `TZ=Australia/Lord_Howe`).
+- Review: the first version kept only the next slot, so a minute tick that
+  woke just after the slot (about one start in 60, every day), a busy
+  database, or a resumed suspend could skip the day's scan with no log. The
+  loop now runs any slot passed since the last one run, with an info log.
 - Ignored, real clock (`a_daily_scan_time_starts_the_scan_at_that_minute`):
   with the daily time set to the next minute, no scan runs before it and the
   scan runs within that minute (passed locally in 61 s).

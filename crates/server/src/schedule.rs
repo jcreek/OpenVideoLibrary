@@ -72,6 +72,37 @@ pub fn slots(c: &rusqlite::Connection, minute: i64, now: i64) -> rusqlite::Resul
     Ok((previous, next))
 }
 
+/// Which daily slots a task has run, so each passed slot runs once: a wake
+/// that comes late (a busy tick, a resumed suspend) still runs it, and a
+/// clock stepping back does not repeat it. Slots that passed before the time
+/// was set, or before the server started, are not run late.
+#[derive(Default)]
+pub struct DailyRuns {
+    minute: Option<i64>,
+    ran: i64,
+}
+
+impl DailyRuns {
+    /// With the task set to `minute` and `previous` the latest slot at or
+    /// before now: whether to run now.
+    pub fn due(&mut self, minute: i64, previous: i64) -> bool {
+        if self.minute != Some(minute) {
+            self.minute = Some(minute);
+            self.ran = previous;
+            return false;
+        }
+        if previous > self.ran {
+            self.ran = previous;
+            return true;
+        }
+        false
+    }
+    /// The task went back to its interval.
+    pub fn clear(&mut self) {
+        self.minute = None;
+    }
+}
+
 /// "HH:MM" as a minute of the day.
 fn parse_time(text: &str) -> Option<i64> {
     let (hours, minutes) = text.split_once(':')?;
@@ -348,6 +379,31 @@ mod tests {
         let (previous, next) = slots(&c, 750, at).unwrap();
         assert_eq!(previous, at);
         assert!(next > at);
+    }
+
+    #[test]
+    fn each_passed_daily_slot_runs_once() {
+        let day = 86_400;
+        let mut runs = DailyRuns::default();
+        // Set (or started) after today's slot: not run late.
+        assert!(!runs.due(180, 1000));
+        assert!(!runs.due(180, 1000));
+        // The next slot passes; noticed late (a later wake): runs once.
+        assert!(runs.due(180, 1000 + day));
+        assert!(!runs.due(180, 1000 + day));
+        // The clock steps back a day: nothing repeats; then the next day runs.
+        assert!(!runs.due(180, 1000));
+        assert!(!runs.due(180, 1000 + day));
+        assert!(runs.due(180, 1000 + 2 * day));
+        // Two slots missed (a long suspend): one run, not two.
+        assert!(runs.due(180, 1000 + 4 * day));
+        assert!(!runs.due(180, 1000 + 4 * day));
+        // A new time starts afresh, without running at once.
+        assert!(!runs.due(240, 4600 + 4 * day));
+        assert!(runs.due(240, 4600 + 5 * day));
+        // Back to the interval and then a time again: afresh.
+        runs.clear();
+        assert!(!runs.due(240, 4600 + 6 * day));
     }
 
     #[test]

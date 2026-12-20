@@ -2466,15 +2466,19 @@ async fn a_daily_refresh_time_refreshes_tuners_not_loaded_since_it() {
     .await;
     assert_eq!(status, 201, "{v}");
     let now = ovl_server::auth::now();
-    // The daily time two hours ago, in the server's local time.
-    let daily: String = rusqlite::Connection::open_in_memory()
-        .unwrap()
+    // The daily time about two hours ago, in the server's local time, and
+    // the slot the server works out for it (exact across clock changes).
+    let local = rusqlite::Connection::open_in_memory().unwrap();
+    let daily: String = local
         .query_row(
             "SELECT strftime('%H:%M',?,'unixepoch','localtime')",
             [now - 2 * 3600],
             |r| r.get(0),
         )
         .unwrap();
+    let minute = daily[..2].parse::<i64>().unwrap() * 60 + daily[3..].parse::<i64>().unwrap();
+    let (slot, _) = ovl_server::schedule::slots(&local, minute, now).unwrap();
+    assert!(slot <= now);
     let set_refreshed = |at: i64| {
         let app = app.clone();
         async move {
@@ -2499,7 +2503,8 @@ async fn a_daily_refresh_time_refreshes_tuners_not_loaded_since_it() {
     };
     // Loaded an hour ago, after today's time: not due, even though a
     // one-hour interval would make it so.
-    let recent = now - 3600;
+    let recent = (slot + 60).min(now - 3601);
+    assert!(recent > slot, "the slot is over an hour ago");
     set_refreshed(recent).await;
     let schedule = |body: Value| {
         let router = router.clone();
@@ -2524,7 +2529,7 @@ async fn a_daily_refresh_time_refreshes_tuners_not_loaded_since_it() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(refreshed(app.clone()).await, recent);
     // Loaded three hours ago, before it: refreshed when the check wakes.
-    let old = now - 3 * 3600;
+    let old = slot - 3600;
     set_refreshed(old).await;
     let (status, _) = schedule(json!({"daily_at":daily})).await;
     assert_eq!(status, 200);

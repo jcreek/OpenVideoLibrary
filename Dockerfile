@@ -15,7 +15,7 @@ COPY crates ./crates
 RUN cargo build --locked --release --package ovl-server
 
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates vainfo mesa-va-drivers && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends intel-media-va-driver; fi && rm -rf /var/lib/apt/lists/* && useradd -u 10001 -m ovl && mkdir /data && chown ovl /data
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg ca-certificates tzdata vainfo mesa-va-drivers && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends intel-media-va-driver; fi && rm -rf /var/lib/apt/lists/* && useradd -u 10001 -m ovl && mkdir /data && chown ovl /data
 COPY --from=server /src/target/release/ovl-server /usr/local/bin/ovl
 COPY --from=web /src/web/dist /opt/ovl/web
 COPY LICENSE /usr/share/doc/openvideolibrary/LICENSE
