@@ -1524,8 +1524,8 @@ async fn recordings_are_scheduled_within_their_limits_and_permissions() {
     .await;
     assert_eq!(status, 201, "{v}");
     assert!(
-        real.join(".ovl-recordings").is_file(),
-        "the marker is written where the link leads"
+        !real.join(".ovl-recordings").exists(),
+        "scheduling alone writes nothing into the folder"
     );
     let (status, v) = request(
         &router,
@@ -2304,14 +2304,24 @@ async fn a_recording_folder_without_its_marker_is_left_alone() {
     let (app, router, admin, _, _) = setup_with(cfg).await;
     let channel = news_channel(&router, &admin, root.path(), "http://127.0.0.1:9/news.ts").await;
     let t = now();
-    let id: i64 = app
+    let folder = std::fs::canonicalize(&dest)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let (id, elsewhere): (i64, i64) = app
         .db
         .call(move |c| {
             c.execute(
-                "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,created) VALUES(1,?,'News One','On the share',?,?,'completed','share.ts',0)",
-                rusqlite::params![channel, t - 90_000, t - 86_400],
+                "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,folder,created) VALUES(1,?,'News One','On the share',?,?,'completed','share.ts',?,0)",
+                rusqlite::params![channel, t - 90_000, t - 86_400, folder],
             )?;
-            Ok(c.last_insert_rowid())
+            let id = c.last_insert_rowid();
+            // Recorded into a folder used before this one.
+            c.execute(
+                "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,folder,created) VALUES(1,?,'News One','Elsewhere',?,?,'completed','old.ts','/previous/recordings',0)",
+                rusqlite::params![channel, t - 600, t - 300],
+            )?;
+            Ok((id, c.last_insert_rowid()))
         })
         .await
         .unwrap();
@@ -2338,6 +2348,20 @@ async fn a_recording_folder_without_its_marker_is_left_alone() {
         .0,
         503
     );
+    // A record from a previous folder can still be deleted: only the record
+    // goes, as its file is not reachable.
+    assert_eq!(
+        request(
+            &router,
+            "DELETE",
+            &format!("/api/v1/livetv/recordings/{elsewhere}"),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        204
+    );
     tokio::time::sleep(Duration::from_millis(500)).await;
     let (_, list) = request(
         &router,
@@ -2356,5 +2380,37 @@ async fn a_recording_folder_without_its_marker_is_left_alone() {
         !dest.join(".ovl-recordings").exists(),
         "and nothing is written there"
     );
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_new_recording_folder_is_not_held_to_an_old_ones_marker() {
+    // Recordings exist from another folder; a fresh folder accepts new ones.
+    let root = TempDir::new().unwrap();
+    let dest = root.path().join("fresh");
+    std::fs::create_dir_all(&dest).unwrap();
+    let mut cfg = config(root.path());
+    cfg.recordings = Some(dest.clone());
+    let (app, router, admin, _, _) = setup_with(cfg).await;
+    let channel = news_channel(&router, &admin, root.path(), "http://127.0.0.1:9/news.ts").await;
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_recordings(user_id,channel_id,channel_name,title,start,stop,status,file,folder,created) VALUES(1,?,'News One','Old',0,60,'completed','old.ts','/previous/recordings',0)",
+                [channel],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/recordings",
+        Some(&admin),
+        Some(json!({"ChannelID":channel,"Start":now()+3600,"Stop":now()+3700})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
     app.shutdown().await;
 }

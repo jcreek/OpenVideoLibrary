@@ -3588,11 +3588,21 @@ written.
   to, and only because an administrator made it both (the exception to
   read-only media, stated in README). Files being recorded carry a
   `.partial` suffix, which the scanner ignores, and are renamed when done.
-- Unmounted folders: a marker file (`.ovl-recordings`) is written with the
-  first recording. Once recordings exist, a folder without it (an unmounted
-  share's mount point, say) is unavailable: nothing is recorded into it, and
-  deletion and retention leave the records alone. Filesystem checks of the
-  folder time out after 10 seconds and count as unavailable.
+- Unmounted folders: each recording notes the folder it was written into
+  (its resolved path), and a marker file (`.ovl-recordings`) is written when
+  a recording first starts there. Once recordings exist in that folder, a
+  folder without the marker (an unmounted share's mount point, say) is
+  unavailable: nothing is recorded into it, and deletion and retention leave
+  those records alone. To bring back a folder whose marker was lost (copied
+  without hidden files, say), an administrator creates an empty
+  `.ovl-recordings` file in it. Records from a folder used before can still
+  be deleted, record only, as their files are not reachable; a new folder is
+  not held to an old one's marker. The marker cannot help on first use: a
+  share unmounted when its first recording starts is recorded into the bare
+  mount point. Filesystem checks of the folder time out after 10 seconds and
+  count as unavailable. A library is checked against the recording folder
+  when added only if the folder resolves at the time; recording itself
+  refuses a folder inside a library whenever it starts.
 - Files: MPEG-TS stream copies of one video and one audio track (as live
   playback takes them, so an HLS master playlist is not fetched in every
   variant), named from the title (at most 150 bytes of it), start and ID with
@@ -3606,7 +3616,9 @@ written.
   and 1,000 in all per account, at most `OVL_MAX_RECORDINGS` (2, at most 16)
   at any moment, counted over the whole requested time when scheduling (back
   to back is no overlap). A recording due while all slots are busy waits for
-  one to end, and fails only if its own end passes first. Each running
+  one to end, and fails only if its own end passes first; as a running
+  recording may run up to 30 seconds past its end, the next can start that
+  much late. Each running
   recording checks free space against `OVL_MIN_FREE_BYTES` every 5 seconds
   and its owner's Live TV access every 30 seconds, and stops when either
   fails, keeping what was recorded. FFmpeg ends a recording at its length (in
@@ -3629,9 +3641,13 @@ written.
   are deleted hourly with their files, oldest first, up to 1,000 a pass; one
   whose file cannot be removed is skipped.
 - Status: a recording that reaches its length is completed; one stopped on
-  request is completed with "stopped early"; one whose FFmpeg ends before the
-  scheduled end is completed with a note (a source sent faster than real
-  time ends early too); errors fail it with the reason, keeping any file.
+  request is completed with "stopped early". One whose FFmpeg ends before the
+  scheduled end fails with "the stream ended early" if it ran less than half
+  of its length, and is otherwise completed with a note (a source sent
+  faster than real time ends early too). Errors fail it with the reason,
+  keeping any file. A recording's file is noted before it is created, so a
+  crash between the two leaves nothing untracked; a recording that could not
+  be settled keeps its partial name.
 
 Tests:
 - `dvr::tests` covers overlap counting and file names, including long names
@@ -3640,8 +3656,8 @@ Tests:
   (crates/server/tests/livetv.rs): off without a folder; a folder inside a
   library refused, and a library containing it refused when added; the data
   folder inside the recording folder and the reverse refused; a folder
-  reached through a link resolved, with the marker written there, and the
-  folder itself accepted as a library; Live TV required; bad bodies, times,
+  reached through a link resolved (scheduling alone writes nothing there),
+  and the folder itself accepted as a library; Live TV required; bad bodies, times,
   lengths, titles, channels and Seconds; the overlap limit including back to
   back and a freed slot; default and trimmed titles; own and administrator
   lists; another account's recording not found for stop and delete;
@@ -3652,9 +3668,12 @@ Tests:
   channel whose address is a local file refused when its recording starts,
   retention deleting an old file and leaving a link's target and the link
   alone, and deleting a finished recording's file.
-- `a_recording_folder_without_its_marker_is_left_alone`: with recordings on
-  record and no marker, scheduling and deleting answer 503, retention keeps
-  the record, and nothing is written.
+- `a_recording_folder_without_its_marker_is_left_alone`: with recordings in
+  that folder and no marker, scheduling and deleting answer 503, retention
+  keeps the record, nothing is written, and a record from a previous folder
+  is still deleted (record only).
+- `a_new_recording_folder_is_not_held_to_an_old_ones_marker`: records from
+  another folder do not block scheduling into a fresh one.
 - `a_recording_copies_the_channel_and_stops_on_request` (ignored, FFmpeg,
   one slot): a short recording completes as an MPEG-TS file of the reported
   size with no partial file left; two back-to-back recordings both complete;

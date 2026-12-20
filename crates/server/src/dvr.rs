@@ -110,29 +110,25 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 }
 
 /// The configured recording folder, checked: it exists, is a folder, is
-/// separate from the data folder, does not lie inside a library's folder
-/// (it may be one), and carries the marker once recordings exist.
-async fn destination(app: &Arc<App>) -> Result<PathBuf> {
+/// separate from the data folder and does not lie inside a library's folder
+/// (it may be one). Once recordings have been written into this folder (by
+/// its resolved path), it must carry the marker; `start` writes the marker
+/// when missing and nothing has been recorded there yet.
+async fn destination(app: &Arc<App>, start: bool) -> Result<PathBuf> {
     let Some(configured) = app.config.recordings.clone() else {
         return Err(Error::new(409, "recordings are not configured"));
     };
     let data = app.config.data.clone();
-    let (roots, recorded): (Vec<String>, bool) = app
+    let roots: Vec<String> = app
         .db
         .call(|c| {
-            let roots = c
-                .prepare("SELECT path FROM libraries")?
+            Ok(c.prepare("SELECT path FROM libraries")?
                 .query_map([], |r| r.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            let recorded = c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM ovl_recordings WHERE file IS NOT NULL)",
-                [],
-                |r| r.get(0),
-            )?;
-            Ok((roots, recorded))
+                .collect::<rusqlite::Result<_>>()?)
         })
         .await?;
-    blocking(move || {
+    let unavailable = || Error::new(503, "recording folder unavailable");
+    let dest = blocking(move || {
         let unavailable = || Error::new(503, "recording folder unavailable");
         let dest = std::fs::canonicalize(&configured).map_err(|_| unavailable())?;
         if !std::fs::metadata(&dest)
@@ -158,30 +154,66 @@ async fn destination(app: &Arc<App>) -> Result<PathBuf> {
                 ));
             }
         }
-        let marker = dest.join(MARKER);
-        match std::fs::symlink_metadata(&marker) {
-            Ok(meta) if meta.is_file() => {}
-            Ok(_) => return Err(unavailable()),
-            Err(_) if recorded => {
-                return Err(Error::new(
-                    503,
-                    "recording folder unavailable: its marker file is missing (is it mounted?)",
-                ));
-            }
-            Err(_) => {
-                use std::io::Write;
-                let mut file = std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&marker)
-                    .map_err(|_| unavailable())?;
-                let _ = file.write_all(b"OpenVideoLibrary recordings folder\n");
-            }
-        }
         Ok(dest)
     })
     .await
-    .unwrap_or_else(|| Err(Error::new(503, "recording folder unavailable")))
+    .unwrap_or_else(|| Err(unavailable()))?;
+    let folder = dest.to_string_lossy().into_owned();
+    let recorded: bool = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM ovl_recordings WHERE folder=? AND file IS NOT NULL)",
+                [folder],
+                |r| r.get(0),
+            )?)
+        })
+        .await?;
+    let marker = dest.join(MARKER);
+    blocking(move || {
+        let unavailable = || Error::new(503, "recording folder unavailable");
+        match std::fs::symlink_metadata(&marker) {
+            Ok(meta) if meta.is_file() => Ok(()),
+            Ok(_) => Err(unavailable()),
+            Err(_) if recorded => Err(Error::new(
+                503,
+                "recording folder unavailable: its marker file (.ovl-recordings) is missing; is it mounted?",
+            )),
+            Err(_) if !start => Ok(()),
+            Err(_) => {
+                use std::io::Write;
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&marker)
+                {
+                    Ok(mut file) => {
+                        let _ = file.write_all(b"OpenVideoLibrary recordings folder\n");
+                        Ok(())
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+                    Err(_) => Err(unavailable()),
+                }
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|| Err(unavailable()))?;
+    Ok(dest)
+}
+
+/// Whether a recording written into `folder` belongs to the configured
+/// folder. A record with none noted counts as here.
+async fn here(app: &App, folder: Option<&str>) -> bool {
+    if app.config.recordings.is_none() {
+        return false;
+    }
+    match (folder, configured_folder(app).await) {
+        (None, _) => true,
+        (Some(folder), Some(current)) => current.to_string_lossy() == folder,
+        // Unresolvable now: assume it is, so the folder check answers.
+        (Some(_), None) => true,
+    }
 }
 
 /// The configured folder's canonical path, if it resolves; for refusing a
@@ -371,7 +403,7 @@ pub async fn create(
     let b: NewRecording = auth::parse(&body)?;
     require(&app, u).await?;
     // Unconfigured, unavailable or misplaced folders are reported at once.
-    destination(&app).await?;
+    destination(&app, false).await?;
     let now = auth::now();
     let (start, stop) = match (b.start, b.stop, b.seconds) {
         (Some(start), Some(stop), None) => (start.max(now), stop),
@@ -468,13 +500,13 @@ pub async fn create(
 
 /// A recording the caller may change: their own, or any for an
 /// administrator. Others' are not found.
-async fn owned(app: &App, u: User, id: i64) -> Result<(String, Option<String>)> {
+async fn owned(app: &App, u: User, id: i64) -> Result<(String, Option<String>, Option<String>)> {
     app.db
         .call(move |c| {
             c.query_row(
-                "SELECT status,file FROM ovl_recordings WHERE id=? AND (? OR user_id=?)",
+                "SELECT status,file,folder FROM ovl_recordings WHERE id=? AND (? OR user_id=?)",
                 params![id, u.admin, u.id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or_else(|| Error::new(404, "recording not found"))
@@ -491,7 +523,7 @@ pub async fn stop(
     Path(id): Path<i64>,
 ) -> Result<StatusCode> {
     require(&app, u).await?;
-    let (status, _) = owned(&app, u, id).await?;
+    let (status, _, _) = owned(&app, u, id).await?;
     match status.as_str() {
         "scheduled" => {
             let changed = app
@@ -522,18 +554,19 @@ pub async fn delete(
     Path(id): Path<i64>,
 ) -> Result<StatusCode> {
     require(&app, u).await?;
-    let (status, file) = owned(&app, u, id).await?;
+    let (status, file, folder) = owned(&app, u, id).await?;
     if status == "recording" {
         return Err(Error::new(409, "stop the recording before deleting it"));
     }
-    if let Some(file) = &file {
-        // A configured folder that is unavailable keeps the record, so the
-        // file is not lost track of; with none configured only the record goes.
-        match destination(&app).await {
+    if let Some(file) = &file
+        && here(&app, folder.as_deref()).await
+    {
+        // An unavailable folder keeps the record, so the file is not lost
+        // track of. A file in another folder (recording was moved, or is
+        // off) is not reachable: only its record goes.
+        match destination(&app, false).await {
             Ok(dest) => remove_file(&dest, file).await?,
-            Err(e) if app.config.recordings.is_some() && e.0 != StatusCode::CONFLICT => {
-                return Err(e);
-            }
+            Err(e) if e.0 != StatusCode::CONFLICT => return Err(e),
             Err(_) => {}
         }
     }
@@ -589,12 +622,12 @@ pub fn start(app: Arc<App>) {
 /// renamed and kept (or removed when empty); one whose end is more than a
 /// minute ahead continues in a new recording.
 async fn recover(app: &Arc<App>) -> Result<()> {
-    let cut: Vec<(i64, Option<String>)> = app
+    let cut: Vec<(i64, Option<String>, Option<String>)> = app
         .db
         .call(|c| {
             Ok(
-                c.prepare("SELECT id,file FROM ovl_recordings WHERE status='recording'")?
-                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                c.prepare("SELECT id,file,folder FROM ovl_recordings WHERE status='recording'")?
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                     .collect::<rusqlite::Result<_>>()?,
             )
         })
@@ -602,12 +635,19 @@ async fn recover(app: &Arc<App>) -> Result<()> {
     if cut.is_empty() {
         return Ok(());
     }
-    let dest = destination(app).await.ok();
+    let dest = destination(app, false).await.ok();
     let mut results = Vec::new();
-    for (id, file) in cut {
+    for (id, file, folder) in cut {
+        let reachable = match (&dest, folder.as_deref()) {
+            (Some(dest), Some(folder)) => dest.to_string_lossy() == folder,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
         let (file, bytes) = match (&dest, file) {
-            (Some(dest), Some(file)) => settle(dest, &file).await,
-            (_, file) => (file, 0),
+            (Some(dest), Some(file)) if reachable => settle(dest, &file).await,
+            // Not settled: the file on disk still has its partial name.
+            (_, Some(file)) => (Some(format!("{file}{PARTIAL}")), 0),
+            (_, None) => (None, 0),
         };
         results.push((id, file, bytes));
     }
@@ -760,7 +800,7 @@ async fn run_due(app: &Arc<App>) -> Result<Duration> {
                 // Its record is gone (its owner was deleted): so is the file.
                 if saved == Some(0)
                     && let Some(file) = file
-                    && let Ok(dest) = destination(&app).await
+                    && let Ok(dest) = destination(&app, false).await
                 {
                     let _ = remove_file(&dest, &file).await;
                 }
@@ -852,7 +892,7 @@ async fn record(
     if !crate::livetv::allowed_stream(&url) {
         return failed("the channel's address is not allowed");
     }
-    let dest = match destination(app).await {
+    let dest = match destination(app, true).await {
         Ok(dest) => dest,
         Err(e) => return failed(&e.1),
     };
@@ -864,6 +904,22 @@ async fn record(
     }
     let name = file_name(due.id, &due.title, due.start);
     let partial = format!("{name}{PARTIAL}");
+    // Noted before the file exists, so a crash between the two leaves a
+    // record recovery can settle rather than an untracked file.
+    let (id, stored, folder) = (due.id, name.clone(), dest.to_string_lossy().into_owned());
+    if app
+        .db
+        .call(move |c| {
+            Ok(c.execute(
+                "UPDATE ovl_recordings SET file=?,folder=? WHERE id=?",
+                params![stored, folder, id],
+            )?)
+        })
+        .await
+        .is_err()
+    {
+        return failed("the recording could not be saved");
+    }
     let created = {
         let path = dest.join(&partial);
         blocking(move || {
@@ -878,22 +934,6 @@ async fn record(
         Some(Ok(file)) => file,
         _ => return failed("the recording file could not be created"),
     };
-    let id = due.id;
-    let stored = name.clone();
-    if app
-        .db
-        .call(move |c| {
-            Ok(c.execute(
-                "UPDATE ovl_recordings SET file=? WHERE id=?",
-                params![stored, id],
-            )?)
-        })
-        .await
-        .is_err()
-    {
-        let _ = remove_file(&dest, &partial).await;
-        return failed("the recording could not be saved");
-    }
     let remaining = (due.stop - auth::now()).max(1);
     let mut args = crate::playback::live_input_args(&url);
     // One video and one audio track, as live playback takes: an HLS master
@@ -925,6 +965,7 @@ async fn record(
         vec![file],
     );
     tokio::pin!(process);
+    let began = tokio::time::Instant::now();
     let end = tokio::time::Instant::now() + Duration::from_secs(remaining as u64 + END_GRACE);
     let mut tick = tokio::time::interval(CHECK_EVERY);
     tick.tick().await;
@@ -968,8 +1009,12 @@ async fn record(
         (Some(Reason::Full), _) => ("failed", Some("the recording folder is full".to_owned())),
         (Some(Reason::Revoked), _) => ("failed", Some("live TV access was removed".to_owned())),
         (None, Ok(_)) if auth::now() >= due.stop - 5 => ("completed", None),
-        // A source sent faster than real time reaches the length early too,
-        // so the file is kept as recorded, with a note.
+        // A source that died well before the end failed; one sent faster
+        // than real time reaches the length early too, so most of the way
+        // there counts as recorded, with a note.
+        (None, Ok(_)) if began.elapsed().as_secs() * 2 < remaining as u64 => {
+            ("failed", Some("the stream ended early".to_owned()))
+        }
         (None, Ok(_)) => (
             "completed",
             Some("the stream ended before the scheduled end".to_owned()),
@@ -986,26 +1031,29 @@ async fn retain(app: &Arc<App>) -> Result<()> {
     let Some(keep) = app.config.recording_keep else {
         return Ok(());
     };
-    let Ok(dest) = destination(app).await else {
+    let Ok(dest) = destination(app, false).await else {
         return Ok(());
     };
+    let current = dest.to_string_lossy().into_owned();
     let before = auth::now() - keep.as_secs() as i64;
     let mut after = (i64::MIN, i64::MIN);
     for _ in 0..10 {
-        let old: Vec<(i64, i64, Option<String>)> = app
+        let old: Vec<(i64, i64, Option<String>, Option<String>)> = app
             .db
             .call(move |c| {
-                Ok(c.prepare("SELECT id,stop,file FROM ovl_recordings WHERE status IN ('completed','failed','cancelled','interrupted') AND stop<? AND (stop,id)>(?,?) ORDER BY stop,id LIMIT 100")?
-                    .query_map(params![before, after.0, after.1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                Ok(c.prepare("SELECT id,stop,file,folder FROM ovl_recordings WHERE status IN ('completed','failed','cancelled','interrupted') AND stop<? AND (stop,id)>(?,?) ORDER BY stop,id LIMIT 100")?
+                    .query_map(params![before, after.0, after.1], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
                     .collect::<rusqlite::Result<_>>()?)
             })
             .await?;
-        let Some(&(last, stop, _)) = old.last() else {
+        let Some(&(last, stop, _, _)) = old.last() else {
             break;
         };
         after = (stop, last);
-        for (id, _, file) in old {
+        for (id, _, file, folder) in old {
+            // A file in another folder is not reachable: its record goes.
             if let Some(file) = file
+                && folder.as_deref().is_none_or(|f| f == current)
                 && let Err(error) = remove_file(&dest, &file).await
             {
                 tracing::warn!(%error, recording = id, "old recording not removed");

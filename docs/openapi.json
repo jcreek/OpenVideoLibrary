@@ -3020,7 +3020,7 @@
         }
       },
       "post": {
-        "summary": "Schedule a recording of a channel. Written as an MPEG-TS stream copy into the configured recording folder, which must be separate from the data folder and not inside a library's folder. Recordings that overlap may number at most max_recordings at any moment. The folder may itself be a library's folder (recordings are written with a .partial suffix until done); a library may not contain it. A marker file (.ovl-recordings) is written with the first recording; once recordings exist, a folder without it is unavailable.",
+        "summary": "Schedule a recording of a channel. Written as an MPEG-TS stream copy into the configured recording folder, which must be separate from the data folder and not inside a library's folder. Recordings that overlap may number at most max_recordings at any moment. The folder may itself be a library's folder (recordings are written with a .partial suffix until done); a library may not contain it. A marker file (.ovl-recordings) is written when recording first starts there; once recordings exist in that folder, it is unavailable without it.",
         "operationId": "post__livetv_recordings",
         "requestBody": {
           "required": true,
@@ -4531,15 +4531,24 @@
             "type": "integer"
           },
           "Start": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "description": "Unix seconds; a time in the past means now. At most 30 days ahead. Give with Stop, or give Seconds instead."
           },
           "Stop": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "description": "Unix seconds, after Start and in the future; at most 12 hours after the start."
           },
           "Seconds": {
-            "type": "integer",
+            "type": [
+              "integer",
+              "null"
+            ],
             "minimum": 1,
             "description": "Instead of Start and Stop: record from now for this long (at most 12 hours), whatever the client's clock."
           },
