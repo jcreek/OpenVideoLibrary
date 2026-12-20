@@ -4444,3 +4444,12 @@ Recorded, not fixed: Unicode and replaced-character folder names. A track
 tagged as another word in an artist's tree (`Band/Live/` tagged `Live`)
 serves that folder's cover. It only exposes a folder the caller can already
 play from.
+
+Verification of artist images:
+- Locally (Apple M4, macOS) on ba95d4f and again on fdd0982, all passed:
+  - fmt, clippy and the workspace tests;
+  - the Python regressions (40) and the ignored generated-media tests (26);
+  - the web check and build;
+  - Playwright: 119 passed, 1 skipped.
+- N100 over SSH: all eight checks pass on ba95d4f and on fdd0982. The
+  redacted record for fdd0982 is in `docs/validation-n100-artist-images.json`.
