@@ -4359,15 +4359,25 @@ artist's own folder, as Jellyfin reads one for music:
 - The folders come from the artist's tracks that the caller may play, read
   with the same grant and parental checks as the track list: at most 50
   tracks, in path order.
-- For each track, its folder and that folder's parent are used, when named
-  as the artist (ignoring case) and inside the library's folder. The
+- For each track, its folder's parent and then its folder are used, when
+  named as the artist (ignoring case) and inside the library's folder. The
   library's own folder is never used, so a flat library has no artist
   images. A compilation folder not named as its artist is not used. At most
   4 folders are tried.
-- In each folder, `artist.jpg`, `artist.png`, `artist.webp`, then
-  `folder.jpg`, `folder.png`, `folder.webp` are tried. A path that resolves
-  elsewhere (a symbolic link) is skipped. The file is then opened through
-  the anchored, no-follow open used for artwork, at most 20 MiB.
+- `artist.jpg`, `artist.png`, `artist.webp` are tried in every folder before
+  `folder.jpg`, `folder.png`, `folder.webp`. So in a self-titled
+  `Artist/Artist/` album, the artist's own image or folder wins over the
+  album's cover.
+- A path that resolves elsewhere (a symbolic link) is skipped. The file is
+  then opened through the anchored, no-follow open used for artwork. The
+  20 MiB limit is checked before that open, not on the opened handle.
+- The whole lookup runs as one tracked blocking task, limited to 5 seconds
+  like the media open, so a hung mount answers 504 instead of holding
+  threads. This was not tested against a hung mount.
+- Folder names are compared with `to_lowercase` and no Unicode
+  normalisation. So an NFD folder (`Björk` from macOS) does not match an NFC
+  tag, and `AC/DC` saved as `AC_DC` never matches. Both simply have no
+  image.
 - An artist with no track the caller may play is 404, whatever is on disk.
 - The web artists view shows the image on each artist card and drops it when
   there is none.
@@ -4381,6 +4391,45 @@ Tests:
   - 400 for bad parameters;
   - a reader without the library (404), then with it (200);
   - a parental limit hiding a rated artist's image.
+  - a self-titled album serving the artist's folder;
+  - a linked artist folder, stale tags and a non-music library, each 404.
+- Unit test `artist_folders_are_named_inside_the_root_parent_first_and_capped`
+  covers the order, the root and outside paths, and the cap of 4 when one
+  track adds two folders.
 - Playwright (Chromium as Chrome, Firefox, WebKit), "music library tags and
   decoded audio queue playback", checks that an artist whose tracks sit in the
-  library's own folder shows no broken image.
+  library's own folder shows no broken image. No browser test shows a real
+  artist image.
+
+The artist lookup has a new index, `ovl_music_tags_artist(artist,file_id)`.
+It is built at the first start after upgrading. Measured on an Apple M4 with
+SQLite 3.54, on a synthetic table of 100,000 tracks over 2,000 artists (20
+runs averaged, three repeats each):
+
+| Plan | Time per lookup |
+| --- | --- |
+| Before: scan of `media_files` | 30.4–30.9 ms |
+| After: search on the new index | 0.04–0.05 ms |
+
+The new index is chosen with or without `ANALYZE` statistics. Without them,
+a temporary sort of at most the artist's rows is added. This was not measured
+on the N100, and the cost of building the index on a large existing library
+was not measured.
+
+Review: no blocking findings. Fixed:
+- Important: the file checks ran with no time limit on the shared blocking
+  pool, up to 60 per card. The lookup is now bounded, as above.
+- Important: no index for the per-card lookup. The index above was added.
+- Minor: the folder cap could reach 5. Now it is a real cap of 4.
+- Minor: a self-titled album served the album's cover. The parent is now
+  tried first, and names before folders.
+- Minor: the web cards removed the image element. The list is now keyed by
+  library and artist, and failed images are remembered per artist.
+- Minor: OpenAPI did not list 206/304, the non-music 404 or the new 504.
+  These were added, and the size check above is described accurately.
+- Minor: test gaps, now covered above.
+
+Recorded, not fixed: Unicode and replaced-character folder names. A track
+tagged as another word in an artist's tree (`Band/Live/` tagged `Live`)
+serves that folder's cover. It only exposes a folder the caller can already
+play from.

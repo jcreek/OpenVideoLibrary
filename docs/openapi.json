@@ -2371,7 +2371,7 @@
       "get": {
         "operationId": "get__music_artists_image",
         "summary": "Serve an artist's image from the artist's own folder",
-        "description": "Looks in the folder of the artist's tracks the caller may play (library grant and parental limit), or that folder's parent, when it is named as the artist (ignoring case) and inside the library's folder but not that folder: artist.jpg/png/webp, then folder.jpg/png/webp. Symbolic links are not followed. At most 50 tracks and 4 folders are considered.",
+        "description": "Looks in the folders of the artist's current tracks the caller may play (library grant and parental limit): each track's folder's parent, then its folder, when named as the artist (ignoring case) and inside the library's folder but not that folder. artist.jpg/png/webp is tried in every folder before folder.jpg/png/webp. Paths that resolve elsewhere are skipped. At most 50 tracks and 4 folders are considered, and the file lookup is limited to 5 seconds. Served like other artwork, so Range and conditional requests are honoured.",
         "parameters": [
           {
             "name": "library",
@@ -2434,8 +2434,24 @@
           "403": {
             "description": "Insufficient access"
           },
+          "206": {
+            "description": "Partial content for a Range request"
+          },
+          "304": {
+            "description": "Not modified"
+          },
           "404": {
-            "description": "No track of this artist the caller may play, or no image",
+            "description": "Not a music library, no current track of this artist the caller may play, or no image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "The image lookup timed out",
             "content": {
               "application/json": {
                 "schema": {

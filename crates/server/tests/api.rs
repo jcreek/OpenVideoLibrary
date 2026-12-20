@@ -12388,6 +12388,8 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
         "Compilations/Mix",
         "Linked/Album",
         "Rated/Album",
+        "Self/Self",
+        "Stale/Album",
     ] {
         std::fs::create_dir_all(music.join(dir)).unwrap();
     }
@@ -12403,6 +12405,14 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
     )
     .unwrap();
     std::fs::write(music.join("artist.jpg"), b"root-image").unwrap();
+    // Self-titled album: the artist's image, not the album's cover.
+    std::fs::write(music.join("Self/folder.jpg"), b"self-artist").unwrap();
+    std::fs::write(music.join("Self/Self/folder.jpg"), b"self-album").unwrap();
+    std::fs::write(music.join("Stale/artist.jpg"), b"stale-image").unwrap();
+    // An artist folder that is a link out of the library.
+    std::fs::create_dir_all(root.path().join("elsewhere/Album")).unwrap();
+    std::fs::write(root.path().join("elsewhere/artist.jpg"), b"elsewhere").unwrap();
+    std::os::unix::fs::symlink(root.path().join("elsewhere"), music.join("Away")).unwrap();
     let tracks = [
         ("Band/First/01.mp3", "Band"),
         ("Solo/01.mp3", "Solo"),
@@ -12410,6 +12420,9 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
         ("Linked/Album/01.mp3", "Linked"),
         ("Rated/Album/01.mp3", "Rated"),
         ("Loose.mp3", "music"),
+        ("Self/Self/01.mp3", "Self"),
+        ("Away/Album/01.mp3", "Away"),
+        ("Stale/Album/01.mp3", "Stale"),
     ];
     let music_path = music.to_string_lossy().into_owned();
     let paths: Vec<(String, String)> = tracks
@@ -12425,6 +12438,8 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
         .call(move |c| {
             c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(40,'Music',?,'movie')", [&music_path])?;
             c.execute("INSERT INTO ovl_music_libraries(library_id) VALUES(40)", [])?;
+            // Not a music library, over the same folder.
+            c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(41,'Films',?,'movie')", [format!("{music_path}-films")])?;
             for (path, artist) in &paths {
                 c.execute("INSERT INTO items(title) VALUES('t')", [])?;
                 let item = c.last_insert_rowid();
@@ -12434,6 +12449,9 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
                     "INSERT INTO ovl_music_tags(file_id,mtime,size,title,artist,album,disc,track) VALUES(?,1,1,'t',?,'a',1,1)",
                     rusqlite::params![file, artist],
                 )?;
+                if artist == "Stale" {
+                    c.execute("UPDATE media_files SET mtime=2 WHERE id=?", [file])?;
+                }
                 if artist == "Rated" {
                     c.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')", [item])?;
                 }
@@ -12471,6 +12489,25 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
     assert_eq!(image(&admin, "library=40&artist=Linked").await.0, 404);
     assert_eq!(image(&admin, "library=40&artist=music").await.0, 404);
     assert_eq!(image(&admin, "library=40&artist=Nobody").await.0, 404);
+    assert_eq!(
+        image(&admin, "library=40&artist=Self").await.1,
+        json!({"text":"self-artist"})
+    );
+    assert_eq!(
+        image(&admin, "library=40&artist=Away").await.0,
+        404,
+        "linked artist folder"
+    );
+    assert_eq!(
+        image(&admin, "library=40&artist=Stale").await.0,
+        404,
+        "tags older than the file"
+    );
+    assert_eq!(
+        image(&admin, "library=41&artist=Band").await.0,
+        404,
+        "not a music library"
+    );
     for query in [
         "library=40&artist=",
         "library=x&artist=Band",

@@ -298,9 +298,14 @@ const ARTIST_IMAGES: &[&str] = &[
     "folder.webp",
 ];
 
+/// Folders an artist's image may be in, at most this many.
+const ARTIST_FOLDERS: usize = 4;
+
 /// The folders an artist's image may be in: for each of the artist's
-/// tracks, its folder or that folder's parent, if named as the artist
-/// (ignoring case) and inside the library's folder but not that folder.
+/// tracks, its folder's parent then its folder, if named as the artist
+/// (ignoring case) and inside the library's folder but not that folder; at
+/// most [`ARTIST_FOLDERS`]. The parent comes first so that, in a
+/// self-titled `Artist/Artist/` album, the artist's folder wins.
 pub fn artist_folders(
     root: &std::path::Path,
     artist: &str,
@@ -311,7 +316,7 @@ pub fn artist_folders(
         let Some(album) = std::path::Path::new(track).parent() else {
             continue;
         };
-        for folder in [Some(album), album.parent()].into_iter().flatten() {
+        for folder in [album.parent(), Some(album)].into_iter().flatten() {
             let named = folder
                 .file_name()
                 .is_some_and(|n| n.to_string_lossy().to_lowercase() == artist.to_lowercase());
@@ -321,10 +326,10 @@ pub fn artist_folders(
                 && !folders.iter().any(|f| f == folder)
             {
                 folders.push(folder.to_path_buf());
+                if folders.len() == ARTIST_FOLDERS {
+                    return folders;
+                }
             }
-        }
-        if folders.len() >= 4 {
-            break;
         }
     }
     folders
@@ -373,20 +378,41 @@ pub async fn artist_image(
     let (Some(root), false) = (root, tracks.is_empty()) else {
         return Err(Error::new(404, "music artist not found"));
     };
-    for folder in artist_folders(std::path::Path::new(&root), &artist, &tracks) {
-        for name in ARTIST_IMAGES {
-            let path = folder.join(name);
-            if let Ok(real) = tokio::fs::canonicalize(&path).await
-                && real == path
-                && let Ok(m) = tokio::fs::metadata(&real).await
-                && m.is_file()
-                && m.len() < 20 << 20
-            {
-                return media::serve_artwork(&app, real, req).await;
+    let folders = artist_folders(std::path::Path::new(&root), &artist, &tracks);
+    // Every name, then every folder: an `artist.*` anywhere beats a
+    // `folder.*`, which may be an album's cover. The whole walk is one
+    // tracked blocking task with the media open's time limit, so a hung
+    // mount answers 504 rather than holding threads.
+    let found = media::bounded_blocking(
+        &app.tasks,
+        media::OPEN_TIMEOUT,
+        (
+            "artist image lookup timed out",
+            "artist image worker failed",
+        ),
+        move || {
+            for name in ARTIST_IMAGES {
+                for folder in &folders {
+                    let path = folder.join(name);
+                    if let Ok(real) = std::fs::canonicalize(&path)
+                        && real == path
+                        && let Ok(m) = std::fs::metadata(&real)
+                        && m.is_file()
+                        && m.len() < 20 << 20
+                    {
+                        return Ok(Some(real));
+                    }
+                }
             }
-        }
+            Ok(None)
+        },
+    )
+    .await?
+    .map_err(|_| Error::new(404, "no artist image"))?;
+    match found {
+        Some(real) => media::serve_artwork(&app, real, req).await,
+        None => Err(Error::new(404, "no artist image")),
     }
-    Err(Error::new(404, "no artist image"))
 }
 
 #[derive(Deserialize)]
@@ -466,5 +492,34 @@ mod probe_tests {
         );
         assert!(super::parse_tags(b"not json").is_none());
         assert!(super::parse_tags(br#"{"streams":[]}"#).is_none());
+    }
+}
+
+#[cfg(test)]
+mod artist_tests {
+    use super::artist_folders;
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn artist_folders_are_named_inside_the_root_parent_first_and_capped() {
+        let root = Path::new("/m");
+        let t = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let p = |v: &[&str]| v.iter().map(PathBuf::from).collect::<Vec<_>>();
+        // Self-titled: the artist's folder before the album's.
+        assert_eq!(
+            artist_folders(root, "Weezer", &t(&["/m/Weezer/Weezer/01.mp3"])),
+            p(&["/m/Weezer", "/m/Weezer/Weezer"])
+        );
+        assert_eq!(
+            artist_folders(root, "solo", &t(&["/m/Solo/01.mp3"])),
+            p(&["/m/Solo"])
+        );
+        // Not the root, not outside it, not a folder of another name.
+        assert!(artist_folders(root, "m", &t(&["/m/01.mp3"])).is_empty());
+        assert!(artist_folders(root, "Band", &t(&["/x/Band/01.mp3"])).is_empty());
+        assert!(artist_folders(root, "Band", &t(&["/m/Mix/A/01.mp3"])).is_empty());
+        // At most four, even when one track adds two.
+        let many = t(&["/m/a/X/X/1.mp3", "/m/b/X/X/1.mp3", "/m/c/X/X/1.mp3"]);
+        assert_eq!(artist_folders(root, "X", &many).len(), 4);
     }
 }
