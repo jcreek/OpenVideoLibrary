@@ -3586,6 +3586,16 @@ The follow-up review found no blocking or important findings. Recorded:
 - A space-joined name such as `Free Sample.mkv` in a film's folder is a
   Samples extra, by the recalled rule.
 
+Verification of extras named by their ending:
+- Locally (Apple M4, macOS) on f171608, all passed:
+  - fmt, clippy and the workspace tests;
+  - the Python regressions (40) and the ignored generated-media tests (26);
+  - the web check and build;
+  - Playwright: 119 passed, 1 skipped.
+- N100 over SSH on f171608: all eight checks pass. The redacted record is in
+  `docs/validation-n100-extras.json`.
+- 5de9459 changed documentation only.
+
 Not done: versions of TV episodes, progress shared across versions, edition
 metadata from NFO and a choice of default version.
 
