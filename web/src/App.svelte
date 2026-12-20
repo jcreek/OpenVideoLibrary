@@ -41,6 +41,8 @@ function staleFailure(owner:number){return (e:unknown)=>{throw owner!==account?n
 async function api(url:string,method='GET',body?:unknown,signal?:AbortSignal){const owner=account;const r=await fetch('/api/v1/'+url,{method,headers:{'Content-Type':'application/json','X-OVL-Request':'1'},body:body===undefined?undefined:JSON.stringify(body),signal}).catch(staleFailure(owner));if(owner!==account)throw new StaleAccount();
  // A signed-in 401 ends the session before its body is read, which can fail; a failed login still reads its message.
  if(r.status===401&&logged){expire();throw new ApiError(sessionEnded,401);}
+ // No content: nothing to read (cancelling or deleting a recording).
+ if(r.status===204)return null;
  const data=await r.json().catch(staleFailure(owner));if(owner!==account)throw new StaleAccount();if(!r.ok){if(r.status===401&&expire())throw new ApiError(sessionEnded,401);throw new ApiError(data.error||'Request failed',r.status);}return data;}
 // A 401 means the session has ended: drop the account's state and stop its player and timers.
 // The playback session cannot be deleted without a session, so no DELETE is sent; a late

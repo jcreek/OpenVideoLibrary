@@ -45,6 +45,9 @@ audio/subtitles, playback settings, personal collections/playlists and queues.
 | `OVL_SCAN_INTERVAL` | `6h` | Default reconciliation interval, minimum one minute; an administrator can override it in Activity |
 | `OVL_WATCH` | `true` | Set `false` to stop watching library roots for changes |
 | `OVL_WATCH_DELAY` | `5s` | Quiet period before watched changes are reconciled (100 ms to 1 h) |
+| `OVL_RECORDINGS` | unset | Writable folder for Live TV recordings (DVR); unset turns recording off. Must be separate from `OVL_DATA` and not inside a library's folder; it may itself be added as a library to browse recordings |
+| `OVL_MAX_RECORDINGS` | `2` | Recordings that may run at once, clamped to 16 |
+| `OVL_RECORDING_KEEP` | unset | How long finished recordings are kept, such as `14d` (at least 1 h); unset keeps them until deleted |
 | `OVL_TMDB_KEY` | unset | Optional explicit TMDB metadata matching |
 | `RUST_LOG` | application/info | Structured application/HTTP logging; use `ovl_server=debug,tower_http=info` for DB queue timing |
 

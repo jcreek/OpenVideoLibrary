@@ -20,6 +20,9 @@ fn config(root: &Path) -> Config {
         scan_interval: Duration::from_secs(3600),
         stream_idle: Duration::from_secs(5),
         watch: Some(Duration::from_millis(200)),
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
     }
 }
 
@@ -185,6 +188,9 @@ async fn a_missing_root_keeps_records_and_watching_can_be_disabled() {
     std::fs::rename(root.path().join("gone"), &media).unwrap();
     let app = App::open(Config {
         watch: None,
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
         ..config(root.path())
     })
     .unwrap();

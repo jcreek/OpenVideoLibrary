@@ -160,6 +160,9 @@ impl Harness {
             scan_interval: Duration::from_secs(3600),
             stream_idle: Duration::from_secs(600),
             watch: None,
+            recordings: None,
+            max_recordings: 2,
+            recording_keep: None,
         })
         .unwrap();
         let router = app.router();

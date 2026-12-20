@@ -3572,3 +3572,69 @@ Verification:
   (what the lookup reads, and the measured folder size) are corrected. No
   findings remain open.
 
+## Live TV recordings (DVR) — 2026-12-20
+
+Recordings of Live TV channels, scheduled from a channel's guide ("Record
+<programme>") or for the next hour, and listed with cancel, stop and delete.
+They are written only when an administrator configures a recording folder
+(`OVL_RECORDINGS`); without one, recording is off and nothing is written.
+
+- Folder: checked before each schedule and each recording. It must exist, be
+  a folder, be separate from the data folder (neither inside the other) and
+  not lie inside a library's folder; it may itself be a library's folder, to
+  browse recordings. Library media mounts are never written to.
+- Files: MPEG-TS stream copies named from the title, start and ID with only
+  plain characters. The server creates each file itself (create-new) and
+  hands FFmpeg the open file as `pipe:3`, so FFmpeg never opens a path in the
+  folder. The FFmpeg input is the Live TV one: network protocols and stream
+  formats only. Deleting or expiring a recording removes only a regular file
+  directly in the folder; a link or other entry is left in place.
+- Bounds: at most 12 hours each, at most 30 days ahead, at most 100 waiting
+  per account, at most `OVL_MAX_RECORDINGS` (2, at most 16) at any moment,
+  counted over the whole requested time when scheduling (back to back is no
+  overlap). Each running recording checks free space against
+  `OVL_MIN_FREE_BYTES` every 5 seconds and its owner's Live TV access every 30
+  seconds, and stops when either fails, keeping what was recorded. FFmpeg has
+  a time limit of the recording's length plus two minutes; cancellation and
+  shutdown kill and reap it, and shutdown waits for it.
+- Permissions: every endpoint requires Live TV access as it stands. Accounts
+  see and change their own recordings; administrators see and change all.
+  Another account's recording is not found.
+- Recovery and retention: a recording cut short by a restart becomes
+  interrupted, its file and size kept, and continues in a new recording if
+  its end is more than a minute ahead. A scheduled recording whose end passed
+  while the server was stopped fails as missed. With `OVL_RECORDING_KEEP`,
+  finished recordings older than that are deleted hourly with their files,
+  100 at a time.
+- Status: a recording that reaches its end is completed; one stopped on
+  request is completed with "stopped early"; a stream that ends before the
+  recording's end is failed with "the stream ended early" (the file is kept).
+
+Tests:
+- `dvr::tests` covers overlap counting and file names.
+- `recordings_are_scheduled_within_their_limits_and_permissions`
+  (crates/server/tests/livetv.rs): off without a folder; a folder inside a
+  library refused; Live TV required; bad bodies, times, lengths, titles and
+  channels; the overlap limit including back to back and a freed slot; default
+  and trimmed titles; own and administrator lists; another account's
+  recording not found for stop and delete; cancelling twice; the 100 limit;
+  losing Live TV.
+- `recordings_recover_after_a_restart_and_old_ones_are_removed_safely`:
+  interrupted with its size and a continuation, an ended one not continued, a
+  missed one failed, retention deleting an old file and leaving a link's
+  target and the link alone, and deleting a finished recording's file.
+- `a_recording_copies_the_channel_and_stops_on_request` (ignored, FFmpeg): a
+  short recording completes as an MPEG-TS file of the reported size; running
+  recordings cannot be deleted; stopping one early keeps its file; shutdown
+  mid-recording finishes within 30 seconds and leaves it for recovery.
+- Browser: "an administrator records a programme from the guide and manages
+  recordings" records a guide programme from a paced local stream to
+  completion, deletes it, and cancels a next-hour recording. The browser's
+  request helper now accepts empty 204 answers, which it treated as failures.
+
+Not done: series and keyword rules, start and end padding, per-recording
+retention, transcoding recordings, recordings shown in the library unless the
+folder is added as one, and acceptance against a real IPTV source or tuner
+(owner action). The free-space stop and the access-loss stop have no
+generated-media test.
+

@@ -22,6 +22,9 @@ async fn physical_sdr_decode_scale_encode_quality_and_audio() {
         scan_interval: Duration::from_secs(3600),
         stream_idle: Duration::from_secs(60),
         watch: None,
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
     })
     .unwrap();
     let source = root.path().join("source.mp4");
@@ -397,6 +400,9 @@ async fn physical_vaapi_hdr_tone_mapping_picture_seek_audio_and_adaptive() {
         scan_interval: Duration::from_secs(3600),
         stream_idle: Duration::from_secs(60),
         watch: None,
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
     })
     .unwrap();
     let raw = root.path().join("signal.yuv");

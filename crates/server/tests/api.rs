@@ -24,6 +24,9 @@ fn config(root: &Path) -> Config {
         scan_interval: Duration::from_secs(3600),
         stream_idle: Duration::from_secs(5),
         watch: None,
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
     }
 }
 async fn request(
@@ -81,6 +84,9 @@ async fn setup_retained(root: &TempDir) -> (Arc<App>, Router, String) {
         Config {
             stream_idle: Duration::from_secs(600),
             watch: None,
+            recordings: None,
+            max_recordings: 2,
+            recording_keep: None,
             ..config(root.path())
         },
     )
@@ -7489,6 +7495,9 @@ async fn text_burn_in_fails_closed_when_extraction_exceeds_the_quota() {
             transcode_bytes: 600,
             stream_idle: Duration::from_secs(600),
             watch: None,
+            recordings: None,
+            max_recordings: 2,
+            recording_keep: None,
             ..config(root.path())
         },
     )

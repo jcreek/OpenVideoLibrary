@@ -19,6 +19,9 @@ async fn physical_rejects_black_hdr_driver() {
         scan_interval: Duration::from_secs(3600),
         stream_idle: Duration::from_secs(60),
         watch: None,
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
     })
     .unwrap();
     // A missing prerequisite is BLOCKED, not a passing rejection.

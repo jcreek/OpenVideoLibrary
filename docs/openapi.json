@@ -2979,6 +2979,237 @@
         }
       }
     },
+    "/api/v1/livetv/recordings": {
+      "get": {
+        "summary": "DVR recordings: the caller's, or everyone's for an administrator. Requires Live TV.",
+        "operationId": "get__livetv_recordings",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recordings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Live TV not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Schedule a recording of a channel. Written as an MPEG-TS stream copy into the configured recording folder, which must be separate from the data folder and not inside a library's folder. Recordings that overlap may number at most max_recordings at any moment.",
+        "operationId": "post__livetv_recordings",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRecording"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Scheduled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Recording"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid times, title or body",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Live TV not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Channel not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Recording not configured, recording folder misplaced, too many recordings at that time, or 100 already waiting for this account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Recording folder unavailable, or database busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/recordings/{id}": {
+      "delete": {
+        "summary": "Delete a recording that is not running, and its file (a regular file directly in the recording folder; anything else is left in place).",
+        "operationId": "delete__livetv_recordings_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Live TV not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or another account's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The recording is running; stop it first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Recording folder unavailable, or database busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/livetv/recordings/{id}/stop": {
+      "post": {
+        "summary": "Cancel a scheduled recording (204), or end a running one early and keep what was recorded (202).",
+        "operationId": "post__livetv_recordings_id_stop",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Stopping"
+          },
+          "204": {
+            "description": "Cancelled"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Live TV not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found, or another account's",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already finished",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/livetv/channels/{id}/playback": {
       "post": {
         "summary": "Start a live HLS session for a channel. It counts against the stream limit and storage reservation, keeps a bounded rolling window of segments, and ends when idle or when the viewer loses Live TV access. Segments are fetched and the session stopped through the playback session endpoints.",
@@ -4165,6 +4396,132 @@
         "required": [
           "versions",
           "extras"
+        ],
+        "additionalProperties": false
+      },
+      "Recording": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "channel_id": {
+            "type": "integer"
+          },
+          "channel_name": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "start": {
+            "type": "integer",
+            "description": "Unix seconds."
+          },
+          "stop": {
+            "type": "integer",
+            "description": "Unix seconds."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "scheduled",
+              "recording",
+              "completed",
+              "failed",
+              "cancelled",
+              "interrupted"
+            ],
+            "description": "interrupted: cut short by a restart, file kept; a continuation is scheduled when its end is still ahead."
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The file's name inside the recording folder."
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "owner": {
+            "type": "string",
+            "description": "The account that scheduled it."
+          }
+        },
+        "required": [
+          "id",
+          "channel_id",
+          "channel_name",
+          "title",
+          "start",
+          "stop",
+          "status",
+          "file",
+          "bytes",
+          "error",
+          "owner"
+        ],
+        "additionalProperties": false
+      },
+      "Recordings": {
+        "type": "object",
+        "properties": {
+          "configured": {
+            "type": "boolean",
+            "description": "Whether a recording folder (OVL_RECORDINGS) is configured."
+          },
+          "max_recordings": {
+            "type": "integer",
+            "description": "Recordings that may run at once."
+          },
+          "recordings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Recording"
+            },
+            "description": "The caller's recordings (an administrator's has everyone's), newest first, at most 500."
+          }
+        },
+        "required": [
+          "configured",
+          "max_recordings",
+          "recordings"
+        ],
+        "additionalProperties": false
+      },
+      "NewRecording": {
+        "type": "object",
+        "properties": {
+          "ChannelID": {
+            "type": "integer"
+          },
+          "Start": {
+            "type": "integer",
+            "description": "Unix seconds; a time in the past means now. At most 30 days ahead."
+          },
+          "Stop": {
+            "type": "integer",
+            "description": "Unix seconds, after Start and in the future; at most 12 hours after the start."
+          },
+          "Title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Defaults to the channel's name; trimmed, at most 200 characters kept, no control characters."
+          }
+        },
+        "required": [
+          "ChannelID",
+          "Start",
+          "Stop"
         ],
         "additionalProperties": false
       },

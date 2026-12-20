@@ -212,10 +212,12 @@ Audit the complete inventory against the pinned release before claiming parity.
   XMLTV feed (owner action), including long sessions on the N100.
 - [x] Live TV channel logos fetched, checked and cached by the server, shown
   in the channel list (API and browser tests; see VALIDATION).
-- [ ] Live TV: hardware-accelerated live transcoding, HDHomeRun/tuner
-  discovery, and DVR recordings to a writable destination.
-- [ ] Implement DVR scheduling, conflicts, retention and recovery. Require a
-  separate explicitly configured writable recording destination.
+- [ ] Live TV: hardware-accelerated live transcoding and HDHomeRun/tuner
+  discovery.
+- [x] Implement DVR scheduling, conflicts, retention and recovery to a separate,
+  explicitly configured recording folder (`OVL_RECORDINGS`; 20 December).
+  Evidence in VALIDATION. Not done: series and keyword rules, padding,
+  per-recording retention, and acceptance against a real source.
 - [x] Sign-in management: each account lists its signed-in devices and signs
   one or all others out; administrators sign an account out everywhere
   (API and browser tests; see VALIDATION).

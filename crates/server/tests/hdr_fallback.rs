@@ -44,6 +44,9 @@ async fn hdr_opt_in_cpu_override_and_publication_boundary_fallback() {
         scan_interval: Duration::from_secs(3600),
         stream_idle: Duration::from_secs(60),
         watch: None,
+        recordings: None,
+        max_recordings: 2,
+        recording_keep: None,
     })
     .unwrap();
     let media_dir = root.path().join("media");

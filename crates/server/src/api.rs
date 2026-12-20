@@ -77,6 +77,15 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/livetv/channels", get(crate::livetv::channels))
         .route("/livetv/channels/{id}/logo", get(crate::logos::logo))
         .route("/livetv/guide", get(crate::livetv::guide))
+        .route(
+            "/livetv/recordings",
+            get(crate::dvr::list).post(crate::dvr::create),
+        )
+        .route(
+            "/livetv/recordings/{id}",
+            axum::routing::delete(crate::dvr::delete),
+        )
+        .route("/livetv/recordings/{id}/stop", post(crate::dvr::stop))
         .route("/livetv/channels/{id}/playback", post(playback::start_live))
         .route("/items", get(items))
         .route("/series", get(series))

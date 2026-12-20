@@ -137,3 +137,22 @@ CREATE TABLE IF NOT EXISTS ovl_preferences (
  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  data TEXT NOT NULL CHECK(length(data) <= 8192 AND json_valid(data) AND json_type(data)='object')
 );
+-- DVR recordings of Live TV channels. channel_id has no foreign key: a
+-- recording outlives its channel. file is a name inside the configured
+-- recording folder, never a path. Additive.
+CREATE TABLE IF NOT EXISTS ovl_recordings (
+ id INTEGER PRIMARY KEY,
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ channel_id INTEGER NOT NULL,
+ channel_name TEXT NOT NULL CHECK(length(channel_name) <= 200),
+ title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 200),
+ start INTEGER NOT NULL,
+ stop INTEGER NOT NULL CHECK(stop > start),
+ status TEXT NOT NULL CHECK(status IN ('scheduled','recording','completed','failed','cancelled','interrupted')),
+ file TEXT CHECK(file IS NULL OR (length(file) BETWEEN 1 AND 255 AND instr(file,'/')=0 AND instr(file,'\')=0)),
+ bytes INTEGER NOT NULL DEFAULT 0,
+ error TEXT CHECK(error IS NULL OR length(error) <= 500),
+ created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ovl_recordings_due ON ovl_recordings(status,start);
+CREATE INDEX IF NOT EXISTS ovl_recordings_user ON ovl_recordings(user_id,start);

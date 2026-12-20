@@ -21,7 +21,7 @@ async function resetPreferences(page:Page){
  expect((await page.request.put('/api/v1/me/preferences',{headers:{'X-OVL-Request':'1'},data:{}})).status()).toBe(200);
 }
 test.beforeAll(async()=>{
- root=mkdtempSync(join(process.env.OVL_TEST_TMP||tmpdir(),'ovl-browser-'));media=join(root,'media');mkdirSync(media);
+ root=mkdtempSync(join(process.env.OVL_TEST_TMP||tmpdir(),'ovl-browser-'));media=join(root,'media');mkdirSync(media);mkdirSync(join(root,'recordings'));
  writeFileSync(join(media,'Example.S01E01.srt'),'1\n00:00:00,000 --> 00:00:04,000\nA local subtitle\n');
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-i',join(media,'Example.S01E01.srt'),'-t','12','-c:v','libx264','-preset','ultrafast','-g','48','-sc_threshold','0','-c:a','aac','-c:s','mov_text',join(media,'Example.S01E01.mp4')]);
  copyFileSync(join(media,'Example.S01E01.mp4'),join(media,'Example.S01E02.mp4'));
@@ -35,7 +35,7 @@ test.beforeAll(async()=>{
   '-map','0:a:0','-map','1:v:0','-c','copy','-disposition:v','attached_pic',join(embedded,'Second track.mp3')]);
  writeFileSync(join(music,'First track.lrc'),'[00:00.10]Opening line\n[00:01.50]Jump here\n[offset:+500]\n');
 
- server=spawn(resolve('../bin/ovl'),[],{env:{...process.env,OVL_DATA:join(root,'data'),OVL_WEB:resolve('dist'),OVL_MIN_FREE_BYTES:'1048576',OVL_TRANSCODE_BYTES:'16777216',OVL_LISTEN:'127.0.0.1:18096',OVL_ACCELERATOR:'cpu',OVL_SECURE_COOKIES:'false'},stdio:'pipe'});
+ server=spawn(resolve('../bin/ovl'),[],{env:{...process.env,OVL_DATA:join(root,'data'),OVL_WEB:resolve('dist'),OVL_MIN_FREE_BYTES:'1048576',OVL_TRANSCODE_BYTES:'16777216',OVL_LISTEN:'127.0.0.1:18096',OVL_RECORDINGS:join(root,'recordings'),OVL_ACCELERATOR:'cpu',OVL_SECURE_COOKIES:'false'},stdio:'pipe'});
  serverLog='';for(const stream of [server.stdout,server.stderr])stream?.on('data',chunk=>{serverLog=(serverLog+chunk.toString()).slice(-65536);});
  let ready=false;for(let i=0;i<100;i++){try{if((await fetch('http://127.0.0.1:18096/api/v1/status')).ok){ready=true;break;}}catch{}await new Promise(r=>setTimeout(r,50));}if(!ready)throw Error('test server did not start');
 });
@@ -1936,4 +1936,58 @@ test('a film offers its other versions and its extras',async({page})=>{
  // And back to the film it came from.
  await page.getByRole('button',{name:"Back to Sample Film (2020) - Director's Cut"}).click();
  await expect(page.getByLabel('Version',{exact:true})).toBeVisible();
+});
+
+test('an administrator records a programme from the guide and manages recordings',async({page})=>{
+ test.setTimeout(150000);
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const tv=join(root,'dvr');mkdirSync(tv,{recursive:true});
+ const stream=join(tv,'live.ts');
+ execFileSync('ffmpeg',['-nostdin','-v','error','-y','-f','lavfi','-i','testsrc2=size=320x240:rate=25','-f','lavfi','-i','sine=frequency=440','-t','40','-c:v','libx264','-preset','ultrafast','-g','25','-c:a','aac','-f','mpegts',stream]);
+ const {createServer}=await import('node:http');const {readFileSync}=await import('node:fs');
+ const body=readFileSync(stream);
+ // Paced at about real time, as a live channel is.
+ const chunk=Math.ceil(body.length/(40*20));
+ const source=createServer((_req,res)=>{res.writeHead(200,{'Content-Type':'video/mp2t'});let at=0;const timer=setInterval(()=>{if(at>=body.length||res.destroyed){clearInterval(timer);res.end();return;}res.write(body.subarray(at,at+chunk));at+=chunk;},50);res.on('close',()=>clearInterval(timer));});
+ await new Promise<void>(r=>source.listen(0,'127.0.0.1',()=>r()));
+ const port=(source.address() as {port:number}).port;
+ const name=`Recorder ${test.info().project.name}`;
+ writeFileSync(join(tv,'tv.m3u'),`#EXTM3U\n#EXTINF:-1 tvg-id="rec",${name}\nhttp://127.0.0.1:${port}/live.ts\n`);
+ const stamp=(t:number)=>new Date(t*1000).toISOString().replace(/[-:T]/g,'').slice(0,14)+' +0000';
+ const now=Math.floor(Date.now()/1000);
+ writeFileSync(join(tv,'guide.xml'),`<tv><programme start="${stamp(now-60)}" stop="${stamp(now+15)}" channel="rec"><title>Short programme</title></programme></tv>`);
+ const added=await page.request.post('/api/v1/livetv/tuners',{headers,data:{Name:`DVR ${test.info().project.name}`,Playlist:join(tv,'tv.m3u'),Guide:join(tv,'guide.xml')}});
+ expect(added.status()).toBe(201);
+ try{
+  await page.goto('/');await page.getByRole('button',{name:'Live TV',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name,exact:true})}).click();
+  await page.getByRole('button',{name:'Record Short programme',exact:true}).click();
+  await expect(page.getByRole('status')).toContainText('Recording scheduled: Short programme');
+  const recordings=page.locator('details.recordings');
+  const row=recordings.locator('li').filter({hasText:'Short programme'});
+  await expect(row).toContainText('Recording now',{timeout:15000});
+  await page.getByRole('button',{name:'Stop live TV',exact:true}).click();
+  // Finished when the programme ends; the list keeps itself current.
+  await expect(row).toContainText('Recorded',{timeout:60000});
+  const done=(await (await page.request.get('/api/v1/livetv/recordings')).json()).recordings.find((r:{title:string})=>r.title==='Short programme');
+  expect(done.status).toBe('completed');expect(done.bytes).toBeGreaterThan(0);
+  await row.getByRole('button',{name:'Delete Short programme',exact:true}).click();
+  await expect(row).toHaveCount(0);
+  // A recording of the next hour can be cancelled before it is done with.
+  await page.locator('.card').filter({has:page.getByRole('heading',{name,exact:true})}).click();
+  await page.getByRole('button',{name:'Record the next hour',exact:true}).click();
+  const hour=recordings.locator('li').filter({hasText:name});
+  await expect(hour.getByRole('button',{name:new RegExp(`^(Cancel|Stop recording) ${name}$`)})).toBeVisible();
+  await hour.getByRole('button',{name:new RegExp(`^(Cancel|Stop recording) ${name}$`)}).click();
+  await page.getByRole('button',{name:'Stop live TV',exact:true}).click();
+  await expect(hour.getByRole('button',{name:`Delete ${name}`,exact:true})).toBeVisible({timeout:20000});
+  await hour.getByRole('button',{name:`Delete ${name}`,exact:true}).click();
+  await expect(hour).toHaveCount(0);
+ }finally{
+  source.close();
+  const tuners=await (await page.request.get('/api/v1/livetv/tuners')).json();
+  for(const t of tuners)if(t.name===`DVR ${test.info().project.name}`)await page.request.delete('/api/v1/livetv/tuners/'+t.id,{headers});
+ }
 });

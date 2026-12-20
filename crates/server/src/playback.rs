@@ -1890,8 +1890,11 @@ const LIVE_LIST_SIZE: u32 = 6;
 
 /// FFmpeg arguments for a live channel. Only network protocols may be
 /// opened, so a stream address can never read local files.
-fn live_args(url: &str, transcode: bool) -> Vec<String> {
-    let mut args: Vec<String> = [
+/// FFmpeg input arguments for a live channel, shared with DVR recordings.
+/// Only network protocols may be opened, so a stream address can never read
+/// local files.
+pub(crate) fn live_input_args(url: &str) -> Vec<String> {
+    [
         "-nostdin",
         "-hide_banner",
         "-loglevel",
@@ -1910,16 +1913,15 @@ fn live_args(url: &str, transcode: bool) -> Vec<String> {
         "5",
         "-i",
         url,
-        "-map",
-        "0:v:0?",
-        "-map",
-        "0:a:0?",
-        "-sn",
-        "-dn",
     ]
     .into_iter()
     .map(String::from)
-    .collect();
+    .collect()
+}
+
+fn live_args(url: &str, transcode: bool) -> Vec<String> {
+    let mut args = live_input_args(url);
+    args.extend(["-map", "0:v:0?", "-map", "0:a:0?", "-sn", "-dn"].map(String::from));
     if transcode {
         args.extend(
             [

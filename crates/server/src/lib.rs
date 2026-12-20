@@ -2,6 +2,7 @@ pub mod activity;
 pub mod api;
 pub mod auth;
 pub mod db;
+pub mod dvr;
 pub mod error;
 mod fmp4;
 pub mod hardware;
@@ -50,6 +51,15 @@ pub struct Config {
     /// Quiet period before watched library changes are reconciled, or `None`
     /// to disable filesystem watching (`OVL_WATCH=false`).
     pub watch: Option<Duration>,
+    /// The writable folder DVR recordings are written to (`OVL_RECORDINGS`),
+    /// or `None` to turn recording off. It must be separate from the data
+    /// folder and must not lie inside a library's folder.
+    pub recordings: Option<PathBuf>,
+    /// Recordings that may run at once (`OVL_MAX_RECORDINGS`, at most 16).
+    pub max_recordings: usize,
+    /// How long finished recordings are kept (`OVL_RECORDING_KEEP`), or
+    /// `None` to keep them until deleted.
+    pub recording_keep: Option<Duration>,
 }
 impl Config {
     pub fn from_env() -> Self {
@@ -82,6 +92,14 @@ impl Config {
                 .filter(|d| *d >= Duration::from_secs(60))
                 .unwrap_or(Duration::from_secs(6 * 3600)),
             stream_idle: Duration::from_secs(300),
+            recordings: std::env::var_os("OVL_RECORDINGS")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            max_recordings: number("OVL_MAX_RECORDINGS", 2).min(16) as usize,
+            recording_keep: std::env::var("OVL_RECORDING_KEEP")
+                .ok()
+                .and_then(|s| humantime::parse_duration(&s).ok())
+                .filter(|d| *d >= Duration::from_secs(3600)),
             watch: match std::env::var("OVL_WATCH").as_deref() {
                 Ok("false" | "0" | "off") => None,
                 _ => Some(
@@ -134,6 +152,8 @@ pub struct App {
     pub schedules: schedule::Schedules,
     /// Live TV channel logos fetched for browsers.
     pub logos: logos::Logos,
+    /// Running DVR recordings and the recording scheduler.
+    pub dvr: dvr::Dvr,
     /// One play-history export at a time.
     pub history_export: Arc<Semaphore>,
     _lock: File,
@@ -222,6 +242,7 @@ impl App {
             schedules,
             history_export: Arc::new(Semaphore::new(1)),
             logos: logos::Logos::default(),
+            dvr: dvr::Dvr::default(),
             _lock: lock,
         }))
     }
@@ -231,6 +252,7 @@ impl App {
     pub fn background(self: &Arc<Self>) {
         watch::start(self.clone());
         livetv::start(self.clone());
+        dvr::start(self.clone());
         let app = self.clone();
         self.tasks.spawn(async move {
             let mut maintenance=tokio::time::interval(Duration::from_secs(60));
