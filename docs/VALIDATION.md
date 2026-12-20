@@ -3921,7 +3921,12 @@ element count, so an `<actor>`'s or a set's nested elements do not:
     two folders below it.
   - The watcher rescans the folder of a created or edited `tvshow.nfo`. It
     ignores removals, as for every file, so a removed one applies at the
-    next full scan.
+    next full scan. Only the exact lowercase name counts, as the scan reads
+    it.
+  - Editing a `tvshow.nfo` in the library root rescans the whole library
+    within the watcher's budget. As with any scan that starts from the root,
+    a file removed during that walk fails it, and the watcher backs off and
+    retries. Records are kept.
   - `episodes_take_their_series_genres_from_tvshow_nfo` (API) covers:
     - a season folder;
     - an episode's own genres winning;
@@ -3939,8 +3944,11 @@ element count, so an `<actor>`'s or a set's nested elements do not:
     - Important: the frozen episode year.
     - Important: the watcher not applying `tvshow.nfo`.
     - Minor: test gaps.
+  - Follow-up review: no blocking or important findings. Fixed: the watcher
+    matched any case of the name. Recorded: the root case above.
   - Recorded, not fixed: no check that the `tvshow.nfo` belongs to the
-    episode's series; a path allocated per folder level; extra file checks
+    episode's series; one path allocated per folder level for every episode,
+    even when cached; extra file checks
     outside the scan's visit budget (bounded by the folders walked; NAS cost
     not measured).
 
