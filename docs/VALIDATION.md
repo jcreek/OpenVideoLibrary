@@ -3911,12 +3911,38 @@ element count, so an `<actor>`'s or a set's nested elements do not:
   `tvshow.nfo`. It looks in the episode's folder and up to two parents (a
   season folder, the series folder), never above the library root.
   - Each folder is read once a scan, through the same anchored, bounded open.
-  - An unreadable or broken `tvshow.nfo` keeps what is stored; a removed one
-    clears the inherited genres.
-  - Test: `episodes_take_their_series_genres_from_tvshow_nfo` (API). It
-    covers a season folder, an episode's own genres winning, a `tvshow.nfo`
-    above the root ignored, and broken and removed files. It fails with
-    inheritance turned off.
+  - An unreadable or broken `tvshow.nfo` keeps the stored genres, while the
+    episode's own year still applies. A removed one clears the inherited
+    genres.
+  - A `tvshow.nfo` caught mid-rewrite (deleted, then written) clears them
+    until the next scan, as for an episode's own NFO.
+  - A `tvshow.nfo` with no genres stops the search rather than falling
+    through to a parent. One in the library root serves any episode up to
+    two folders below it.
+  - The watcher rescans the folder of a created or edited `tvshow.nfo`. It
+    ignores removals, as for every file, so a removed one applies at the
+    next full scan.
+  - `episodes_take_their_series_genres_from_tvshow_nfo` (API) covers:
+    - a season folder;
+    - an episode's own genres winning;
+    - a `tvshow.nfo` above the root being ignored;
+    - broken and removed files;
+    - a symlinked `tvshow.nfo` (refused by the anchored open) keeping the
+      genres while a changed and then removed episode year still applies.
+      Before the review that year stayed frozen, and the test fails on that
+      code.
+    - With inheritance turned off, the test fails.
+  - `a_changed_tvshow_nfo_gives_its_episodes_genres` (watch) covers a
+    written `tvshow.nfo` reaching an existing episode with no scan request.
+    It times out with the old mapping.
+  - Review: no blocking findings. Fixed:
+    - Important: the frozen episode year.
+    - Important: the watcher not applying `tvshow.nfo`.
+    - Minor: test gaps.
+  - Recorded, not fixed: no check that the `tvshow.nfo` belongs to the
+    episode's series; a path allocated per folder level; extra file checks
+    outside the scan's visit budget (bounded by the folders walked; NAS cost
+    not measured).
 
 `GET /api/v1/items` and smart collection rules take `genre` and
 `year_from`/`year_to` (`Genre`, `YearFrom`, `YearTo` in a rule):

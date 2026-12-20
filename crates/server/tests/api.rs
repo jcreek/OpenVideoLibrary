@@ -12319,6 +12319,50 @@ async fn episodes_take_their_series_genres_from_tvshow_nfo() {
     std::fs::write(tv.join("Show").join("tvshow.nfo"), "<tvshow><genre>Western").unwrap();
     scan_and_wait(&app).await;
     assert_eq!(titles("genre=Drama").await, ["Show 1"]);
+    // A series file that cannot be read (here a symlink, which the anchored
+    // open refuses) keeps the genres but not the episode's year: a changed
+    // and then removed episode year still applies.
+    let year = async || {
+        let (_, v) = request(
+            &router,
+            "GET",
+            "/api/v1/items?genre=Drama",
+            Some(&admin),
+            None,
+        )
+        .await;
+        v[0]["year"].clone()
+    };
+    std::fs::write(
+        root.path().join("real.nfo"),
+        "<tvshow><genre>Western</genre></tvshow>",
+    )
+    .unwrap();
+    std::fs::remove_file(tv.join("Show").join("tvshow.nfo")).unwrap();
+    std::os::unix::fs::symlink(
+        root.path().join("real.nfo"),
+        tv.join("Show").join("tvshow.nfo"),
+    )
+    .unwrap();
+    std::fs::write(
+        season.join("Show.S01E01.nfo"),
+        "<episodedetails><year>2019</year></episodedetails>",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(titles("genre=Drama").await, ["Show 1"]);
+    assert!(titles("genre=Western").await.is_empty());
+    assert_eq!(year().await, 2019);
+    std::fs::write(
+        season.join("Show.S01E01.nfo"),
+        "<episodedetails><year>2020</year></episodedetails>",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(year().await, 2020);
+    std::fs::remove_file(season.join("Show.S01E01.nfo")).unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(year().await, Value::Null);
     std::fs::remove_file(tv.join("Show").join("tvshow.nfo")).unwrap();
     scan_and_wait(&app).await;
     assert!(titles("genre=Drama").await.is_empty());

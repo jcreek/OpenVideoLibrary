@@ -175,7 +175,16 @@ fn classify(event: &Event) -> Change {
 /// The paths to rescan for a changed file. A sidecar NFO sets its media
 /// file's rating, so each media file it could belong to is rescanned. Paths
 /// that do not exist are skipped by the partial scan, so nothing is read here.
+/// A series' `tvshow.nfo` gives genres to the episodes below its folder, so
+/// that folder is rescanned.
 fn rescan_paths(path: PathBuf) -> Vec<PathBuf> {
+    if path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("tvshow.nfo"))
+        && let Some(folder) = path.parent()
+    {
+        return vec![folder.to_path_buf()];
+    }
     if path
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("nfo"))
@@ -580,6 +589,11 @@ mod tests {
         assert_eq!(
             super::rescan_paths("/lib/a/Film.mkv".into()),
             vec![PathBuf::from("/lib/a/Film.mkv")]
+        );
+        // A series' tvshow.nfo rescans its folder.
+        assert_eq!(
+            super::rescan_paths("/lib/Show/TVShow.nfo".into()),
+            vec![PathBuf::from("/lib/Show")]
         );
     }
     #[test]

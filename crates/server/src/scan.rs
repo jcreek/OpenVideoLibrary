@@ -37,6 +37,9 @@ enum Details {
         year: Option<i64>,
         genres: Vec<String>,
     },
+    /// The year as for `Set`, with the stored genres kept: an episode whose
+    /// series' `tvshow.nfo` cannot be read.
+    Year(Option<i64>),
 }
 /// A year a title may have.
 fn plausible_year(year: i64) -> Option<i64> {
@@ -284,7 +287,7 @@ fn show_genres(
                 match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
                     Ok(data) => match nfo_details(&data, None) {
                         Details::Set { genres, .. } => Show::Genres(genres),
-                        Details::Keep(_) => Show::Unreadable,
+                        _ => Show::Unreadable,
                     },
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Show::Missing,
                     Err(_) => Show::Unreadable,
@@ -476,7 +479,7 @@ fn discover(
                 match show_genres(root, p, &mut shows) {
                     Show::Genres(genres) => Details::Set { year, genres },
                     Show::Missing => Details::Set { year, genres },
-                    Show::Unreadable => Details::Keep(year),
+                    Show::Unreadable => Details::Year(year),
                 }
             }
             other => other,
@@ -581,12 +584,16 @@ pub(crate) async fn library(
                 // Year and genres follow the NFO (or the file name), written
                 // only when they change: genres are compared as exact sets,
                 // since the stored order folds only ASCII case.
+                let year=match &f.details { Details::Set { year, .. } | Details::Year(year) => Some(*year), Details::Keep(_) => None };
+                if let Some(year)=year {
+                    match year {
+                        Some(year) => tx.execute("INSERT INTO ovl_item_details(item_id,year) VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET year=excluded.year WHERE year IS NOT excluded.year",params![item,year])?,
+                        None => tx.execute("DELETE FROM ovl_item_details WHERE item_id=?",[item])?,
+                    };
+                }
                 match &f.details {
-                    Details::Set { year, genres } => {
-                        match year {
-                            Some(year) => tx.execute("INSERT INTO ovl_item_details(item_id,year) VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET year=excluded.year WHERE year IS NOT excluded.year",params![item,year])?,
-                            None => tx.execute("DELETE FROM ovl_item_details WHERE item_id=?",[item])?,
-                        };
+                    Details::Year(_) => {}
+                    Details::Set { genres, .. } => {
                         let stored:std::collections::BTreeSet<String>=tx.prepare_cached("SELECT genre FROM ovl_item_genres WHERE item_id=?")?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
                         let wanted:std::collections::BTreeSet<String>=genres.iter().cloned().collect();
                         if stored!=wanted {

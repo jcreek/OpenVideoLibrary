@@ -302,3 +302,37 @@ async fn an_edited_nfo_alone_updates_the_rating() {
     .await;
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_changed_tvshow_nfo_gives_its_episodes_genres() {
+    let root = TempDir::new().unwrap();
+    let (app, media) = watched_library(&root).await;
+    let show = media.join("Show");
+    std::fs::create_dir_all(show.join("Season 1")).unwrap();
+    let episode = show.join("Season 1/Show.S01E01.mkv");
+    std::fs::write(&episode, b"one").unwrap();
+    wait_for("the episode", async || indexed(&app, &episode).await).await;
+    let genres = async || -> Vec<String> {
+        app.db
+            .call(|c| {
+                let mut s = c.prepare(
+                    "SELECT g.genre FROM ovl_item_genres g JOIN media_files f ON f.item_id=g.item_id WHERE f.path LIKE '%Show.S01E01.mkv' ORDER BY g.genre",
+                )?;
+                Ok(s.query_map([], |r| r.get(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?)
+            })
+            .await
+            .unwrap()
+    };
+    assert!(genres().await.is_empty());
+    // Writing the series' NFO alone rescans the folder below it.
+    std::fs::write(
+        show.join("tvshow.nfo"),
+        "<tvshow><genre>Mystery</genre></tvshow>",
+    )
+    .unwrap();
+    wait_for("inherited genres", async || genres().await == ["Mystery"]).await;
+    tokio::time::timeout(Duration::from_secs(10), app.shutdown())
+        .await
+        .expect("shutdown waited on the watcher");
+}
