@@ -298,6 +298,11 @@ const ARTIST_IMAGES: &[&str] = &[
     "folder.webp",
 ];
 
+/// Artist image lookups on the filesystem at once. A lookup holds its
+/// permit until its blocking task ends, even after the request timed out,
+/// so a hung mount ties up at most this many blocking threads.
+static ARTIST_LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+
 /// Folders an artist's image may be in, at most this many.
 const ARTIST_FOLDERS: usize = 4;
 
@@ -383,6 +388,10 @@ pub async fn artist_image(
     // `folder.*`, which may be an album's cover. The whole walk is one
     // tracked blocking task with the media open's time limit, so a hung
     // mount answers 504 rather than holding threads.
+    let permit = tokio::time::timeout(media::OPEN_TIMEOUT, ARTIST_LOOKUPS.acquire())
+        .await
+        .map_err(|_| Error::new(504, "artist image lookup timed out"))?
+        .map_err(|_| Error::new(500, "artist image worker failed"))?;
     let found = media::bounded_blocking(
         &app.tasks,
         media::OPEN_TIMEOUT,
@@ -391,6 +400,7 @@ pub async fn artist_image(
             "artist image worker failed",
         ),
         move || {
+            let _permit = permit;
             for name in ARTIST_IMAGES {
                 for folder in &folders {
                     let path = folder.join(name);

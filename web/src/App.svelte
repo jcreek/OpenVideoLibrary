@@ -84,7 +84,7 @@ function savePreferences(){if(!preferences)return;const owner=account;const next
 async function load(){
  const generation=++browseGeneration;
  if(section==='artists'){
-  artists=[];
+  artists=[];noArtistImage=new Set();
   const groups=await api('music/artists?'+new URLSearchParams({...(library?{library}:{}),q:query,offset:String(offset)}));
   if(generation===browseGeneration)artists=groups;
   return;
@@ -133,7 +133,7 @@ function resetAccount(){
  admin=false;scanning=false;notice='';query='';appliedQuery='';library='';offset=0;continuing=false;favoritesOnly=false;mode='auto';adaptive=false;preferences=null;preferencesLoaded=false;preferenceSave=Promise.resolve();favorite=false;stars='';userDataReady=false;userDataBusy=false;section='library';seriesFilter='';season='';watchedFilter='';starsFilter='';sortOrder='';genreFilter='';yearFrom='';yearTo='';genres=[];
  items=[];libraries=[];shows=[];users=[];selected=null;related=null;extraOf=null;info=null;lyrics=null;busy=false;transition=false;
  savedLists=[];activeList=null;playingQueue=null;targetListID='';playbackReason='';
- albums=[];activeAlbum=null;artists=[];activeArtist=null;allArtistTracks=false;
+ albums=[];activeAlbum=null;artists=[];noArtistImage=new Set();activeArtist=null;allArtistTracks=false;
  editUser=null;resetPassword='';parentalAge='';parentalBlock=false;editRating='';newName='';newPassword='';grants=[];editTitle='';editOverview='';tmdbID='';tmdbKind='movie';
  libraryName='';path='';kind='movie';newListName='';newListKind='playlist';
  frameRequestedAt=0;waitingAt=0;seekRequestedAt=0;duration=0;seekTo=0;lyricPosition=0;

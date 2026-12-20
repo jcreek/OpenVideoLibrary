@@ -12425,6 +12425,7 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
         ("Stale/Album/01.mp3", "Stale"),
     ];
     let music_path = music.to_string_lossy().into_owned();
+    let above = music.parent().unwrap().to_string_lossy().into_owned();
     let paths: Vec<(String, String)> = tracks
         .iter()
         .map(|(p, a)| {
@@ -12438,8 +12439,19 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
         .call(move |c| {
             c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(40,'Music',?,'movie')", [&music_path])?;
             c.execute("INSERT INTO ovl_music_libraries(library_id) VALUES(40)", [])?;
-            // Not a music library, over the same folder.
-            c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(41,'Films',?,'movie')", [format!("{music_path}-films")])?;
+            // Not a music library, over the folder above, with a fresh tag
+            // of its own: only the music library check refuses it.
+            c.execute("INSERT INTO libraries(id,name,path,kind) VALUES(41,'Films',?,'movie')", [&above])?;
+            c.execute("INSERT INTO items(title) VALUES('t')", [])?;
+            let item = c.last_insert_rowid();
+            c.execute(
+                "INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,41,?,1,1)",
+                rusqlite::params![item, format!("{music_path}/Band/First/02.mp3")],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_music_tags(file_id,mtime,size,title,artist,album,disc,track) VALUES(?,1,1,'t','Band','a',1,1)",
+                [c.last_insert_rowid()],
+            )?;
             for (path, artist) in &paths {
                 c.execute("INSERT INTO items(title) VALUES('t')", [])?;
                 let item = c.last_insert_rowid();

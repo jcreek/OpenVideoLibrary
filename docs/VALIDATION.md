@@ -4372,8 +4372,11 @@ artist's own folder, as Jellyfin reads one for music:
   then opened through the anchored, no-follow open used for artwork. The
   20 MiB limit is checked before that open, not on the opened handle.
 - The whole lookup runs as one tracked blocking task, limited to 5 seconds
-  like the media open, so a hung mount answers 504 instead of holding
-  threads. This was not tested against a hung mount.
+  like the media open, so a hung mount answers 504. At most 8 lookups run at
+  once, and each keeps its slot until its blocking task ends. So a hung mount
+  holds at most 8 blocking threads for artist images, and further requests
+  wait up to 5 seconds and then get 504. This was not tested against a hung
+  mount.
 - Folder names are compared with `to_lowercase` and no Unicode
   normalisation. So an NFD folder (`Björk` from macOS) does not match an NFC
   tag, and `AC/DC` saved as `AC_DC` never matches. Both simply have no
@@ -4428,6 +4431,14 @@ Review: no blocking findings. Fixed:
 - Minor: OpenAPI did not list 206/304, the non-music 404 or the new 504.
   These were added, and the size check above is described accurately.
 - Minor: test gaps, now covered above.
+
+The follow-up review found no blocking or important findings. Fixed:
+- The web view's set of artists with no image is cleared on each reload of
+  the artists view and on sign-out, so a one-off error does not hide an image
+  for good.
+- The non-music library case now has a fresh tagged track of its own, in a
+  folder that would otherwise give an image.
+- The lookups are capped at 8 at once, as above.
 
 Recorded, not fixed: Unicode and replaced-character folder names. A track
 tagged as another word in an artist's tree (`Band/Live/` tagged `Live`)
