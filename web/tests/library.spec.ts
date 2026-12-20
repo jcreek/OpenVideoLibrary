@@ -35,7 +35,7 @@ test.beforeAll(async()=>{
  const embedded=join(music,'embedded');mkdirSync(embedded);
  execFileSync('ffmpeg',['-nostdin','-v','error','-i',join(music,'First track.mp3'),'-i',join(music,'cover.png'),
   '-map','0:a:0','-map','1:v:0','-c','copy','-disposition:v','attached_pic',join(embedded,'Second track.mp3')]);
- writeFileSync(join(music,'First track.lrc'),'[00:00.10]Opening line\n[00:01.50]Jump here\n[offset:+500]\n');
+ writeFileSync(join(music,'First track.lrc'),'[00:00.10]Opening line\n[00:01.50]Jump here\n[00:01.50]<00:01.40>Word <00:02.40>by word\n[offset:+500]\n');
 
  server=spawn(resolve('../bin/ovl'),[],{env:{...process.env,OVL_DATA:join(root,'data'),OVL_WEB:resolve('dist'),OVL_MIN_FREE_BYTES:'1048576',OVL_TRANSCODE_BYTES:'16777216',OVL_LISTEN:'127.0.0.1:18096',OVL_RECORDINGS:join(root,'recordings'),OVL_ACCELERATOR:'cpu',OVL_SECURE_COOKIES:'false'},stdio:'pipe'});
  serverLog='';for(const stream of [server.stdout,server.stderr])stream?.on('data',chunk=>{serverLog=(serverLog+chunk.toString()).slice(-65536);});
@@ -1151,6 +1151,11 @@ test('music library tags and decoded audio queue playback',async({page,browserNa
  await page.getByRole('button',{name:'Jump here',exact:true}).click();
  // [00:01.50] with [offset:+500]: a positive offset shows the line 0.5 s sooner.
  await expect.poll(()=>player.evaluate((a:HTMLAudioElement)=>a.currentTime)).toBeCloseTo(1, 2);
+ // Enhanced LRC: word stamps are not shown, and words sung by now are marked
+ // (the first at 0.9 s after the offset, the second at 1.9 s).
+ const wordLine=page.getByRole('button',{name:'Word by word',exact:true});
+ await expect(wordLine.locator('span.sung')).toHaveText(['Word']);
+ await expect(page.getByRole('list',{name:'Lyrics',exact:true})).not.toContainText('<00:');
  await player.evaluate(async(a:HTMLAudioElement)=>{a.currentTime=a.duration-.15;await a.play();});
  await expect(page.locator('.player h2')).toHaveText('Second track');
  await expect.poll(()=>page.locator('.player img').evaluate((image:HTMLImageElement)=>image.naturalWidth)).toBe(32);

@@ -5651,6 +5651,31 @@
           "text": {
             "type": "string",
             "maxLength": 512
+          },
+          "words": {
+            "type": "array",
+            "description": "Enhanced LRC word timings, in order; their texts joined are the line's text. Left out for plain lines and for a line repeated at several times.",
+            "items": {
+              "$ref": "#/components/schemas/LyricWord"
+            }
+          }
+        },
+        "required": [
+          "time_ms",
+          "text"
+        ],
+        "additionalProperties": false
+      },
+      "LyricWord": {
+        "type": "object",
+        "properties": {
+          "time_ms": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 512
           }
         },
         "required": [

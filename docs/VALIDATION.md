@@ -4453,3 +4453,32 @@ Verification of artist images:
   - Playwright: 119 passed, 1 skipped.
 - N100 over SSH: all eight checks pass on ba95d4f and on fdd0982. The
   redacted record for fdd0982 is in `docs/validation-n100-artist-images.json`.
+
+## Enhanced LRC lyrics — 2026-12-20
+
+Enhanced LRC puts a `<mm:ss.xx>` stamp before each word. These stamps are no
+longer shown as text. Each lyric line now carries the word timings in an
+optional `words` list, whose texts joined are the line's text:
+- Text before a line's first word stamp belongs to the first word.
+- A stamp with nothing after it (marking where the last word ends) adds no
+  word.
+- A line with word stamps but no line stamp takes its time from the first
+  word.
+- A line repeated at several line stamps keeps its text but no word timings,
+  which belong to only one of them.
+- The global `[offset:]` moves word times as it moves lines.
+- The 512-character text cap counts across words. Word text counts towards
+  the existing expanded-size limit.
+- Untimed (plain text) lyrics keep any angle brackets as written.
+
+The web player underlines the words already sung in the current line.
+
+Tests:
+- Unit `enhanced_lrc_words_are_timed_and_left_out_of_the_text` covers:
+  - words, the lead-in text and the end stamp;
+  - a line of words only, and a repeated line;
+  - the offset, plain-text input and the 512-character cap;
+  - a line of stamps alone.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "music library tags and
+  decoded audio queue playback": after seeking to 1 s, an enhanced line reads
+  "Word by word" with no stamp shown, and only "Word" is marked as sung.

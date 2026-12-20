@@ -21,10 +21,76 @@ static STAMP: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^\[([0-9]{1,3}):([0-5][0-9])(?:\.([0-9]{1,3}))?\]").unwrap()
 });
 
+/// A word stamp of enhanced LRC, `<mm:ss.xx>`, anywhere in a line.
+static WORD_STAMP: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"<([0-9]{1,3}):([0-5][0-9])(?:\.([0-9]{1,3}))?>").unwrap());
+
 #[derive(Serialize)]
 pub struct LyricLine {
     time_ms: Option<u64>,
     text: String,
+    /// Enhanced LRC: each word from its own stamp, in order; their texts
+    /// joined are `text`. Empty, and left out, for plain lines.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    words: Vec<LyricWord>,
+}
+
+#[derive(Serialize, Clone)]
+pub struct LyricWord {
+    time_ms: u64,
+    text: String,
+}
+
+fn stamp_ms(c: &regex::Captures) -> u64 {
+    let min: u64 = c[1].parse().unwrap();
+    let sec: u64 = c[2].parse().unwrap();
+    let fraction = c.get(3).map_or(0, |n| {
+        n.as_str().parse::<u64>().unwrap() * 10_u64.pow(3 - n.len() as u32)
+    });
+    min * 60_000 + sec * 1000 + fraction
+}
+
+/// Splits an enhanced LRC line into its words and plain text, at most 512
+/// characters of text; `None` when it has no word stamps. Text before the
+/// first stamp belongs to the first word, and a stamp with no text after it
+/// (marking the end of the last word) adds no word.
+fn words(text: &str) -> Option<(Vec<LyricWord>, String)> {
+    let first = WORD_STAMP.captures(text)?;
+    let mut words: Vec<LyricWord> = Vec::new();
+    let mut plain = String::new();
+    let mut chars = 0;
+    let lead = &text[..first.get(0).unwrap().start()];
+    let stamps: Vec<_> = WORD_STAMP.captures_iter(text).collect();
+    for (i, c) in stamps.iter().enumerate() {
+        let end = stamps
+            .get(i + 1)
+            .map_or(text.len(), |n| n.get(0).unwrap().start());
+        let mut word = String::new();
+        if i == 0 {
+            word.push_str(lead);
+        }
+        word.push_str(&text[c.get(0).unwrap().end()..end]);
+        let word: String = word.chars().take(512 - chars).collect();
+        chars += word.chars().count();
+        if !word.trim().is_empty() {
+            plain.push_str(&word);
+            words.push(LyricWord {
+                time_ms: stamp_ms(c),
+                text: word,
+            });
+        }
+        if chars >= 512 {
+            break;
+        }
+    }
+    let plain = plain.trim().to_owned();
+    if let Some(last) = words.last_mut() {
+        last.text = last.text.trim_end().to_owned();
+    }
+    if let Some(first) = words.first_mut() {
+        first.text = first.text.trim_start().to_owned();
+    }
+    Some((words, plain))
 }
 
 #[derive(Serialize)]
@@ -56,12 +122,7 @@ fn parse(input: &str, timed: bool) -> Result<Lyrics> {
                 if stamps.len() + lines.len() >= MAX_LINES {
                     return Err(Error::new(422, "too many lyric lines"));
                 }
-                let min: u64 = c[1].parse().unwrap();
-                let sec: u64 = c[2].parse().unwrap();
-                let fraction = c.get(3).map_or(0, |n| {
-                    n.as_str().parse::<u64>().unwrap() * 10_u64.pow(3 - n.len() as u32)
-                });
-                stamps.push(min * 60_000 + sec * 1000 + fraction);
+                stamps.push(stamp_ms(&c));
                 rest = &rest[c.get(0).unwrap().end()..];
             }
             if stamps.is_empty()
@@ -79,8 +140,26 @@ fn parse(input: &str, timed: bool) -> Result<Lyrics> {
         if lines.len() + stamps.len().max(1) > MAX_LINES {
             return Err(Error::new(422, "too many lyric lines"));
         }
+        // Enhanced LRC: word stamps come out of the text. A line repeated
+        // at several times keeps its text but not word times, which belong
+        // to one of them.
+        let (mut line_words, text) = match timed.then(|| words(text)).flatten() {
+            Some((w, plain)) => {
+                if stamps.is_empty()
+                    && let Some(first) = w.first()
+                {
+                    stamps.push(first.time_ms);
+                }
+                (if stamps.len() == 1 { w } else { Vec::new() }, plain)
+            }
+            None => (Vec::new(), text.to_owned()),
+        };
+        if text.is_empty() {
+            continue;
+        }
         // Cap expanded text: one input line can have many timestamps.
         let text: String = text.chars().take(512).collect();
+        expanded_bytes += line_words.iter().map(|w| w.text.len() + 16).sum::<usize>();
         expanded_bytes += text.len() * stamps.len().max(1);
         if expanded_bytes > MAX_BYTES {
             return Err(Error::new(422, "expanded lyrics exceed size limit"));
@@ -89,11 +168,14 @@ fn parse(input: &str, timed: bool) -> Result<Lyrics> {
             lines.push(LyricLine {
                 time_ms: None,
                 text,
+                words: Vec::new(),
             });
         } else {
+            let words = std::mem::take(&mut line_words);
             lines.extend(stamps.into_iter().map(|time_ms| LyricLine {
                 time_ms: Some(time_ms),
                 text: text.clone(),
+                words: words.clone(),
             }));
         }
     }
@@ -102,6 +184,9 @@ fn parse(input: &str, timed: bool) -> Result<Lyrics> {
     for line in &mut lines {
         if let Some(time) = &mut line.time_ms {
             *time = time.saturating_add_signed(-i64::from(offset_ms));
+        }
+        for word in &mut line.words {
+            word.time_ms = word.time_ms.saturating_add_signed(-i64::from(offset_ms));
         }
     }
     lines.sort_by_key(|l| l.time_ms.unwrap_or(u64::MAX));
@@ -276,5 +361,73 @@ mod tests {
         let plain = parse("[offset:+500]", false).unwrap();
         assert_eq!(plain.lines[0].time_ms, None);
         assert_eq!(plain.lines[0].text, "[offset:+500]");
+    }
+
+    #[test]
+    fn enhanced_lrc_words_are_timed_and_left_out_of_the_text() {
+        let input = "[00:01.00]<00:01.00>Hello <00:01.50>bright <00:02.00>world<00:02.40>\n\
+                     <00:03.00>Only <00:03.20>words\n\
+                     [00:05.00][00:09.00]<00:05.00>Twice <00:05.50>sung\n\
+                     [00:07.00]Lead <00:07.30>in\n\
+                     [offset:+100]";
+        let lyrics = parse(input, true).unwrap();
+        let summary: Vec<_> = lyrics
+            .lines
+            .iter()
+            .map(|l| {
+                (
+                    l.time_ms,
+                    l.text.as_str(),
+                    l.words
+                        .iter()
+                        .map(|w| (w.time_ms, w.text.as_str()))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            vec![
+                (
+                    Some(900),
+                    "Hello bright world",
+                    vec![(900, "Hello "), (1400, "bright "), (1900, "world")]
+                ),
+                (
+                    Some(2900),
+                    "Only words",
+                    vec![(2900, "Only "), (3100, "words")]
+                ),
+                (Some(4900), "Twice sung", vec![]),
+                (Some(6900), "Lead in", vec![(7200, "Lead in")]),
+                (Some(8900), "Twice sung", vec![]),
+            ]
+        );
+        // Plain text keeps angle brackets, and untimed text is untouched.
+        let plain = parse("<00:01.00>Kept", false).unwrap();
+        assert_eq!(plain.lines[0].text, "<00:01.00>Kept");
+        assert!(plain.lines[0].words.is_empty());
+        // Text is capped at 512 characters across words.
+        let long = format!(
+            "[00:01]<00:01>{}<00:02>{}",
+            "a".repeat(400),
+            "b".repeat(400)
+        );
+        let line = &parse(&long, true).unwrap().lines[0];
+        assert_eq!(line.text.chars().count(), 512);
+        assert_eq!(
+            line.words
+                .iter()
+                .map(|w| w.text.chars().count())
+                .sum::<usize>(),
+            512
+        );
+        // Stamps alone are no line.
+        assert!(
+            parse("[00:01]<00:01><00:02>", true)
+                .unwrap()
+                .lines
+                .is_empty()
+        );
     }
 }
