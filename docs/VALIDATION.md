@@ -3905,7 +3905,9 @@ Behaviour:
   suspend) still runs it, and a clock stepping back repeats nothing. Several
   missed slots run once. Slots that passed before the server started or the
   time was set are not run late: a server that is off at the daily time
-  scans at the next one (or by the watcher). A scan already running when
+  scans at the next one (or by the watcher). Which slot last ran is kept in
+  memory only, so a clock stepping back across a restart can run a slot
+  again. A scan already running when
   the time comes is retried each minute, as for intervals. While a daily
   time is set the interval scan does not run; clearing it returns to the
   interval, which runs at once if overdue. Wall-clock changes apply within a

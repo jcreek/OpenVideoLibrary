@@ -42,7 +42,7 @@ audio/subtitles, playback settings, personal collections/playlists and queues.
 | `OVL_HDR_ACCELERATOR` | unset (CPU) | Opt-in `vaapi` for guarded HDR10; CPU override wins |
 | `OVL_TRANSCODE_BYTES` | `4294967296` | Per-session workspace reservation/budget |
 | `OVL_MIN_FREE_BYTES` | `1073741824` | Free-space reserve |
-| `OVL_SCAN_INTERVAL` | `6h` | Default reconciliation interval, minimum one minute; an administrator can override it in Activity, or set a daily time instead (in the server's time zone: set `TZ` in containers, which otherwise run on UTC) |
+| `OVL_SCAN_INTERVAL` | `6h` | Default reconciliation interval, minimum one minute; an administrator can override it in Activity, or set a daily time instead (in the server's time zone; the image includes zone data, so set `TZ=Area/City` in a container, which otherwise runs on UTC) |
 | `OVL_WATCH` | `true` | Set `false` to stop watching library roots for changes |
 | `OVL_WATCH_DELAY` | `5s` | Quiet period before watched changes are reconciled (100 ms to 1 h) |
 | `OVL_RECORDINGS` | unset | Writable folder for Live TV recordings (DVR); unset turns recording off. Must be separate from `OVL_DATA` and not inside a library's folder. It may itself be added as a library to browse recordings: the one library folder the server then writes to (files are `.partial` until done). A `.ovl-recordings` marker is written when recording first starts there; once recordings exist in that folder, it is treated as unavailable without it (an unmounted share). If the marker is lost, create an empty `.ovl-recordings` file in the folder |
