@@ -85,6 +85,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/music/tracks", get(crate::music::tracks))
         .route("/scan", get(scan_status).post(scan_start))
         .route("/items/{id}", axum::routing::patch(edit_item))
+        .route("/items/{id}/related", get(crate::related::related))
         .route("/items/{id}/progress", put(progress))
         .route("/items/{id}/user-data", get(user_data).put(set_user_data))
         .route("/items/{id}/file", get(media::file))

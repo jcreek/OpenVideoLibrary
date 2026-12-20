@@ -16,7 +16,7 @@ A locally verified slice does not imply parity with every Jellyfin behavior.
 | Setup, login, logout, cookies, password hashing, sessions | Verified slice | API tests: CSRF, account migration, session revocation; initial direct/audio/native-HLS expiry and bounded session-check browser regressions (`validation-browser-media-expiry.json`); external security review pending |
 | Users and per-library access | Verified slice | API tests: viewer isolation, grant revocation and parental limits |
 | Library scans and incremental updates | Verified slice | API tests: NFO import, existing metadata and unavailable-root preservation. Filesystem watching: local-disk tests (see VALIDATION); NAS, remote-change, nested-mount and large-tree behavior unverified |
-| Movies/TV, series and seasons | Verified slice | Browse/search API tests and browser workflow; editions/extras/versions missing |
+| Movies/TV, series and seasons | Verified slice | Browse/search API tests and browser workflow; film versions and extras from folder layout (API and browser tests); TV episode versions, suffix-named extras and merged progress missing |
 | Search and continue watching | Partial | FTS prefix search and per-user progress; richer discovery/filtering and full-scale acceptance pending |
 | Local metadata/artwork, manual edits | Partial | NFO and edits tested; artwork routes implemented; broader corpus pending |
 | Online metadata providers | Partial | Explicit TMDB match/cache implemented; provider integration and automated matching pending |

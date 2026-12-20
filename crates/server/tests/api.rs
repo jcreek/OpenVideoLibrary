@@ -10686,3 +10686,184 @@ async fn session_listing_edges_and_signing_yourself_out_everywhere() {
         401
     );
 }
+
+#[tokio::test]
+async fn versions_and_extras_come_from_a_films_folder_under_each_readers_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let movies = root.path().join("movies");
+    let files = [
+        "Film (2020)/Film (2020).mkv",
+        "Film (2020)/Film (2020) - Director's Cut.mkv",
+        "Film (2020)/Trailers/Teaser.mp4",
+        "Film (2020)/Behind The Scenes/Making of.mkv",
+        "Film (2020)/Notes.mkv",
+        "Film (2020)/Trailers/Old/Deep.mkv",
+        "Film (2020) Remastered/Film (2020) Remastered.mkv",
+        "Loose.mkv",
+    ];
+    for f in files {
+        let path = movies.join(f);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, b"x").unwrap();
+    }
+    let movies = std::fs::canonicalize(&movies).unwrap();
+    let tv = root.path().join("tv").join("Show");
+    std::fs::create_dir_all(&tv).unwrap();
+    std::fs::write(tv.join("Show.mkv"), b"x").unwrap();
+    std::fs::write(tv.join("Show - S01E01.mkv"), b"x").unwrap();
+    let tv = std::fs::canonicalize(root.path().join("tv")).unwrap();
+    let ids: Vec<i64> = app
+        .db
+        .call(move |c| {
+            let mut ids = Vec::new();
+            for (root, kind, names) in [
+                (&movies, "movie", files.to_vec()),
+                (&tv, "tv", vec!["Show/Show.mkv", "Show/Show - S01E01.mkv"]),
+            ] {
+                c.execute(
+                    "INSERT INTO libraries(name,path,kind) VALUES(?,?,?)",
+                    rusqlite::params![kind, root.to_string_lossy(), kind],
+                )?;
+                let library = c.last_insert_rowid();
+                for name in names {
+                    let path = root.join(name);
+                    let title = path.file_stem().unwrap().to_string_lossy().into_owned();
+                    c.execute("INSERT INTO items(title) VALUES(?)", [&title])?;
+                    let item = c.last_insert_rowid();
+                    c.execute(
+                        "INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,0,1)",
+                        rusqlite::params![item, library, path.to_string_lossy()],
+                    )?;
+                    ids.push(item);
+                }
+            }
+            Ok(ids)
+        })
+        .await
+        .unwrap();
+    let related = |token: String, id: i64| {
+        let router = router.clone();
+        async move {
+            request(
+                &router,
+                "GET",
+                &format!("/api/v1/items/{id}/related"),
+                Some(&token),
+                None,
+            )
+            .await
+        }
+    };
+    let (status, body) = related(admin.clone(), ids[0]).await;
+    assert_eq!(status, 200, "{body}");
+    let summary = |list: &Value, keys: &[&str]| -> Value {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                keys.iter()
+                    .map(|k| (k.to_string(), v[*k].clone()))
+                    .collect::<serde_json::Map<_, _>>()
+                    .into()
+            })
+            .collect::<Vec<Value>>()
+            .into()
+    };
+    assert_eq!(
+        summary(&body["versions"], &["id", "label", "current"]),
+        json!([
+            {"id": ids[0], "label": "", "current": true},
+            {"id": ids[1], "label": "Director's Cut", "current": false},
+        ])
+    );
+    assert_eq!(
+        summary(&body["extras"], &["id", "kind"]),
+        json!([
+            {"id": ids[3], "kind": "Behind The Scenes"},
+            {"id": ids[2], "kind": "Trailers"},
+        ])
+    );
+    // Each carries the item as the library lists it, ready to open.
+    assert_eq!(body["extras"][0]["item"]["title"], "Making of");
+    assert_eq!(body["versions"][1]["item"]["id"], ids[1]);
+    assert!(body["versions"][1]["item"].get("position").is_some());
+    // From the other version, the same family.
+    let (_, body) = related(admin.clone(), ids[1]).await;
+    assert_eq!(body["versions"][1]["current"], true);
+    assert_eq!(body["extras"].as_array().unwrap().len(), 2);
+    // An extra, a stray file, a film with a similar folder name, a loose
+    // file and TV episodes have no family.
+    for id in [ids[2], ids[4], ids[6], ids[7], ids[8], ids[9]] {
+        let (status, body) = related(admin.clone(), id).await;
+        assert_eq!(
+            (status, body),
+            (StatusCode::OK, json!({"versions": [], "extras": []})),
+            "item {id}"
+        );
+    }
+    // Readers see only what they may: a viewer without the library gets 404,
+    // and a rating limit hides a version (one left is no choice).
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    assert_eq!(related(viewer.clone(), ids[0]).await.0, 404);
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let library: i64 = app
+        .db
+        .call(|c| {
+            Ok(
+                c.query_row("SELECT id FROM libraries WHERE kind='movie'", [], |r| {
+                    r.get(0)
+                })?,
+            )
+        })
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/access"),
+        Some(&admin),
+        Some(json!({"Libraries":[library]})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let cut = ids[1];
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')",
+                [cut],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":12,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, body) = related(viewer.clone(), ids[0]).await;
+    assert_eq!(status, 200);
+    assert_eq!(body["versions"], json!([]));
+    assert_eq!(body["extras"].as_array().unwrap().len(), 2);
+    // The hidden version itself is not found.
+    assert_eq!(related(viewer.clone(), cut).await.0, 404);
+}

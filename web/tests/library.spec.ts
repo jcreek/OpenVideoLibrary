@@ -1899,3 +1899,38 @@ test('an account sees its signed-in devices and signs the others out',async({pag
   expect((await page.request.get('/api/v1/me')).status()).toBe(200);
  }finally{await other.close();}
 });
+
+test('a film offers its other versions and its extras',async({page})=>{
+ test.setTimeout(120000);
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ // A film folder with a director's cut and a trailer, from the shared sample.
+ const films=join(root,'films'),film=join(films,'Sample Film (2020)');mkdirSync(join(film,'Trailers'),{recursive:true});
+ copyFileSync(join(media,'Example.S01E01.mp4'),join(film,'Sample Film (2020).mp4'));
+ copyFileSync(join(media,'Example.S01E01.mp4'),join(film,"Sample Film (2020) - Director's Cut.mp4"));
+ copyFileSync(join(media,'Example.S01E01.mp4'),join(film,'Trailers','Teaser.mp4'));
+ expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Films',Path:films,Kind:'movie'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const found=await (await page.request.get('/api/v1/items?q=Sample')).json() as {id:number,title:string}[];
+ expect(found).toHaveLength(2);
+ await page.goto('/');
+ await page.getByLabel('Search',{exact:true}).fill('Sample');await page.getByLabel('Search',{exact:true}).press('Enter');
+ const related=page.waitForResponse(r=>/\/api\/v1\/items\/\d+\/related$/.test(r.url()));
+ await page.getByRole('button',{name:'FILM ▶ Sample Film (2020) Ready to play',exact:true}).click();
+ expect((await (await related).json()).versions).toHaveLength(2);
+ const version=page.getByLabel('Version',{exact:true});
+ await expect(version.locator('option')).toHaveText(['Standard',"Director's Cut"]);
+ // Choosing the other version opens it.
+ const opened=page.waitForResponse(r=>/\/api\/v1\/items\/\d+\/related$/.test(r.url()));
+ await version.selectOption({label:"Director's Cut"});
+ await opened;
+ await expect(version).toHaveValue(String((await (await page.request.get('/api/v1/items?q=Cut')).json())[0].id));
+ // The extras list opens the trailer, which has no versions of its own.
+ await page.getByText('Extras (1)').click();
+ await page.getByRole('button',{name:'Teaser',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Teaser'})).toBeVisible();
+ await expect(page.getByLabel('Version',{exact:true})).toHaveCount(0);
+ await expect(page.getByText(/^Extras \(/)).toHaveCount(0);
+});

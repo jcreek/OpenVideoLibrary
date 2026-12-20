@@ -668,6 +668,57 @@
         ]
       }
     },
+    "/api/v1/items/{id}/related": {
+      "get": {
+        "summary": "Versions and extras of a film the caller can see. Versions are files in the film's own folder named after it (\"Name (Year)\" or \"Name (Year) - Label\"); extras are files directly inside its Trailers, Extras, Behind The Scenes and similar subfolders. Movie libraries only; at most 2,000 files of the folder are read.",
+        "operationId": "get__items_id_related",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Related"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Item not found or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Database busy or stopping",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/match": {
       "post": {
         "operationId": "post__items_id_match",
@@ -4042,6 +4093,78 @@
         },
         "required": [
           "signed_out"
+        ],
+        "additionalProperties": false
+      },
+      "RelatedVersion": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "label": {
+            "type": "string",
+            "description": "The text after \" - \" in the file name; empty for the file named exactly as its folder."
+          },
+          "current": {
+            "type": "boolean",
+            "description": "Whether this is the item asked about."
+          },
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "current",
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "RelatedExtra": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "description": "The extras folder's name as written, such as Trailers or Behind The Scenes."
+          },
+          "item": {
+            "$ref": "#/components/schemas/Item"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "Related": {
+        "type": "object",
+        "description": "A film's versions and extras, found from its folder in a movie library; each is an ordinary item the caller can see.",
+        "properties": {
+          "versions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedVersion"
+            },
+            "description": "Default version first, then labels in order; empty unless at least two are visible."
+          },
+          "extras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RelatedExtra"
+            },
+            "description": "Files directly inside the film folder's extras subfolders, by path."
+          }
+        },
+        "required": [
+          "versions",
+          "extras"
         ],
         "additionalProperties": false
       },

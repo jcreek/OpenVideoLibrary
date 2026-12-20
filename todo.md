@@ -179,8 +179,14 @@ Audit the complete inventory against the pinned release before claiming parity.
   extend the existing album/artist browsing, direct audio and AAC HLS slices.
 - [ ] Inventory and implement books, comics, photos, music videos and other
   supported library types with their own clients and acceptance scenarios.
-- [ ] Add editions, extras and versions; richer discovery, filtering, metadata,
-  automated matching and provider failure-preservation behavior.
+- [x] Offer a film's versions and extras from its folder in movie libraries
+  (20 December): `Name (Year) - Label` files are versions, files in
+  Trailers/Extras/Behind The Scenes and similar subfolders are extras, each
+  still its own item under every access and rating check. Evidence in
+  VALIDATION. Not done: versions of TV episodes, merged progress across
+  versions, extras named by suffix (`-trailer`) and edition metadata from NFO.
+- [ ] Richer discovery, filtering, metadata, automated matching and provider
+  failure-preservation behavior.
 - [x] Add official ratings and per-viewer parental limits enforced across
   browse, search, series, music, lists, media and existing playback sessions
   (19 December). API, browser and query-profile evidence in VALIDATION.

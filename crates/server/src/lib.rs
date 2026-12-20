@@ -13,6 +13,7 @@ pub mod media;
 mod music;
 pub mod playback;
 pub mod ratings;
+pub mod related;
 pub mod scan;
 pub mod schedule;
 pub mod search;

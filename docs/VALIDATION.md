@@ -3490,3 +3490,46 @@ Verification:
   disappeared behind a logo; a new client per fetch and a Referer on
   redirects; the layout of small cards; a client that cannot be built is
   now logged. No findings remain open.
+
+## Film versions and extras — 2026-12-20
+
+`GET /api/v1/items/{id}/related` lists a film's versions and extras, found
+from its folder in a movie library in the way Jellyfin names them. Nothing is
+merged: every version and extra stays an ordinary item with its own progress,
+favourites, access and rating checks, and the scanner is unchanged.
+
+- Versions: in a film's folder `Name (Year)/`, the file named exactly as the
+  folder and files named `Name (Year) - Label`. Names are compared exactly
+  (case included). The list is empty unless the caller can see at least two;
+  the plain one comes first, then labels in order.
+- Extras: files directly inside the folder's `Trailers`, `Extras`,
+  `Behind The Scenes`, `Deleted Scenes`, `Featurettes`, `Interviews`,
+  `Scenes`, `Shorts`, `Samples`, `Clips` or `Other` subfolders (any case).
+  Deeper files and other subfolders are not extras.
+- Only a film that is itself a version of its folder has a family; an extra, a
+  stray file, a loose file in a flat folder and any item in a TV library get
+  empty lists.
+- The lookup reads at most 2,000 files under the folder, by an indexed path
+  range, under the caller's library access and rating limit. An item the
+  caller cannot see is 404, as elsewhere.
+- The player shows a Version picker, which opens the chosen version, and an
+  Extras list.
+
+Tests:
+- `related::tests::versions_and_extras_follow_the_folder` covers the naming
+  rules, including empty labels, a missing separator, other case, nested and
+  unknown subfolders.
+- `versions_and_extras_come_from_a_films_folder_under_each_readers_access`
+  (crates/server/tests/api.rs) builds a folder with two versions, two extras,
+  a stray file, a nested file, a similar folder name, a loose file and a TV
+  library. It checks both versions see the same family, the non-films get
+  empty lists, a viewer without the library gets 404, and a rating limit
+  hiding one version leaves no choice, keeps the extras and makes the hidden
+  version 404.
+- The browser test "a film offers its other versions and its extras" scans a
+  real folder, switches version from the picker and opens the trailer.
+
+Not done: versions of TV episodes, progress shared across versions, extras
+named by suffix (`Name-trailer.mkv`), edition metadata from NFO and a choice
+of default version.
+
