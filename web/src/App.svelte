@@ -92,7 +92,7 @@ async function load(){
   return;
  }
  const searched=query;
- const rows=await api('items?'+new URLSearchParams({q:query,library,offset:String(offset),continue:String(continuing),...(favoritesOnly?{favorites:'true'}:{}),...(watchedFilter?{watched:watchedFilter}:{}),...(starsFilter?{stars:starsFilter}:{}),...(sortOrder?{sort:sortOrder}:{}),series:seriesFilter,season:season==null?'':String(season)}));
+ const rows=await api('items?'+new URLSearchParams({q:query,library,offset:String(offset),continue:String(continuing),...(favoritesOnly?{favorites:'true'}:{}),...(watchedFilter?{watched:watchedFilter}:{}),...(starsFilter?{stars:starsFilter}:{}),...(sortOrder&&!seriesFilter?{sort:sortOrder}:{}),series:seriesFilter,season:season==null?'':String(season)}));
  // Only a search whose results are shown counts as applied.
  if(generation===browseGeneration){items=rows;appliedQuery=searched;}
 }

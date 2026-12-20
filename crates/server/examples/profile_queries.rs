@@ -4,9 +4,10 @@
 //! a viewer limited to age 13, the parental limit's worst case. With
 //! `--discovery`, only the discovery filters are profiled instead: newest
 //! first, unwatched and starred, with a third of the titles watched and one
-//! in five starred by the reader.
+//! in five starred by the reader. With `--sparse` as well, only ten titles
+//! are watched and ten starred (five stars), the selective worst case.
 use ovl_server::{api, auth::User};
-use rusqlite::{Connection, params_from_iter};
+use rusqlite::{Connection, params, params_from_iter};
 use serde_json::json;
 use std::{collections::HashMap, time::Instant};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -63,21 +64,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "INSERT OR IGNORE INTO users(id,name,password,admin) VALUES(1,'admin','x',1)",
             [],
         )?;
-        c.execute(
-            "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,id FROM items WHERE id%3=0",
-            [viewer.id],
-        )?;
-        c.execute(
-            "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,1+(id/5)%5,id FROM items WHERE id%5=0",
-            [viewer.id],
-        )?;
+        if std::env::args().any(|v| v == "--sparse") {
+            c.execute(
+                "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,id FROM items WHERE id%(?/10)=7",
+                params![viewer.id, count],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,5,id FROM items WHERE id%(?/10)=3",
+                params![viewer.id, count],
+            )?;
+        } else {
+            c.execute(
+                "INSERT INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,id FROM items WHERE id%3=0",
+                [viewer.id],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,1+(id/5)%5,id FROM items WHERE id%5=0",
+                [viewer.id],
+            )?;
+        }
         c.execute_batch("ANALYZE")?;
         for filters in [
             vec![("sort", "added")],
             vec![("sort", "added"), ("library", "1")],
             vec![("watched", "false")],
+            vec![("watched", "false"), ("library", "1")],
+            vec![("watched", "true")],
+            vec![("watched", "true"), ("library", "1")],
+            vec![("watched", "true"), ("q", "Movie")],
             vec![("watched", "true"), ("sort", "added")],
             vec![("stars", "4")],
+            vec![("stars", "4"), ("library", "1")],
+            vec![("stars", "4"), ("sort", "added")],
             vec![("stars", "4"), ("q", "Movie")],
         ] {
             let mut q: HashMap<String, String> = filters

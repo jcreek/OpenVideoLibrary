@@ -599,7 +599,7 @@
           {
             "name": "watched",
             "in": "query",
-            "description": "Only titles the caller has (true) or has not (false) watched; other values are refused (400).",
+            "description": "Only titles the caller has (true) or has not (false) watched. Only the literal values true and false are accepted; others are refused (400).",
             "schema": {
               "type": "boolean"
             }
@@ -607,7 +607,7 @@
           {
             "name": "stars",
             "in": "query",
-            "description": "Only titles the caller rated at least this many stars.",
+            "description": "Only titles the caller rated at least this many stars. Other values are refused (400).",
             "schema": {
               "type": "integer",
               "minimum": 1,
@@ -617,7 +617,7 @@
           {
             "name": "sort",
             "in": "query",
-            "description": "added: the newest additions first. Otherwise title order (episode order for a series, recent first for continue).",
+            "description": "added: the newest additions first (by when each file path was first found), taking precedence over the series and continue orders; the web client leaves it out within a series. title or absent: title order (episode order for a series, recent first for continue). Other values are refused (400).",
             "schema": {
               "type": "string",
               "enum": [

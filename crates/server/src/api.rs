@@ -522,6 +522,9 @@ pub(crate) fn query_items(
     }
     Ok(rows)
 }
+/// Below this many of the reader's own watched or starred titles, a filter on
+/// them starts from those rows rather than reading every title.
+const SELECTIVE: i64 = 2000;
 /// Shared production query builder, also used by the reproducible SQL profiler.
 pub fn item_query(
     c: &rusqlite::Connection,
@@ -562,47 +565,79 @@ pub fn item_query(
         Some("added") => true,
         Some(_) => return Err(Error::new(400, "sort must be title or added")),
     };
-    // Watched state and stars are checks on each row, so they keep the title
-    // and search plans below; newest first has its own order.
-    let discovering = watched.is_some() || stars.is_some() || added;
+    // Watched state and stars are checked on each row, keeping the library,
+    // title and search plans below, unless the reader has few such titles:
+    // then reading every title to find them costs more than sorting them,
+    // so the query starts from the reader's own rows instead. A bounded
+    // census tells the two apart, as for search.
+    let few = |sql: &str, args: Vec<Sql>| -> Result<bool> {
+        Ok(c.query_row(
+            &format!("SELECT count(*)<{SELECTIVE} FROM ({sql} LIMIT {SELECTIVE})"),
+            params_from_iter(args),
+            |r| r.get::<_, bool>(0),
+        )?)
+    };
+    let selective = (watched == Some(true)
+        && few(
+            "SELECT 1 FROM progress WHERE user_id=? AND watched=1",
+            vec![u.id.into()],
+        )?)
+        || match stars {
+            Some(stars) => few(
+                "SELECT 1 FROM ovl_user_items WHERE user_id=? AND stars>=?",
+                vec![u.id.into(), stars.into()],
+            )?,
+            None => false,
+        };
+    // Newest first has its own order.
     if !continuing
         && !favorites
-        && !discovering
+        && !added
+        && !selective
         && ["q", "series", "season"]
             .iter()
             .all(|key| q.get(*key).is_none_or(String::is_empty))
         && let Some(library) = q.get("library").and_then(|id| id.parse::<i64>().ok())
     {
-        // Page the covering library/title index before fetching progress or metadata.
+        // Page the covering library/title index before fetching progress or
+        // metadata; watched state and stars are checked on each row as it is
+        // read, so the title order still comes from the index.
+        let mut discovery = String::new();
+        let mut discovery_args: Vec<Sql> = vec![];
+        if let Some(watched) = watched {
+            discovery.push_str(" AND coalesce((SELECT pw.watched FROM progress pw WHERE pw.user_id=? AND pw.item_id=b.item_id),0)=?");
+            discovery_args.extend([u.id.into(), (watched as i64).into()]);
+        }
+        if let Some(stars) = stars {
+            discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=b.item_id AND ui.stars>=?)");
+            discovery_args.extend([u.id.into(), stars.into()]);
+        }
         let sql = format!("WITH page AS MATERIALIZED (
             SELECT b.item_id AS id,b.library_id,b.title,b.file_id
             FROM ovl_browse_order b
             WHERE b.library_id=? AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=? AND a.user_id=?))
-            AND {}
+            AND {}{}
             ORDER BY b.title,b.item_id,b.file_id LIMIT ? OFFSET ?
         )
         SELECT i.id,page.library_id,i.title,i.series,i.season,i.episode,i.overview,
             coalesce(p.position,0),coalesce(p.watched,0),{}
         FROM page CROSS JOIN items i ON i.id=page.id
         LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?
-        ORDER BY page.title,page.id,page.file_id", crate::ratings::clause("b.item_id"), RATING_COLUMN);
+        ORDER BY page.title,page.id,page.file_id", crate::ratings::clause("b.item_id"), discovery, RATING_COLUMN);
         let [rating_limit, unknown, unrated, _] = u.rating_args();
-        return Ok((
-            sql,
-            vec![
-                library.into(),
-                (u.admin as i64).into(),
-                library.into(),
-                u.id.into(),
-                rating_limit.into(),
-                unknown.into(),
-                unrated.into(),
-                rating_limit.into(),
-                limit.into(),
-                offset.into(),
-                u.id.into(),
-            ],
-        ));
+        let mut args: Vec<Sql> = vec![
+            library.into(),
+            (u.admin as i64).into(),
+            library.into(),
+            u.id.into(),
+            rating_limit.into(),
+            unknown.into(),
+            unrated.into(),
+            rating_limit.into(),
+        ];
+        args.extend(discovery_args);
+        args.extend([limit.into(), offset.into(), u.id.into()]);
+        return Ok((sql, args));
     }
     let mut sql = format!(
         "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{RATING_COLUMN} FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=? WHERE (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?))",
@@ -631,12 +666,20 @@ pub fn item_query(
         args.push(u.id.into());
     }
     match watched {
+        Some(true) if selective => {
+            sql.push_str(" AND coalesce(p.watched,0)=1 AND i.id IN(SELECT item_id FROM progress WHERE user_id=? AND watched=1)");
+            args.push(u.id.into());
+        }
         Some(true) => sql.push_str(" AND coalesce(p.watched,0)=1"),
         Some(false) => sql.push_str(" AND coalesce(p.watched,0)=0"),
         None => {}
     }
     if let Some(stars) = stars {
-        sql.push_str(" AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=i.id AND ui.stars>=?)");
+        sql.push_str(if selective {
+            " AND i.id IN(SELECT item_id FROM ovl_user_items WHERE user_id=? AND stars>=?)"
+        } else {
+            " AND EXISTS(SELECT 1 FROM ovl_user_items ui WHERE ui.user_id=? AND ui.item_id=i.id AND ui.stars>=?)"
+        });
         args.extend([u.id.into(), stars.into()]);
     }
     sql.push_str(" AND ");
@@ -671,6 +714,7 @@ pub fn item_query(
         && !continuing
         && !favorites
         && !added
+        && !selective
     {
         if let Some(term) = q.get("q").filter(|v| !v.is_empty()) {
             crate::search::plan(c, &format!("\"{}\"*", term.replace('"', "\"\"")))?
@@ -680,6 +724,14 @@ pub fn item_query(
     } else {
         crate::search::Plan::Sparse
     };
+    // With few titles to check, matching each against the search beats
+    // reading every match (correlated search is only right here).
+    if selective {
+        sql = sql.replace(
+            "i.id IN(SELECT rowid FROM search WHERE search MATCH ?)",
+            "EXISTS(SELECT 1 FROM search WHERE search MATCH ? AND rowid=i.id)",
+        );
+    }
     if let crate::search::Plan::Cached(id) = plan {
         sql=sql.replace("i.id IN(SELECT rowid FROM search WHERE search MATCH ?)","EXISTS(SELECT 1 FROM ovl_query_cache.entries ce WHERE ce.query_id=? AND ce.item_id=i.id)");
         args[3] = id.into();
@@ -694,6 +746,7 @@ pub fn item_query(
         && !continuing
         && !favorites
         && !added
+        && !selective
         && (q.get("q").is_none_or(|v| v.is_empty()) || broad_search)
     {
         sql = sql.replace(

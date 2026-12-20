@@ -11266,3 +11266,164 @@ async fn discovery_filters_watched_state_stars_and_newest_first() {
     }
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_grants() {
+    // Past the census bound (2000) the filters are checked row by row; below
+    // it they start from the reader's own rows. Both must give the same
+    // titles, confined to the reader's libraries.
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let mut libraries = vec![];
+    for name in ["Films", "Other"] {
+        let media = root.path().join(name);
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join(format!("{name} Seen.mkv")), b"film").unwrap();
+        std::fs::write(media.join(format!("{name} Fresh.mkv")), b"film").unwrap();
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":media,"Kind":"movie"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        libraries.push(v["id"].as_i64().unwrap());
+    }
+    let (films, other) = (libraries[0], libraries[1]);
+    scan_and_wait(&app).await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[films]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let titles = async |path: &str, token: &str| -> Vec<String> {
+        let (status, v) = request(&router, "GET", path, Some(token), None).await;
+        assert_eq!(status, 200, "{path}: {v}");
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    // Watched and starred: each library's "Seen" title.
+    let mark = |count: i64| {
+        app.db.call(move |c| {
+            c.execute(
+                "INSERT OR REPLACE INTO progress(user_id,item_id,position,watched,updated) SELECT ?,id,0,1,1 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [viewer_id],
+            )?;
+            c.execute(
+                "INSERT OR REPLACE INTO ovl_user_items(user_id,item_id,favorite,stars,updated) SELECT ?,id,0,5,1 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [viewer_id],
+            )?;
+            Ok(count)
+        })
+    };
+    mark(0).await.unwrap();
+    let check = async |label: &str| {
+        assert_eq!(
+            titles("/api/v1/items?watched=true", &viewer).await,
+            ["Films Seen"],
+            "{label}"
+        );
+        assert_eq!(
+            titles(
+                &format!("/api/v1/items?watched=true&library={films}"),
+                &viewer
+            )
+            .await,
+            ["Films Seen"],
+            "{label}"
+        );
+        assert_eq!(
+            titles(&format!("/api/v1/items?stars=5&library={other}"), &viewer).await,
+            Vec::<String>::new(),
+            "{label}"
+        );
+        assert_eq!(
+            titles("/api/v1/items?stars=5&q=Films", &viewer).await,
+            ["Films Seen"],
+            "{label}"
+        );
+        assert_eq!(
+            titles("/api/v1/items?watched=true&q=Seen", &viewer).await,
+            ["Films Seen"],
+            "{label}"
+        );
+        assert_eq!(
+            titles("/api/v1/items?stars=5&sort=added", &viewer).await,
+            ["Films Seen"],
+            "{label}"
+        );
+        assert_eq!(
+            titles("/api/v1/items?watched=false", &viewer).await,
+            ["Films Fresh"],
+            "{label}"
+        );
+    };
+    check("few").await;
+    // Many: 2100 more watched and starred titles in a library the viewer
+    // cannot read, so the census passes its bound.
+    app.db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            for n in 0..2100 {
+                tx.execute(
+                    "INSERT INTO items(title) VALUES(?)",
+                    [format!("Bulk {n:05}")],
+                )?;
+                let item = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,0,0)",
+                    rusqlite::params![item, other, format!("/nowhere/bulk-{n}.mkv")],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    mark(0).await.unwrap();
+    check("many").await;
+    // The administrator sees the other library under both plans.
+    assert_eq!(
+        titles(
+            &format!("/api/v1/items?watched=true&library={other}&limit=2"),
+            &admin
+        )
+        .await,
+        Vec::<String>::new(),
+        "the administrator's own watched state is empty"
+    );
+    // Removing the grant hides everything under every filter.
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/access"),
+        Some(&admin),
+        Some(json!({"Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    for path in [
+        "/api/v1/items?watched=true",
+        "/api/v1/items?stars=5",
+        "/api/v1/items?stars=5&sort=added",
+        "/api/v1/items?watched=false",
+    ] {
+        assert!(titles(path, &viewer).await.is_empty(), "{path}");
+    }
+    app.shutdown().await;
+}

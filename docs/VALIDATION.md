@@ -3758,34 +3758,99 @@ Tests:
   collection keeps `{"Stars":3,"Sort":"added"}`.
 
 Query profile (`cargo run --locked --release --example profile_queries --
-100000 --discovery`, with and without `--restricted`; Apple M4, macOS
-27.2.1, in-memory bundled SQLite; 100,000 items, a third watched and one in
-five starred by the reader; offset 900, limit 100; seven executions per
-query, three runs). Not HTTP, N100 or OS-cold acceptance. Median execution
-across the three runs, in milliseconds:
+100000 --discovery`, with and without `--restricted` and `--sparse`; Apple
+M4, macOS 27.2.1, in-memory bundled SQLite; 100,000 items in one library;
+dense: a third watched and one in five starred by the reader; ten matches:
+ten watched and ten starred, the selective worst case; offset 900, limit
+100; seven executions per query, three runs). Not HTTP, N100 or OS-cold
+acceptance. Median execution range across the three runs, and the median
+before the census below (already with the library fast-path fix, so the
+library rows' earlier full sort is not in this column), in milliseconds:
 
-| Reader | Filters | Median range (ms) |
-| --- | --- | --- |
-| administrator | `sort=added` | 0.28–0.28 |
-| administrator | `library=1&sort=added` | 0.25–0.26 |
-| administrator | `watched=false` | 0.45–0.46 |
-| administrator | `sort=added&watched=true` | 0.77–0.81 |
-| administrator | `stars=4` | 1.90–1.99 |
-| administrator | `q=Movie&stars=4` | 3.71–3.78 |
-| viewer, nine in ten hidden | `sort=added` | 1.51–1.55 |
-| viewer, nine in ten hidden | `library=1&sort=added` | 2.58–2.67 |
-| viewer, nine in ten hidden | `watched=false` | 2.48–2.52 |
-| viewer, nine in ten hidden | `sort=added&watched=true` | 4.48–4.58 |
-| viewer, nine in ten hidden | `stars=4` | 4.12–4.26 |
-| viewer, nine in ten hidden | `q=Movie&stars=4` | 7.67–7.99 |
+| Reader | Data | Filters | Now (ms) | Before (ms) |
+| --- | --- | --- | --- | --- |
+| administrator | dense | `sort=added` | 0.28–0.29 | 0.28 |
+| administrator | dense | `library=1&sort=added` | 0.25–0.26 | 0.25 |
+| administrator | dense | `watched=false` | 0.45–0.47 | 0.45 |
+| administrator | dense | `library=1&watched=false` | 0.36–0.37 | 0.36 |
+| administrator | dense | `watched=true` | 0.86–0.87 | 0.84 |
+| administrator | dense | `library=1&watched=true` | 0.63–0.64 | 0.63 |
+| administrator | dense | `q=Movie&watched=true` | 1.30–1.32 | 1.30 |
+| administrator | dense | `sort=added&watched=true` | 0.81–0.83 | 0.80 |
+| administrator | dense | `stars=4` | 1.96–1.98 | 1.95 |
+| administrator | dense | `library=1&stars=4` | 1.76–1.77 | 1.76 |
+| administrator | dense | `sort=added&stars=4` | 1.84–1.88 | 1.86 |
+| administrator | dense | `q=Movie&stars=4` | 3.77–3.80 | 3.77 |
+| administrator | ten matches | `sort=added` | 0.20–0.20 | 0.20 |
+| administrator | ten matches | `library=1&sort=added` | 0.17–0.17 | 0.18 |
+| administrator | ten matches | `watched=false` | 0.21–0.21 | 0.21 |
+| administrator | ten matches | `library=1&watched=false` | 0.16–0.16 | 0.16 |
+| administrator | ten matches | `watched=true` | 0.05–0.06 | 15.68 |
+| administrator | ten matches | `library=1&watched=true` | 0.06–0.06 | 7.70 |
+| administrator | ten matches | `q=Movie&watched=true` | 12.25–12.40 | 29.83 |
+| administrator | ten matches | `sort=added&watched=true` | 0.05–0.06 | 14.51 |
+| administrator | ten matches | `stars=4` | 0.05–0.05 | 6.04 |
+| administrator | ten matches | `library=1&stars=4` | 0.06–0.06 | 6.33 |
+| administrator | ten matches | `sort=added&stars=4` | 0.04–0.05 | 5.09 |
+| administrator | ten matches | `q=Movie&stars=4` | 12.16–12.39 | 19.47 |
+| viewer, nine in ten hidden | dense | `sort=added` | 1.53–1.55 | 1.53 |
+| viewer, nine in ten hidden | dense | `library=1&sort=added` | 2.61–2.64 | 2.61 |
+| viewer, nine in ten hidden | dense | `watched=false` | 2.50–2.51 | 2.45 |
+| viewer, nine in ten hidden | dense | `library=1&watched=false` | 2.28–2.29 | 2.27 |
+| viewer, nine in ten hidden | dense | `watched=true` | 4.87–4.88 | 4.85 |
+| viewer, nine in ten hidden | dense | `library=1&watched=true` | 4.40–4.44 | 4.37 |
+| viewer, nine in ten hidden | dense | `q=Movie&watched=true` | 9.05–9.71 | 8.99 |
+| viewer, nine in ten hidden | dense | `sort=added&watched=true` | 4.50–4.82 | 4.56 |
+| viewer, nine in ten hidden | dense | `stars=4` | 4.14–4.24 | 4.12 |
+| viewer, nine in ten hidden | dense | `library=1&stars=4` | 3.61–3.68 | 3.56 |
+| viewer, nine in ten hidden | dense | `sort=added&stars=4` | 3.88–3.95 | 3.84 |
+| viewer, nine in ten hidden | dense | `q=Movie&stars=4` | 7.73–7.87 | 7.68 |
+| viewer, nine in ten hidden | ten matches | `sort=added` | 1.43–1.48 | 1.42 |
+| viewer, nine in ten hidden | ten matches | `library=1&sort=added` | 2.46–2.66 | 2.50 |
+| viewer, nine in ten hidden | ten matches | `watched=false` | 1.52–1.56 | 1.56 |
+| viewer, nine in ten hidden | ten matches | `library=1&watched=false` | 1.40–1.41 | 1.41 |
+| viewer, nine in ten hidden | ten matches | `watched=true` | 0.05–0.05 | 14.80 |
+| viewer, nine in ten hidden | ten matches | `library=1&watched=true` | 0.06–0.06 | 12.97 |
+| viewer, nine in ten hidden | ten matches | `q=Movie&watched=true` | 12.29–12.40 | 29.17 |
+| viewer, nine in ten hidden | ten matches | `sort=added&watched=true` | 0.05–0.05 | 13.56 |
+| viewer, nine in ten hidden | ten matches | `stars=4` | 0.05–0.05 | 6.11 |
+| viewer, nine in ten hidden | ten matches | `library=1&stars=4` | 0.05–0.06 | 12.75 |
+| viewer, nine in ten hidden | ten matches | `sort=added&stars=4` | 0.04–0.04 | 5.09 |
+| viewer, nine in ten hidden | ten matches | `q=Movie&stars=4` | 12.24–12.46 | 19.90 |
 
-Newest first within one library first sorted the whole library in a
-temporary B-tree (51 ms); ordering by the media file's item id lets the
-`(library_id, item_id)` index give the order (0.25 ms). A broad search with
-a star filter first fell back to SQLite's search-rowid plan and a sort
-(43 ms); watched state and stars are checks on each row, so they now keep
-the title and search plans (3.7 ms). The default profile's queries are
-unchanged (0.06–0.33 ms). A very selective filter over a broad search or the
-whole library still reads the title index until it fills a page, up to every
-title.
+Plans:
+- Newest first within one library first sorted the whole library in a
+  temporary B-tree (51 ms); ordering by the media file's item id lets the
+  `(library_id, item_id)` index give the order (0.25 ms).
+- Watched state and stars are checked on each row while the library index,
+  title index or search plan gives the order. An independent review found
+  that a library combined with Unwatched or Stars had fallen back to a sort
+  of the whole library (7.6 ms on 50,000 titles in its measurement); the
+  library index now applies to them too (0.36 ms dense).
+- When the reader has few watched or starred titles, reading every title
+  to find them costs most (5–16 ms for ten matches, up to 30 ms with a
+  broad search). A bounded census (at most 2,001 of the reader's own rows)
+  picks a plan that starts from those rows and sorts them below 2,000
+  (0.05 ms), checking a search per row. A broad search combined with very
+  few matches remains the slowest measured case (about 12 ms): the
+  synthetic search term matches every title. Unwatched with nearly
+  everything watched has no such plan and reads every title.
+- The default profile's queries are unchanged (0.06–0.33 ms).
 
+Notes:
+- "Added" is per file path: a file renamed or moved is found as a new
+  title, which counts as newest and starts with no watched state or stars
+  (as before this change).
+- Smart collections saved with these filters store `Watched`, `Stars` or
+  `Sort` in their rule. A build from before this change refuses unknown
+  rule fields, so after a downgrade, or a restore of a newer backup onto an
+  older build, such a collection cannot be read (500) until it is saved
+  again without them. Older rules read as before.
+- `sort=added` takes precedence over the series and continue orders in the
+  API; the web client leaves it out while a series is open, so episodes
+  stay in order.
+- Tests added after the review:
+  `discovery_filters_answer_alike_for_few_and_many_matches_and_follow_grants`
+  checks both plans (2,100 more titles pass the census bound) give the
+  same titles, with two libraries, searches, newest first and grant
+  removal. A mutation breaking the row-by-row watched check fails it.
