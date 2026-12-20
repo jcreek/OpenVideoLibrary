@@ -33,6 +33,19 @@ pub fn routes(app: Arc<App>) -> Router {
         )
         .route("/logout", post(auth::logout))
         .route("/me/preferences", get(preferences).put(set_preferences))
+        .route("/me/sessions", get(crate::sessions::mine))
+        .route(
+            "/me/sessions/{id}",
+            axum::routing::delete(crate::sessions::sign_out),
+        )
+        .route(
+            "/me/sessions/sign-out-others",
+            post(crate::sessions::sign_out_others),
+        )
+        .route(
+            "/users/{id}/sessions",
+            axum::routing::delete(crate::sessions::sign_out_account),
+        )
         .route("/libraries", get(libraries).post(add_library))
         .route("/users", get(users).post(add_user))
         .route("/users/{id}/access", put(grants))

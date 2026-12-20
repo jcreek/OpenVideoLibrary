@@ -3331,3 +3331,55 @@ Verification:
   export memory and a loose request body (both fixed); the second found that
   a shutdown ended an export cleanly, so a browser could save a cut-off file
   as complete (fixed and tested). No findings remain open.
+
+## Signed-in devices — 2026-12-20
+
+Each sign-in now records, in the additive `ovl_session_info` table, a random
+32-character public ID (never the token or its hash), the sign-in time and
+the browser's User-Agent cut to 200 characters. The row is written in the
+same transaction as the session. It has no foreign key: the first version
+had one, and the restore script, whose Python SQLite connection leaves keys
+unenforced, deleted the sessions, left the details behind and then failed
+its own foreign-key check. Every read joins on a live session instead, so
+details of an ended session are never shown or usable, and the per-minute
+maintenance deletes them. The restore script clears the table with the
+sessions. Older binaries ignore the table. `user_version` stays 2. No last-used time is
+kept: it would need a database write on authenticated requests, which was
+not measured and is left out.
+
+- `GET /me/sessions`: the caller's live sign-ins, newest first, at most 200,
+  marking the one making the request; sessions from before this change have
+  no details and are only counted (`earlier`).
+- `DELETE /me/sessions/{id}`: signs out one of the caller's own sessions; it
+  ends at once. Another account's ID gets 404.
+- `POST /me/sessions/sign-out-others`: removes every other session of the
+  caller's, including earlier ones, and keeps the requesting one.
+- `DELETE /users/{id}/sessions` (administrators): signs an account out
+  everywhere, logged with the administrator's ID; 404 for an unknown account.
+  Used on your own account it ends the request's own session too.
+
+The web UI has a "Signed-in devices" panel for every account, and "Sign
+<account> out everywhere" in the administrator's account editor. The device
+label is whatever the browser reports, and the UI says so.
+
+Tests:
+- `accounts_see_and_sign_out_their_own_sessions`: two sign-ins with
+  different User-Agents (one cut from 300 to 200 characters), an earlier
+  session counted but not listed, an expired session hidden; public IDs are
+  32 characters and unrelated to the tokens and their hashes; another
+  account's list does not show them and its delete gets 404 without
+  effect; signing out one session makes its token fail with 401 at once;
+  signing out the others keeps the caller's; administrator sign-out ends the
+  account's sessions, viewers get 403 and unknown accounts 404; details of
+  a logged-out session and of sessions deleted with keys off are not
+  listed, and maintenance removes them.
+- `live_backup_restore_preserves_lists_and_revokes_sessions` now also checks
+  that a restored database has no sign-in details, and the Python restore
+  tests pass.
+- Browser test "an account sees its signed-in devices and signs the others
+  out" (Chromium as Chrome, Firefox, Playwright WebKit): a second browser
+  context signs in with its own User-Agent, appears in the panel, and is
+  signed out by "Sign out all other sessions" while this device stays.
+
+Not done: last-used times, network addresses, naming devices, and playback
+device management or remote control.

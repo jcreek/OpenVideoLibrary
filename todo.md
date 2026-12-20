@@ -208,7 +208,10 @@ Audit the complete inventory against the pinned release before claiming parity.
   HDHomeRun/tuner discovery, and DVR recordings to a writable destination.
 - [ ] Implement DVR scheduling, conflicts, retention and recovery. Require a
   separate explicitly configured writable recording destination.
-- [ ] Implement DLNA, casting, remote control, device/session management and
+- [x] Sign-in management: each account lists its signed-in devices and signs
+  one or all others out; administrators sign an account out everywhere
+  (API and browser tests; see VALIDATION).
+- [ ] Implement DLNA, casting, remote control, playback device management and
   synchronized playback with current authorization and interoperability tests.
 - [ ] Build first-party native mobile/TV clients and complete real-device tests.
 - [ ] Obtain product selection before committing to plugin-equivalent providers,

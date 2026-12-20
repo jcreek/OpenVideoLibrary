@@ -282,13 +282,31 @@ pub async fn login(
     let expires = now() + 86400;
     // Atomic with the hash check: a password reset that commits after
     // verification leaves no session for the old password.
+    // The browser's own description, kept short; it is only a label.
+    let device: String = headers
+        .get(header::USER_AGENT)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
+    let public = self::token()?[..32].to_owned();
     let created = app
         .db
         .call(move |c| {
-            Ok(c.execute(
+            let tx = c.transaction()?;
+            let created = tx.execute(
                 "INSERT INTO sessions SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM users WHERE id=? AND password=?)",
                 params![hashed, id, expires, id, hash_used],
-            )?)
+            )?;
+            if created == 1 {
+                tx.execute(
+                    "INSERT INTO ovl_session_info(token,id,created,device) VALUES(?,?,?,?)",
+                    params![hashed, public, now(), device],
+                )?;
+            }
+            tx.commit()?;
+            Ok(created)
         })
         .await?;
     if created == 0 {

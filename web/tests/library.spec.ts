@@ -1864,3 +1864,26 @@ test('an administrator changes a schedule and downloads the play history',async(
   await page.request.put(schedule,{headers,data:{interval_seconds:null}});
  }
 });
+
+test('an account sees its signed-in devices and signs the others out',async({page,browser})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const other=await browser.newContext({userAgent:'Second device'});
+ try{
+  expect((await other.request.post('/api/v1/login',{headers,data:{Name:username,Password:password}})).ok()).toBe(true);
+  expect((await other.request.get('/api/v1/me')).status()).toBe(200);
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByText('Signed-in devices',{exact:true}).click();
+  const rows=page.locator('.sessions li');
+  await expect(rows.filter({hasText:'Second device'})).toBeVisible();
+  await expect(rows.filter({hasText:'(this device)'})).toHaveCount(1);
+  await expect(rows.filter({hasText:'(this device)'}).getByRole('button')).toHaveCount(0);
+  await page.getByRole('button',{name:'Sign out all other sessions'}).click();
+  await expect(page.getByRole('status').filter({hasText:/^Signed out \d+ other sessions?\.$/})).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  expect((await other.request.get('/api/v1/me')).status()).toBe(401);
+  // This device stays signed in.
+  expect((await page.request.get('/api/v1/me')).status()).toBe(200);
+ }finally{await other.close();}
+});

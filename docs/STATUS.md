@@ -51,6 +51,9 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   at most 100,000); and the state of the library scan, Live TV refresh and
   cleanup. Administrators set the scan and refresh intervals there (applied
   at once, kept across restarts) and download the play history as CSV.
+- Signed-in devices: every account lists its sign-ins (browser, sign-in and
+  expiry times) and signs one or all others out; administrators sign an
+  account out everywhere.
 - Collections and playlists their owner shares read-only with every account,
   and smart collections saved from the library's filters (search, library,
   series, favourites, continue playing) and run for each reader. Both show

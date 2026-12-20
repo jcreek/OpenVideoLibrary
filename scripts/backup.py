@@ -47,7 +47,10 @@ def restore(source,destination):
         for relative in manifest['files']:
             p=destination/relative;p.parent.mkdir(mode=0o700,parents=True,exist_ok=True);shutil.copy2(source/relative,p)
         with sqlite3.connect(destination/'library.db') as db:
-            db.execute('DELETE FROM sessions');db.commit();validate(db)
+            db.execute('DELETE FROM sessions')
+            # Sign-in details of the removed sessions, when the table exists.
+            if db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='ovl_session_info'").fetchone():db.execute('DELETE FROM ovl_session_info')
+            db.commit();validate(db)
     except BaseException:
         shutil.rmtree(destination);raise
 

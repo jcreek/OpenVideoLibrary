@@ -1001,6 +1001,24 @@ async fn live_backup_restore_preserves_lists_and_revokes_sessions() {
             .0,
         401
     );
+    // The restore removes revoked sessions' sign-in details too.
+    let details = |app: Arc<App>| async move {
+        app.db
+            .call(|c| {
+                Ok(
+                    c.query_row("SELECT count(*) FROM ovl_session_info", [], |r| {
+                        r.get::<_, i64>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap()
+    };
+    assert!(
+        details(app.clone()).await > 0,
+        "the backup held sign-in details"
+    );
+    assert_eq!(details(restored_app.clone()).await, 0);
     let new_token = account(&restored_router, "admin").await;
     let (_, lists) = request(
         &restored_router,
@@ -10350,4 +10368,240 @@ async fn an_export_cut_short_fails_instead_of_ending_cleanly() {
             "{cause}: a cut-off export must not end cleanly"
         );
     }
+}
+
+async fn login_from(router: &Router, name: &str, device: &str) -> String {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/login")
+                .header("X-OVL-Request", "1")
+                .header("Content-Type", "application/json")
+                .header("User-Agent", device)
+                .body(Body::from(
+                    json!({"Name":name,"Password":"test-password-123"}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    body["token"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn accounts_see_and_sign_out_their_own_sessions() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let phone = login_from(&router, "viewer", "Phone browser").await;
+    let long = "x".repeat(300);
+    let laptop = login_from(&router, "viewer", &long).await;
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&phone), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    // A session from before details were kept, and an expired one.
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO sessions VALUES('legacy',?,?)",
+                rusqlite::params![viewer_id, ovl_server::auth::now() + 3600],
+            )?;
+            c.execute(
+                "INSERT INTO sessions VALUES('expired',?,?)",
+                rusqlite::params![viewer_id, ovl_server::auth::now() - 1],
+            )?;
+            c.execute(
+                "INSERT INTO ovl_session_info VALUES('expired','00000000000000000000000000000000',0,'Old')",
+                [],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, list) = request(&router, "GET", "/api/v1/me/sessions", Some(&phone), None).await;
+    assert_eq!(status, 200);
+    assert_eq!(list["earlier"], 1);
+    let sessions = list["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2, "{list}");
+    let by = |device: &str| {
+        sessions
+            .iter()
+            .find(|s| s["device"] == device)
+            .unwrap()
+            .clone()
+    };
+    let phone_row = by("Phone browser");
+    let laptop_row = by(&"x".repeat(200));
+    assert_eq!(
+        (phone_row["current"].clone(), laptop_row["current"].clone()),
+        (json!(true), json!(false))
+    );
+    for row in [&phone_row, &laptop_row] {
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(id.len(), 32);
+        assert!(
+            id != phone
+                && id != laptop
+                && !ovl_server::auth::digest(&phone).contains(id)
+                && !ovl_server::auth::digest(&laptop).contains(id)
+        );
+        assert!(row["expires"].as_i64().unwrap() > row["created"].as_i64().unwrap());
+    }
+    // The administrator's own list does not include the viewer's sessions,
+    // and nobody can sign out another account's session by its ID.
+    let (_, mine) = request(&router, "GET", "/api/v1/me/sessions", Some(&admin), None).await;
+    assert!(
+        mine["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["device"] != "Phone browser")
+    );
+    let laptop_url = format!("/api/v1/me/sessions/{}", laptop_row["id"].as_str().unwrap());
+    assert_eq!(
+        request(&router, "DELETE", &laptop_url, Some(&admin), None)
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&laptop), None)
+            .await
+            .0,
+        200
+    );
+    // Signing out one session ends it at once.
+    assert_eq!(
+        request(&router, "DELETE", &laptop_url, Some(&phone), None)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&laptop), None)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        request(&router, "DELETE", &laptop_url, Some(&phone), None)
+            .await
+            .0,
+        404
+    );
+    // Signing out the others keeps this one and ends the rest, including the
+    // earlier session.
+    let tablet = login_from(&router, "viewer", "Tablet").await;
+    let (status, body) = request(
+        &router,
+        "POST",
+        "/api/v1/me/sessions/sign-out-others",
+        Some(&phone),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(body["signed_out"], 3, "tablet, legacy and the expired row");
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&tablet), None)
+            .await
+            .0,
+        401
+    );
+    let (_, list) = request(&router, "GET", "/api/v1/me/sessions", Some(&phone), None).await;
+    assert_eq!(
+        (
+            list["sessions"].as_array().unwrap().len(),
+            list["earlier"].clone()
+        ),
+        (1, json!(0))
+    );
+    // Only administrators sign an account out everywhere.
+    let url = format!("/api/v1/users/{viewer_id}/sessions");
+    assert_eq!(
+        request(&router, "DELETE", &url, Some(&phone), None).await.0,
+        403
+    );
+    assert_eq!(
+        request(
+            &router,
+            "DELETE",
+            "/api/v1/users/9999/sessions",
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        404
+    );
+    let (status, body) = request(&router, "DELETE", &url, Some(&admin), None).await;
+    assert_eq!(
+        (status, body["signed_out"].clone()),
+        (StatusCode::OK, json!(1))
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&phone), None)
+            .await
+            .0,
+        401
+    );
+    assert_eq!(
+        request(&router, "GET", "/api/v1/me", Some(&admin), None)
+            .await
+            .0,
+        200
+    );
+    // Details of ended sessions are never listed, and maintenance removes
+    // them: here a logout and a deletion made without enforcing keys.
+    let leaving = login_from(&router, "viewer", "Leaving").await;
+    let staying = login_from(&router, "viewer", "Staying").await;
+    assert_eq!(
+        request(&router, "POST", "/api/v1/logout", Some(&leaving), None)
+            .await
+            .0,
+        200
+    );
+    let staying_hash = ovl_server::auth::digest(&staying);
+    app.db
+        .call(move |c| {
+            c.execute_batch("PRAGMA foreign_keys=OFF")?;
+            c.execute("DELETE FROM sessions WHERE token<>?", [&staying_hash])?;
+            c.execute_batch("PRAGMA foreign_keys=ON")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (_, list) = request(&router, "GET", "/api/v1/me/sessions", Some(&staying), None).await;
+    assert_eq!(list["sessions"].as_array().unwrap().len(), 1, "{list}");
+    let stale: i64 = app
+        .db
+        .call(|c| Ok(c.query_row("SELECT count(*) FROM ovl_session_info", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert!(stale > 1, "ended sessions leave details until maintenance");
+    app.db
+        .call(|c| Ok(ovl_server::sessions::prune(c)?))
+        .await
+        .unwrap();
+    let orphans: i64 = app
+        .db
+        .call(|c| Ok(c.query_row("SELECT count(*) FROM ovl_session_info i WHERE NOT EXISTS(SELECT 1 FROM sessions s WHERE s.token=i.token)", [], |r| r.get(0))?))
+        .await
+        .unwrap();
+    assert_eq!(orphans, 0);
 }

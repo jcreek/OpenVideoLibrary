@@ -43,6 +43,17 @@ CREATE TABLE IF NOT EXISTS ovl_schedules (
  name TEXT PRIMARY KEY CHECK(length(name) BETWEEN 1 AND 64),
  interval_seconds INTEGER NOT NULL CHECK(interval_seconds>0)
 );
+-- What an account sees about each of its sign-ins. The public ID is random
+-- and never the token or its hash. There is no foreign key, so tools that
+-- delete sessions without enforcing keys (such as the restore script) still
+-- pass a foreign-key check; maintenance removes rows whose session is gone,
+-- and every read joins on a live session.
+CREATE TABLE IF NOT EXISTS ovl_session_info (
+ token TEXT PRIMARY KEY,
+ id TEXT NOT NULL UNIQUE CHECK(length(id)=32),
+ created INTEGER NOT NULL,
+ device TEXT NOT NULL CHECK(length(device)<=200)
+);
 CREATE TABLE IF NOT EXISTS ovl_music_libraries (
  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE
 );
