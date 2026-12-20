@@ -4493,6 +4493,10 @@ Review: no blocking findings. Fixed:
   this case is tested.
 - Minor: every word stamp of a line was collected before the 512-character
   cap applied. Stamps are now read lazily, at most 1024 per line.
+- Follow-up, important: the first version of that limit let the last word
+  run to the end of the line, showing the stamps after it. Now the 1025th
+  stamp ends the last word and the rest of the line is cut. Tests cover
+  stamps with nothing between them and the 1024/1025 edge.
 
 Recorded, not fixed:
 - In `.lrc` files and embedded tags, a line with `<m:ss>` text and no line

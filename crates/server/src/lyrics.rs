@@ -61,14 +61,17 @@ const MAX_WORD_STAMPS: usize = 1024;
 fn words(text: &str) -> Option<(Vec<LyricWord>, String)> {
     let mut stamps = WORD_STAMP
         .captures_iter(text)
-        .take(MAX_WORD_STAMPS)
+        // One more than the limit: it only marks where the last word ends.
+        .take(MAX_WORD_STAMPS + 1)
         .peekable();
     let lead_end = stamps.peek()?.get(0).unwrap().start();
     let mut words: Vec<LyricWord> = Vec::new();
     let mut chars = 0;
     let mut first = true;
+    let mut read = 0;
     while let Some(c) = stamps.next() {
-        if chars >= 512 {
+        read += 1;
+        if chars >= 512 || read > MAX_WORD_STAMPS {
             break;
         }
         let end = stamps
@@ -445,9 +448,16 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![(1000, "Hello "), (1500, "world")]
         );
-        // At most 1024 word stamps are read from a line.
-        let many = format!("[00:01]{}<00:09>late", "<00:01> ".repeat(2000));
+        // At most 1024 word stamps are read from a line, and the rest of
+        // the line is cut, stamps and all.
+        let many = format!("[00:01]{}late", "<00:01>".repeat(1100));
         assert!(parse(&many, true).unwrap().lines.is_empty());
+        let many = format!("[00:01]a{}late", "<00:01>".repeat(1100));
+        let line = &parse(&many, true).unwrap().lines[0];
+        assert_eq!((line.text.as_str(), line.words.len()), ("a", 1));
+        let edge = format!("[00:01]{}<00:02>b<00:03>c", "<00:01>".repeat(1023));
+        let line = &parse(&edge, true).unwrap().lines[0];
+        assert_eq!(line.text, "b", "the 1024th stamp's word ends at the 1025th");
         // Stamps alone are no line.
         assert!(
             parse("[00:01]<00:01><00:02>", true)
