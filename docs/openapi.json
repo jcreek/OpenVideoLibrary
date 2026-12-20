@@ -3564,7 +3564,7 @@
           "totals": {
             "type": "array",
             "maxItems": 100,
-            "description": "Plays per account in the last totals_days days. A play is a title an account started, including direct play; starting it again within 10 minutes is the same play.",
+            "description": "Plays per account in the last totals_days days. A play is a title an account started, including direct play; starting it again within 10 minutes of its latest restart is the same play. Best-effort: a play is dropped when the database queue is full.",
             "items": {
               "$ref": "#/components/schemas/PlaybackTotal"
             }

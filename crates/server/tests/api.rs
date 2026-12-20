@@ -9874,6 +9874,13 @@ async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
         v["tasks"][0]["last_finished"].is_i64(),
         "the fixture scan finished"
     );
+    // A long session restarted every 500 s, each within the window of the
+    // latest restart, stays one play.
+    let before = plays().await;
+    for n in 0..4 {
+        ovl_server::activity::record(&app, 1, 77, true, "transcode", now - 5000 + n * 500).await;
+    }
+    assert_eq!(plays().await, before + 1);
     // Stopping ends the session and waits for it to be reaped.
     assert_eq!(
         request(&router, "DELETE", &session, Some(&admin), None)
@@ -9893,11 +9900,11 @@ async fn administrators_see_and_stop_sessions_and_history_is_bounded() {
         .call(|c| {
             let tx = c.transaction()?;
             tx.execute(
-                "INSERT INTO ovl_playback_history(user_id,title,live,mode,started) VALUES(1,'old',0,'auto',0)",
+                "INSERT INTO ovl_playback_history(user_id,title,live,mode,started,last_seen) VALUES(1,'old',0,'auto',0,0)",
                 [],
             )?;
             let mut insert = tx.prepare(
-                "INSERT INTO ovl_playback_history(user_id,title,live,mode,started) VALUES(1,'bulk',0,'auto',?)",
+                "INSERT INTO ovl_playback_history(user_id,title,live,mode,started,last_seen) VALUES(1,'bulk',0,'auto',?1,?1)",
             )?;
             for n in 0..ovl_server::activity::HISTORY_ROWS + 10 {
                 insert.execute([auth::now() - 1000 + n % 1000])?;

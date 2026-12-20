@@ -3,7 +3,7 @@ import {onDestroy,onMount} from 'svelte';
 import type {Activity} from './api.generated';
 type Api=(url:string,method?:string,body?:unknown)=>Promise<any>;
 let {api,guard}:{api:Api,guard:(f:()=>Promise<void>)=>Promise<void>}=$props();
-let activity=$state<Activity|null>(null),status=$state(''),stopping=$state<string[]>([]);
+let activity=$state<Activity|null>(null),status=$state(''),stopping=$state<string[]>([]),stale=$state(false);
 const when=(t:number|null|undefined)=>t?new Date(t*1000).toLocaleString([],{dateStyle:'medium',timeStyle:'short'}):'never';
 const every=(seconds:number)=>seconds%3600===0?`every ${seconds/3600} h`:seconds%60===0?`every ${seconds/60} min`:`every ${seconds} s`;
 const labels:Record<string,string>={'library-scan':'Library scan','live-tv-refresh':'Live TV guide refresh','maintenance':'Expiry and cleanup'};
@@ -11,12 +11,18 @@ const labels:Record<string,string>={'library-scan':'Library scan','live-tv-refre
 let generation=0;
 async function load(){
  const mine=++generation;
- try{const next=await api('admin/activity');if(mine===generation)activity=next;}
+ try{const next=await api('admin/activity');if(mine===generation){activity=next;stale=false;}}
  catch(error){
   // Without administrator rights the view has nothing to show; stop asking.
   if((error as {status?:number}).status===403){clearInterval(timer);activity=null;}
   throw error;
  }
+}
+// The timer keeps its failures in this view, so it never clears or raises
+// the page's own error message.
+async function poll(){
+ try{await load();}
+ catch(error){if((error as {status?:number}).status!==403)stale=true;}
 }
 // One stop per session at a time.
 async function stopSession(id:string,title:string){
@@ -26,13 +32,13 @@ async function stopSession(id:string,title:string){
 }
 const named=(title:string)=>title||'an unknown title';
 let timer:ReturnType<typeof setInterval>|undefined;
-onMount(()=>{guard(load);timer=setInterval(()=>{void guard(load);},15000);});
+onMount(()=>{guard(load);timer=setInterval(()=>{void poll();},15000);});
 onDestroy(()=>{clearInterval(timer);generation++;});
 </script>
 
 <section>
 <div class="heading"><h2>Activity</h2><button onclick={()=>guard(load)}>Refresh activity</button></div>
-{#if status}<p role="status">{status}</p>{/if}
+{#if status}<p role="status">{status}</p>{/if}{#if stale}<p class="note">Activity could not be refreshed; showing the last answer.</p>{/if}
 {#if activity}
  <h3>Server sessions</h3>
  <p class="note">Sessions the server is converting or copying, and Live TV. Direct play sends the file as it is, without a session, so it is not listed here; it is counted in plays below.</p>
@@ -40,7 +46,7 @@ onDestroy(()=>{clearInterval(timer);generation++;});
   {#each activity.sessions as s (s.id)}<tr><td>{s.user}</td><td>{named(s.title)}{s.live?' (Live TV)':''}</td><td>{s.mode}{s.accelerator?' · '+s.accelerator:''}</td><td>{when(s.started)}</td><td>{when(s.last_request)}</td><td>{s.error?'Failed: '+s.error:s.finished?'Encoded':'Encoding'}</td><td><button disabled={stopping.includes(s.id)} onclick={()=>guard(()=>stopSession(s.id,named(s.title)))}>Stop {named(s.title)} for {s.user}</button></td></tr>{/each}
  </tbody></table>{:else}<p>No server sessions.</p>{/if}
  <h3>Plays per account, last {activity.totals_days} days</h3>
- <p class="note">A play is a title started by an account; starting it again within 10 minutes, such as after a seek, is the same play. Updated at most once a minute.</p>
+ <p class="note">A play is a title started by an account; starting it again within 10 minutes of its latest restart, such as after a seek, is the same play. Updated at most once a minute.</p>
  {#if activity.totals.length}<ul>{#each activity.totals as t}<li>{t.user}: {t.plays} {t.plays===1?'play':'plays'}, last {when(t.last)}</li>{/each}</ul>{:else}<p>No plays yet.</p>{/if}
  <h3>Recent plays</h3>
  {#if activity.history.length}<ol class="history">{#each activity.history as h}<li><b>{named(h.title)}</b>{h.live?' (Live TV)':''} · {h.user} · {h.mode} · {when(h.started)}</li>{/each}</ol>{:else}<p>No plays yet.</p>{/if}

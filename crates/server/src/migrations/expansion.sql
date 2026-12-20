@@ -29,7 +29,9 @@ CREATE TABLE IF NOT EXISTS ovl_playback_history (
  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  item_id INTEGER, channel_id INTEGER,
  title TEXT NOT NULL, live INTEGER NOT NULL, mode TEXT NOT NULL,
- started INTEGER NOT NULL
+ started INTEGER NOT NULL,
+ -- The latest restart merged into this play.
+ last_seen INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ovl_playback_history_started ON ovl_playback_history(started);
 -- Keep the legacy movie/TV CHECK constraint and library IDs intact.

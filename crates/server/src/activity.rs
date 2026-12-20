@@ -39,8 +39,9 @@ fn title(c: &rusqlite::Connection, live: bool, item: i64) -> rusqlite::Result<St
         .unwrap_or_default())
 }
 
-/// Starts of the same title by the same account this close together, such as
-/// seeks or track changes that restart a session, count as one play.
+/// A start of the same title by the same account within this long of the
+/// play's latest restart, such as a seek or track change that restarts a
+/// session, is the same play.
 pub const REPEAT_WINDOW: i64 = 600;
 
 /// Records a play in the background, so playback never waits for the
@@ -48,10 +49,12 @@ pub const REPEAT_WINDOW: i64 = 600;
 pub fn record_play(app: &Arc<App>, user: i64, item: i64, live: bool, mode: &str) {
     let task = app.clone();
     let mode = mode.to_owned();
+    // The start time is taken now, not when the task runs.
+    let started = auth::now();
     app.tasks.spawn(async move {
         tokio::select! {
             _ = task.cancel.cancelled() => {}
-            () = record(&task, user, item, live, &mode, auth::now()) => {}
+            () = record(&task, user, item, live, &mode, started) => {}
         }
     });
 }
@@ -64,18 +67,26 @@ pub async fn record(app: &Arc<App>, user: i64, item: i64, live: bool, mode: &str
         .db
         .call(move |c| {
             let column = if live { "channel_id" } else { "item_id" };
-            let repeat: bool = c.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM ovl_playback_history WHERE started BETWEEN ? AND ? AND user_id=? AND {column}=?)"),
-                params![started - REPEAT_WINDOW, started, user, item],
-                |r| r.get(0),
-            )?;
-            if repeat {
+            // Either side of the latest restart, so starts recorded slightly
+            // out of order still merge.
+            let repeat: Option<i64> = c
+                .query_row(
+                    &format!("SELECT id FROM ovl_playback_history WHERE last_seen BETWEEN ? AND ? AND user_id=? AND {column}=? ORDER BY id DESC LIMIT 1"),
+                    params![started - REPEAT_WINDOW, started + REPEAT_WINDOW, user, item],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(play) = repeat {
+                c.execute(
+                    "UPDATE ovl_playback_history SET last_seen=max(last_seen,?) WHERE id=?",
+                    params![started, play],
+                )?;
                 return Ok(());
             }
             let title = title(c, live, item)?;
             c.execute(
-                "INSERT INTO ovl_playback_history(user_id,item_id,channel_id,title,live,mode,started) VALUES(?,?,?,?,?,?,?)",
-                params![user, (!live).then_some(item), live.then_some(item), title, live, mode, started],
+                "INSERT INTO ovl_playback_history(user_id,item_id,channel_id,title,live,mode,started,last_seen) VALUES(?,?,?,?,?,?,?,?)",
+                params![user, (!live).then_some(item), live.then_some(item), title, live, mode, started, started],
             )?;
             Ok(())
         })

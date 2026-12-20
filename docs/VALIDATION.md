@@ -3115,14 +3115,20 @@ cost of opening a smart collection beyond that of the equivalent
   expiry and cleanup.
 
 A play is a title an account started, by any mode including direct play.
-Starting the same title again within 10 minutes, as a seek or a track
-change does in remux and transcode, is the same play. Each play adds one row
+Starting the same title again within 10 minutes of the play's latest restart,
+as a seek or a track change does in remux and transcode, is the same play,
+so a long film with regular seeks stays one play (tested). The start time is
+taken when playback starts, and the window applies either side of it, so
+starts recorded slightly out of order still merge. Each play adds one row
 to `ovl_playback_history`: account, item or channel ID, a title snapshot,
 mode, whether it is live, and the start time. Plays are recorded by a
 tracked background task: playback start never waits for the database, so a
 request dropped during start cannot leave a registered session behind (the
 review found this in the first version, where start awaited the record). A
-recording failure is logged and never affects playback. The per-minute
+recording failure is logged and never affects playback. History is
+best-effort under load: recording shares the database queue (64 waiting
+calls), so when it is full a play is dropped and logged rather than delaying
+other requests. The per-minute
 maintenance removes rows older than 90 days and all but the newest 100,000.
 Only administrators can read the history; accounts cannot see their own.
 Titles stay in the history after an account loses access to them. The table
@@ -3136,7 +3142,8 @@ session gets 404. The stop is logged with the administrator's ID.
 The web UI has an Activity section for administrators, without the library
 filters. It reloads every 15 seconds and ignores responses that a newer load
 has replaced. It stops polling when left, or after a 403 when the account is
-no longer an administrator. Each session has a "Stop <title> for <account>"
+no longer an administrator. A failed refresh keeps the last answer and says
+so in the view, without touching the page's own error message. Each session has a "Stop <title> for <account>"
 button, disabled while its stop is in progress.
 
 Cost, measured on an Apple M4 with Python's SQLite 3.54, not the server's
@@ -3155,6 +3162,7 @@ Tests:
     unauthenticated requests 401, with the session left running;
   - a restart within 10 minutes is merged, an earlier start is a new play,
     and each account's plays are separate;
+  - four restarts 500 s apart are one play;
   - a play 31 days old is in the history but not the totals, and totals are
     ordered by plays, then name;
   - recording returns at once while the database thread is held, and the
