@@ -1342,3 +1342,23 @@ fn logo_types_are_recognised_by_signature() {
     assert_eq!(image_kind(b"<svg"), None);
     assert_eq!(image_kind(b""), None);
 }
+
+#[tokio::test]
+async fn playlist_fetches_name_the_server() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin, _, _) = setup(&root).await;
+    let (base, hits) = logo_server(vec![("/list.m3u", 200, b"#EXTM3U\n".to_vec())]).await;
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Remote","Playlist":format!("{base}/list.m3u")})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    assert_eq!(hits.lock().unwrap()["/list.m3u"], 1);
+    let agent = format!("agent:{}", ovl_server::logos::USER_AGENT);
+    assert!(hits.lock().unwrap().contains_key(&agent));
+    app.shutdown().await;
+}

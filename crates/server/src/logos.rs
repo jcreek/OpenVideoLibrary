@@ -73,6 +73,9 @@ impl Default for Logos {
                 // A redirect target never learns the logo's address.
                 .referer(false)
                 .build()
+                .inspect_err(
+                    |error| tracing::warn!(%error, "logo client unavailable; logos will not load"),
+                )
                 .ok(),
         }
     }

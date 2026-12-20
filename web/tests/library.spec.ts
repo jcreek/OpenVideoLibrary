@@ -1701,6 +1701,13 @@ test('an administrator adds a tuner and watches a live channel with its guide',a
   const shown=card.locator('img.logo');
   await expect(shown).toBeVisible();
   await expect.poll(()=>shown.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth)).toBe(1);
+  // The logo and number stay inside the card's artwork, even at the
+  // narrowest card width.
+  const viewport=page.viewportSize();
+  await page.setViewportSize({width:420,height:800});
+  const poster=await card.locator('.poster').boundingBox(),mark=await card.locator('.mark').boundingBox();
+  expect(poster&&mark&&mark.y>=poster.y&&mark.y+mark.height<=poster.y+poster.height&&mark.x+mark.width<=poster.x+poster.width).toBe(true);
+  if(viewport)await page.setViewportSize(viewport);
   await card.click();
   await expect(page.getByRole('heading',{name:`7 ${name}`,exact:true})).toBeVisible();
   await expect(page.getByText("Today's stories")).toBeVisible();
