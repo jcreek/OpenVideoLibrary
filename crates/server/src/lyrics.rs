@@ -168,11 +168,18 @@ pub async fn get(
         if !file.metadata().map_err(unavailable)?.is_file() {
             return Err(Error::new(404, "media unavailable"));
         }
-        let embedded = real.extension().and_then(|v| v.to_str()).is_some_and(|v| {
-            ["mp3", "flac", "ogg", "opus", "m4a"]
-                .iter()
-                .any(|kind| v.eq_ignore_ascii_case(kind))
-        });
+        let embedded = match real
+            .extension()
+            .and_then(|v| v.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("mp3") => Some("mp3"),
+            Some("flac") => Some("flac"),
+            Some("ogg" | "opus") => Some("ogg"),
+            Some("m4a") => Some("mov"),
+            _ => None,
+        };
         let sidecar = read_lyrics(&real)?;
         Ok((sidecar, embedded, file, slot))
     });
@@ -182,8 +189,8 @@ pub async fn get(
         .map_err(|_| Error::new(500, "lyrics worker failed"))??;
     let lyrics = if let Some(sidecar) = sidecar {
         sidecar
-    } else if embedded {
-        let data = media::probe_lyrics(&app, file, slot).await?;
+    } else if let Some(format) = embedded {
+        let data = media::probe_lyrics(&app, file, slot, format).await?;
         let info: serde_json::Value = serde_json::from_slice(&data)
             .map_err(|_| Error::new(503, "invalid lyrics probe response"))?;
         let tags = std::iter::once(&info["format"]["tags"]).chain(

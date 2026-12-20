@@ -388,12 +388,15 @@ pub(crate) async fn process_media(
     .await
 }
 
+/// Embedded lyrics from a music file, read with the one demuxer its
+/// extension names (`format`), as for tags and covers.
 pub(crate) async fn probe_lyrics(
     app: &Arc<App>,
     file: std::fs::File,
     slot: tokio::sync::OwnedSemaphorePermit,
+    format: &str,
 ) -> Result<Vec<u8>> {
-    probe_music_tags(app, file, slot, "mp3,flac,ogg,mov").await
+    probe_music_tags(app, file, slot, format).await
 }
 
 pub(crate) async fn probe_music_tags(

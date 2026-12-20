@@ -3968,7 +3968,7 @@ Opus) `METADATA_BLOCK_PICTURE` comments, beside MP3 and FLAC. The music tag,
 lyrics and cover probes now read the opened file as an inherited handle
 (`/dev/fd/3`) with a file-only protocol whitelist, as the video probes do,
 instead of on stdin, and allow only the demuxer for the file's extension
-(tags and covers) or MP3, FLAC, Ogg and MP4 (lyrics). The inspection permit
+(lyrics did allow all four until the review). The inspection permit
 is still held until the child has exited. Reading through stdin also worked
 for MP4 files with their index at the end (FFmpeg read through the audio):
 the extended test's M4A tag check passes on the previous code too, so no
@@ -3981,6 +3981,19 @@ cover, checks the M4A fixture has its index after the audio, checks its
 stored tags, and expects embedded lyrics from M4A and a 512×256 PNG cover
 from every format but WAV (still 404). Against the previous `media.rs` and
 `lyrics.rs` it fails (M4A lyrics empty); with the change it passes.
+
+Independent review: no blocking or important findings. Fixed: the lyrics
+probe allowed all four demuxers whatever the extension. Recorded, not
+fixed: a cover is the first video stream, so an M4A or Ogg file with a real
+video track ahead of its cover gives a frame of that video (bounded as any
+cover); preferring the attached picture needs FFmpeg's `disp:` stream
+specifier, which the FFmpeg versions in use here are not known to support.
+FFmpeg children have no memory limit: a crafted MP4 index can make the
+demuxer allocate up to its size, one probe at a time, as video probes
+already could. The mov demuxer's `enable_drefs` and `use_absolute_path` are
+off by default, so MP4 external references are not followed. No test
+covers malformed or oversized covers in the new formats, or content that
+does not match its extension.
 
 Not done: embedded WAV lyrics and artwork, artist images, enhanced (word)
 lyric timing, and real-device audio acceptance.

@@ -233,8 +233,9 @@ When there is no usable sidecar, MP3, FLAC, Ogg (Vorbis or Opus) and M4A
 can display embedded text from FFprobe's `lyrics` or `unsyncedlyrics`
 fields (M4A's `©lyr`). Timed text uses the same LRC parser. The probe reads
 the already-open source as an inherited handle (`/dev/fd/3`), as video
-probes do, with a file-only protocol whitelist, four permitted demuxers
-(MP3, FLAC, Ogg, MP4), a five-second deadline and a 1 MiB output cap. That
+probes do, with a file-only protocol whitelist, only the demuxer its
+extension names (MP3, FLAC, Ogg or MP4), a five-second deadline and a 1 MiB
+output cap. That
 is an output limit, not a source byte-read limit. The inspection permit
 remains held through process cleanup. Ordinary media probes do not expose
 this lyric text. Embedded WAV lyrics, binary synchronized tags and enhanced
