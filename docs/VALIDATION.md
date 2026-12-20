@@ -3310,3 +3310,24 @@ Tests:
 
 Not done: schedules by time of day or per library, notifications (owner
 decision 6), and report formats other than play-history CSV.
+
+Verification:
+- Locally (Apple M4, macOS): on 9e889ee, fmt, clippy and workspace tests
+  pass. On 71276f4 (9e889ee only changes the export's shutdown ending, its
+  test and docs), the web check and build, the full Playwright suite (107
+  passed, 1 skipped; Chromium as Chrome, Firefox, Playwright WebKit), the
+  ignored generated-media tests (`OVL_ACCELERATOR=cpu`, 23 tests) and the
+  Python suite (40 tests) pass.
+- On da07380 one full browser run failed "player cleanup that never answers
+  does not block the next title or signing out" once in WebKit: the test ran
+  its fake clock through the 10-second progress-save timeout while a real
+  save was still in flight, so the app correctly showed its save-timeout
+  alert. The test now waits for progress saves first (940a5ad); 15 repeated
+  runs across three engines pass.
+- N100 over SSH on 9e889ee: environment, driver override, format, clippy,
+  integration, software media, physical SDR and physical HDR all pass. The
+  record is in `docs/validation-n100-schedules.json`, redacted.
+- Independent adversarial review over two rounds. The first found unbounded
+  export memory and a loose request body (both fixed); the second found that
+  a shutdown ended an export cleanly, so a browser could save a cut-off file
+  as complete (fixed and tested). No findings remain open.
