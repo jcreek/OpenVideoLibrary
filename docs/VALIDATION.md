@@ -3990,6 +3990,11 @@ fixed: a cover is the first video stream, so an M4A or Ogg file with a real
 video track ahead of its cover gives a frame of that video (bounded as any
 cover); preferring the attached picture needs FFmpeg's `disp:` stream
 specifier, which the FFmpeg versions in use here are not known to support.
+A follow-up review noted that a mislabelled file (FLAC named `.mp3`), which
+the lyrics probe used to read, now failed with 422; content the extension's
+demuxer refuses now shows no lyrics instead
+(`mislabelled_music_has_no_embedded_lyrics_rather_than_an_error`, ignored
+generated media; it fails on the previous code with 422).
 FFmpeg children have no memory limit: a crafted MP4 index can make the
 demuxer allocate up to its size, one probe at a time, as video probes
 already could. The mov demuxer's `enable_drefs` and `use_absolute_path` are

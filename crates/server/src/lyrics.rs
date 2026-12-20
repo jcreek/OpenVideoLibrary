@@ -190,7 +190,14 @@ pub async fn get(
     let lyrics = if let Some(sidecar) = sidecar {
         sidecar
     } else if let Some(format) = embedded {
-        let data = media::probe_lyrics(&app, file, slot, format).await?;
+        // Content its extension's demuxer refuses (a mislabelled or damaged
+        // file) has no lyrics to show, rather than an error.
+        let data = match media::probe_lyrics(&app, file, slot, format).await {
+            Err(e) if e.0 == axum::http::StatusCode::UNPROCESSABLE_ENTITY => {
+                return Ok(Json(Lyrics { lines: Vec::new() }));
+            }
+            other => other?,
+        };
         let info: serde_json::Value = serde_json::from_slice(&data)
             .map_err(|_| Error::new(503, "invalid lyrics probe response"))?;
         let tags = std::iter::once(&info["format"]["tags"]).chain(

@@ -11695,3 +11695,38 @@ async fn a_daily_scan_time_starts_the_scan_at_that_minute() {
     );
     app.shutdown().await;
 }
+
+#[tokio::test]
+#[ignore = "requires FFmpeg/FFprobe; software acceptance"]
+async fn mislabelled_music_has_no_embedded_lyrics_rather_than_an_error() {
+    let root = TempDir::new().unwrap();
+    let (app, router, token) = setup(&root).await;
+    let dir = std::fs::canonicalize(root.path()).unwrap().join("music");
+    std::fs::create_dir(&dir).unwrap();
+    // FLAC content with lyrics, named as MP3: only the MP3 demuxer may read it.
+    let track = dir.join("Mislabelled.mp3");
+    let flac = root.path().join("real.flac");
+    ffmpeg(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=1",
+        "-c:a",
+        "flac",
+        "-metadata",
+        "LYRICS=Hidden line",
+        flac.to_str().unwrap(),
+    ]);
+    std::fs::copy(&flac, &track).unwrap();
+    let id = add_file(&app, &dir, &track, true).await;
+    let (status, body) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{id}/lyrics"),
+        Some(&token),
+        None,
+    )
+    .await;
+    assert_eq!((status, body), (StatusCode::OK, json!({"lines":[]})));
+    app.shutdown().await;
+}
