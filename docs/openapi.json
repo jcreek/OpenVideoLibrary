@@ -2405,11 +2405,11 @@
     },
     "/api/v1/admin/activity/history.csv": {
       "get": {
-        "summary": "Export the retained play history as CSV, newest first (administrators). One export runs at a time.",
+        "summary": "Export the retained play history as CSV, most recently recorded first (administrators). Streamed in chunks; one export runs at a time until its body ends or the client disconnects.",
         "operationId": "get__admin_activity_history_csv",
         "responses": {
           "200": {
-            "description": "Columns started_utc (RFC 3339), account, title, mode, live (yes or no), CRLF line endings. Text fields are quoted, and one starting with =, +, -, @, tab or carriage return is prefixed with an apostrophe so spreadsheets do not read it as a formula.",
+            "description": "Columns started_utc (RFC 3339; empty if out of range), account, title, mode, live (yes or no), CRLF line endings. Account names and titles are cut to 500 characters. Text fields are quoted, and one starting with =, +, -, @, tab or carriage return is prefixed with an apostrophe so spreadsheets do not read it as a formula. If the database fails mid-export after one retry, the body ends early with an error.",
             "content": {
               "text/csv": {
                 "schema": {
@@ -2560,7 +2560,7 @@
             }
           },
           "400": {
-            "description": "Interval outside the task's bounds",
+            "description": "Malformed JSON, a missing or unknown field, or an interval outside the task's bounds",
             "content": {
               "application/json": {
                 "schema": {
@@ -2584,9 +2584,6 @@
                 }
               }
             }
-          },
-          "422": {
-            "description": "Malformed body or unknown field"
           },
           "503": {
             "description": "Database busy or stopping",
@@ -3673,7 +3670,11 @@
           },
           "max_seconds": {
             "type": "integer",
-            "description": "Longest interval an administrator may set (configurable tasks only)."
+            "description": "Longest interval an administrator may set: 30 days, or the configured default if that is longer (configurable tasks only)."
+          },
+          "overridden": {
+            "type": "boolean",
+            "description": "Whether an administrator set this interval, even one equal to the default (configurable tasks only)."
           }
         },
         "required": [

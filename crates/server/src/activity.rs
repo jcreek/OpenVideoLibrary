@@ -83,7 +83,7 @@ pub async fn record(app: &Arc<App>, user: i64, item: i64, live: bool, mode: &str
                 )?;
                 return Ok(());
             }
-            let title = title(c, live, item)?;
+            let title: String = title(c, live, item)?.chars().take(EXPORT_TEXT as usize).collect();
             c.execute(
                 "INSERT INTO ovl_playback_history(user_id,item_id,channel_id,title,live,mode,started,last_seen) VALUES(?,?,?,?,?,?,?,?)",
                 params![user, (!live).then_some(item), live.then_some(item), title, live, mode, started, started],
@@ -213,6 +213,9 @@ pub async fn activity(
 /// Rows read per database call while exporting, so an export never holds
 /// the database thread for the whole history.
 const EXPORT_CHUNK: i64 = 5000;
+/// Characters of a title or account name exported, so a chunk stays small
+/// whatever an item's metadata holds.
+const EXPORT_TEXT: i64 = 500;
 
 /// One CSV field: quoted, and with a leading character a spreadsheet would
 /// read as a formula made literal.
@@ -225,8 +228,48 @@ fn csv_field(out: &mut String, value: &str) {
     out.push('"');
 }
 
-/// The retained play history as CSV, newest first, as an administrator.
-/// One export runs at a time; the history is bounded by its retention.
+/// RFC 3339 for a stored start, or empty for one no clock could give.
+fn csv_time(out: &mut String, started: i64) {
+    if (0..253_402_300_800).contains(&started) {
+        let when = std::time::UNIX_EPOCH + std::time::Duration::from_secs(started as u64);
+        out.push_str(&humantime::format_rfc3339_seconds(when).to_string());
+    }
+}
+
+/// The next chunk of rows below `before`, formatted, with the lowest ID read
+/// and whether the chunk was full. Formatting happens on the database thread
+/// with the read, never on the request executor.
+fn export_chunk(
+    c: &rusqlite::Connection,
+    before: i64,
+) -> rusqlite::Result<(String, Option<i64>, bool)> {
+    let mut out = String::new();
+    let mut last = None;
+    let mut rows = 0;
+    let mut statement = c.prepare_cached(
+        "SELECT h.id,h.started,substr(u.name,1,?3),substr(h.title,1,?3),h.mode,h.live FROM ovl_playback_history h JOIN users u ON u.id=h.user_id WHERE h.id<?1 ORDER BY h.id DESC LIMIT ?2",
+    )?;
+    let mut query = statement.query(params![before, EXPORT_CHUNK, EXPORT_TEXT])?;
+    while let Some(r) = query.next()? {
+        rows += 1;
+        last = Some(r.get::<_, i64>(0)?);
+        csv_time(&mut out, r.get(1)?);
+        for column in 2..5 {
+            out.push(',');
+            csv_field(&mut out, &r.get::<_, String>(column)?);
+        }
+        out.push_str(if r.get::<_, bool>(5)? {
+            ",yes\r\n"
+        } else {
+            ",no\r\n"
+        });
+    }
+    Ok((out, last, rows == EXPORT_CHUNK))
+}
+
+/// The retained play history as CSV, most recently recorded first, as an
+/// administrator. The body is streamed one chunk at a time; one export runs
+/// at a time, until its body ends or the client goes away.
 pub async fn export_history(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -234,41 +277,59 @@ pub async fn export_history(
     use axum::http::header;
     use axum::response::IntoResponse;
     auth::admin(u)?;
-    let _export = app
+    let permit = app
         .history_export
-        .try_acquire()
+        .clone()
+        .try_acquire_owned()
         .map_err(|_| Error::new(429, "an export is already running"))?;
-    let mut out = String::from("started_utc,account,title,mode,live\r\n");
-    let mut before = i64::MAX;
-    loop {
-        let rows = app
-            .db
-            .call(move |c| {
-                Ok(c.prepare("SELECT h.id,h.started,u.name,h.title,h.mode,h.live FROM ovl_playback_history h JOIN users u ON u.id=h.user_id WHERE h.id<? ORDER BY h.id DESC LIMIT ?")?
-                    .query_map(params![before, EXPORT_CHUNK], |r| {
-                        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?, r.get::<_, bool>(5)?))
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?)
-            })
-            .await?;
-        let Some(last) = rows.last() else { break };
-        before = last.0;
-        let full = rows.len() as i64 == EXPORT_CHUNK;
-        for (_, started, account, title, mode, live) in rows {
-            let when = std::time::UNIX_EPOCH
-                + std::time::Duration::from_secs(u64::try_from(started).unwrap_or(0));
-            out.push_str(&humantime::format_rfc3339_seconds(when).to_string());
-            for value in [account.as_str(), title.as_str(), mode.as_str()] {
-                out.push(',');
-                csv_field(&mut out, value);
-            }
-            out.push_str(if live { ",yes\r\n" } else { ",no\r\n" });
-        }
-        if !full {
-            break;
-        }
+    tracing::info!(by = u.id, "play history export started");
+    struct Export {
+        app: Arc<App>,
+        before: Option<i64>,
+        _permit: tokio::sync::OwnedSemaphorePermit,
     }
-    tracing::info!(by = u.id, "play history exported");
+    let header_row = futures_util::stream::once(async {
+        Ok::<_, std::io::Error>(axum::body::Bytes::from_static(
+            b"started_utc,account,title,mode,live\r\n",
+        ))
+    });
+    let state = Export {
+        app,
+        before: Some(i64::MAX),
+        _permit: permit,
+    };
+    let rows = futures_util::stream::unfold(state, |mut state| async move {
+        let before = state.before?;
+        if state.app.cancel.is_cancelled() {
+            return None;
+        }
+        // One retry when the database queue is full, then the export ends.
+        let mut result = state
+            .app
+            .db
+            .call(move |c| Ok(export_chunk(c, before)?))
+            .await;
+        if matches!(&result, Err(error) if error.0.as_u16() == 503) {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            result = state
+                .app
+                .db
+                .call(move |c| Ok(export_chunk(c, before)?))
+                .await;
+        }
+        match result {
+            Ok((text, last, full)) => {
+                state.before = last.filter(|_| full);
+                Some((Ok(axum::body::Bytes::from(text)), state))
+            }
+            Err(error) => {
+                tracing::warn!(reason = %error.1, "play history export ended early");
+                state.before = None;
+                Some((Err(std::io::Error::other(error.1)), state))
+            }
+        }
+    });
+    use futures_util::StreamExt;
     Ok((
         [
             (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
@@ -277,7 +338,7 @@ pub async fn export_history(
                 "attachment; filename=\"play-history.csv\"",
             ),
         ],
-        out,
+        axum::body::Body::from_stream(header_row.chain(rows)),
     )
         .into_response())
 }

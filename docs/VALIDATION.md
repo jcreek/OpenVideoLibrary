@@ -3221,49 +3221,77 @@ the next section.
 ## Administrator schedules and play-history export — 2026-12-20
 
 `PUT /admin/schedules/{name}` (administrators only) sets the interval of
-`library-scan` (60 seconds to 30 days, the same floor as
-`OVL_SCAN_INTERVAL`) or `live-tv-refresh` (1 hour to 30 days; tuners are
-checked hourly, so a stale guide waits up to an hour more). A null interval
-returns to the default: `OVL_SCAN_INTERVAL` (6 hours if unset) or 12 hours.
-Overrides are kept in the additive `ovl_schedules` table and read once at
-startup; an unreadable table or an out-of-range value leaves the default and
-is logged. A change is stored and then applied on the database thread, so
-concurrent changes take effect in the order they were stored, and it wakes
-both schedulers at once. The next interval scan is due one interval after
-the last interval scan (or startup): shortening the interval past that point
-starts the scan immediately. The maintenance task stays every minute and is
-not configurable. Each change is logged with the administrator's ID. The
-Activity view shows each configurable interval in minutes with the browser's
-own range check, a save button and, when overridden, a button to return to
-the default. `user_version` stays 2. Backups copy the table with the rest of
-the database, and a restored server reads it at startup.
+`library-scan` (60 seconds, the same floor as `OVL_SCAN_INTERVAL`, to 30
+days or the configured default if longer) or `live-tv-refresh` (1 hour to 30
+days; tuners are checked hourly, so a stale guide can wait up to an hour
+more). The body must name `interval_seconds`; null returns to the default
+(`OVL_SCAN_INTERVAL`, 6 hours if unset, or 12 hours). Malformed JSON, a
+missing or unknown field and an out-of-range interval all get 400 with an
+error body, as elsewhere in the API. Each task reports whether it is
+overridden, which stays true for an override equal to the default.
 
-`GET /admin/activity/history.csv` (administrators only) returns the
-retained play history, newest first: `started_utc` (RFC 3339), account,
-title, mode and live (yes or no), with CRLF line endings. Text fields are
-quoted with quotes doubled, and a field starting with `=`, `+`, `-`, `@`, tab
-or carriage return gets a leading apostrophe so spreadsheets read it as
-text. The export reads 5,000 rows per database call, so it never holds the
-database thread for the whole history. It builds the file in memory, bounded
-by the 100,000-row retention (about 10 MB at most for typical titles; not
-measured). One export runs at a time; another gets 429. The Activity view has
-a download link; GET needs only the session cookie, which is SameSite=Strict.
+Overrides are kept in the additive `ovl_schedules` table and read once at
+startup through a read-only connection with a 5-second busy timeout. A row
+for an unknown task or out of range is ignored and logged, and an unreadable
+table leaves the defaults and is logged. Task names are checked by the
+server, not the table, so later tasks need no new table. A change is stored
+and then applied on the database thread, so concurrent changes take effect
+in the order they were stored, and it wakes both schedulers. The next
+interval scan is due one interval after the last interval scan (or startup):
+shortening the interval past that point starts the scan immediately. A scan
+still running when one is due is retried each minute, as before. The
+maintenance task stays every minute and is not configurable. Each change is
+logged with the administrator's ID. `user_version` stays 2. Backups copy the
+table with the rest of the database, and a restored server reads it at
+startup (by construction; not separately tested).
+
+`GET /admin/activity/history.csv` (administrators only) streams the
+retained play history, most recently recorded first: `started_utc` (RFC
+3339; empty if out of range), account, title, mode and live (yes or no),
+with CRLF line endings and no byte-order mark. Account names and titles are
+cut to 500 characters, and new plays store titles at that length, so each
+5,000-row chunk stays bounded whatever an item's metadata holds. Text fields
+are quoted with quotes doubled, and a field starting with `=`, `+`, `-`, `@`,
+tab or carriage return gets a leading apostrophe so spreadsheets read it as
+text. Full-width or space-prefixed formula characters are not altered. Each
+chunk is read and formatted in one database call, so neither the database
+thread nor the request executor holds the whole history, and only one chunk
+is in memory at a time. A busy database queue gets one retry after 200 ms;
+a second failure ends the body early, and the log says so. One export runs
+at a time, until its body ends or the client disconnects; another gets 429.
+Rows recorded or pruned during an export are left out, never repeated. The
+Activity view fetches the file and saves it, or shows the error if the
+request fails.
+
+The Activity view shows each configurable interval in minutes, exactly
+(90 seconds shows as 1.5), with the browser's own range check, a "Save"
+button named for its task and, when overridden, a button to return to the
+default.
 
 Tests:
 - `administrators_set_schedules_that_apply_at_once_and_survive_a_restart`:
   - viewers get 403 and anonymous requests 401;
-  - out-of-range intervals (59 s, 30 days + 1 s, Live TV under an hour) get
-    400; negative or unknown fields 422; maintenance and unknown names 404;
+  - 400 for out-of-range intervals (59 s, 30 days + 1 s, Live TV under an
+    hour), a negative value, an unknown field, an empty object, a string
+    body and malformed JSON; 404 for maintenance and unknown names;
   - with an hour-long interval no scan runs in the first (paused-clock)
     minute; setting 60 seconds then starts the overdue scan within 5 seconds.
     Without the change signal the next wake-up would be a minute away;
   - overrides survive a restart; the default follows the restarted server's
-    configuration; clearing an override restores it and removes its row.
+    configuration; clearing an override restores it and removes its row; an
+    override equal to the default reports as overridden;
+  - at startup, a too-short stored interval and an unknown task are ignored,
+    and a 40-day configured default raises the maximum to 40 days.
+- `a_shorter_refresh_interval_refreshes_stale_tuners_at_once` (Live TV): a
+  tuner loaded three hours ago is left alone under the 12-hour default and
+  refreshed within 5 seconds of setting an hourly interval, without waiting
+  for the hourly check.
 - `administrators_export_play_history_as_csv`: 403/401; a header-only file
-  with no plays; 12,002 rows across three database reads, newest first, with
+  with no plays; 12,003 rows across three database reads, newest first, with
   exact timestamps; formula prefixes on an account name and a title, a
-  doubled quote and a comma; the content type and attachment name; 429 while
-  another export holds the slot.
+  doubled quote and a comma; a 2,000-character title cut to 500; the content
+  type and attachment name; 429 while an unread response holds the slot, and
+  200 once it is dropped.
 - Browser test "an administrator changes a schedule and downloads the play
   history" (Chromium as Chrome, Firefox, Playwright WebKit): saves 90
   minutes for the Live TV refresh, checks the browser refuses 30, returns to

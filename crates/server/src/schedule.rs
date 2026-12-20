@@ -17,7 +17,7 @@ use std::{
     path::Path as FsPath,
     sync::{
         Arc,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -35,6 +35,10 @@ pub struct Schedules {
     scan: AtomicU64,
     scan_default: u64,
     livetv: AtomicU64,
+    /// Whether each interval is an administrator's override, even one equal
+    /// to the default.
+    scan_set: AtomicBool,
+    livetv_set: AtomicBool,
     changed: tokio::sync::watch::Sender<()>,
 }
 
@@ -46,6 +50,8 @@ impl Schedules {
             scan: AtomicU64::new(scan_default.as_secs()),
             scan_default: scan_default.as_secs(),
             livetv: AtomicU64::new(crate::livetv::REFRESH_INTERVAL.as_secs()),
+            scan_set: AtomicBool::new(false),
+            livetv_set: AtomicBool::new(false),
             changed: tokio::sync::watch::Sender::new(()),
         };
         let stored = rusqlite::Connection::open_with_flags(
@@ -53,6 +59,8 @@ impl Schedules {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .and_then(|c| {
+            // The database thread may be finishing startup writes.
+            c.busy_timeout(Duration::from_secs(5))?;
             c.prepare("SELECT name,interval_seconds FROM ovl_schedules")?
                 .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
                 .collect::<rusqlite::Result<Vec<_>>>()
@@ -66,6 +74,9 @@ impl Schedules {
                             .is_some_and(|(min, max)| (min..=max).contains(s))
                     }) {
                         schedules.slot(&name).store(seconds, Ordering::Relaxed);
+                        schedules.set_flag(&name).store(true, Ordering::Relaxed);
+                    } else {
+                        tracing::warn!(task = %name, seconds, "stored schedule ignored: unknown task or out of range");
                     }
                 }
             }
@@ -85,7 +96,8 @@ impl Schedules {
     }
     fn bounds(&self, name: &str) -> Option<(u64, u64)> {
         match name {
-            LIBRARY_SCAN => Some((60, MONTH)),
+            // A configured default beyond a month stays allowed.
+            LIBRARY_SCAN => Some((60, MONTH.max(self.scan_default))),
             LIVE_TV_REFRESH => Some((3600, MONTH)),
             _ => None,
         }
@@ -102,6 +114,12 @@ impl Schedules {
             _ => &self.livetv,
         }
     }
+    fn set_flag(&self, name: &str) -> &AtomicBool {
+        match name {
+            LIBRARY_SCAN => &self.scan_set,
+            _ => &self.livetv_set,
+        }
+    }
     /// A configurable task as the API reports it.
     pub fn describe(&self, name: &str) -> Value {
         let (min, max) = self.bounds(name).unwrap_or_default();
@@ -111,6 +129,7 @@ impl Schedules {
             "default_seconds": self.default(name),
             "min_seconds": min,
             "max_seconds": max,
+            "overridden": self.set_flag(name).load(Ordering::Relaxed),
         })
     }
 }
@@ -118,8 +137,13 @@ impl Schedules {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Change {
-    /// Seconds between runs; null returns to the default.
+    /// Seconds between runs; null returns to the default. The key is
+    /// required, so an empty body never clears an override by accident.
+    #[serde(deserialize_with = "nullable")]
     interval_seconds: Option<u64>,
+}
+fn nullable<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<u64>, D::Error> {
+    Option::<u64>::deserialize(d)
 }
 
 /// Sets or clears a task's interval, as an administrator.
@@ -127,9 +151,10 @@ pub async fn set(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
     Path(name): Path<String>,
-    Json(change): Json<Change>,
+    body: axum::body::Bytes,
 ) -> Result<Json<Value>> {
     auth::admin(u)?;
+    let change: Change = auth::parse(&body)?;
     let (min, max) = app
         .schedules
         .bounds(&name)
@@ -161,6 +186,9 @@ pub async fn set(
                 change.interval_seconds.unwrap_or(schedules.default(name)),
                 Ordering::Relaxed,
             );
+            schedules
+                .set_flag(name)
+                .store(change.interval_seconds.is_some(), Ordering::Relaxed);
             schedules.changed.send_replace(());
             Ok(schedules.describe(name))
         })

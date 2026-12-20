@@ -1843,18 +1843,19 @@ test('an administrator changes a schedule and downloads the play history',async(
   const interval=page.getByLabel('Interval for Live TV guide refresh, in minutes');
   await expect(interval).toHaveValue('720');
   await interval.fill('90');
-  await page.getByRole('button',{name:'Save interval'}).nth(1).click();
+  const save=page.getByRole('button',{name:'Save interval for Live TV guide refresh',exact:true});
+  await save.click();
   await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs every 90 min.');
   await expect(interval).toHaveValue('90');
   // Below the shortest interval the browser refuses to submit.
   await interval.fill('30');
-  await page.getByRole('button',{name:'Save interval'}).nth(1).click();
+  await save.click();
   expect(await interval.evaluate((input:HTMLInputElement)=>input.validity.rangeUnderflow)).toBe(true);
   await page.getByRole('button',{name:'Use default (every 12 h)'}).click();
   await expect(page.getByRole('status')).toHaveText('Live TV guide refresh now runs every 12 h.');
   await expect(interval).toHaveValue('720');
   const download=page.waitForEvent('download');
-  await page.getByRole('link',{name:'Download play history (CSV)'}).click();
+  await page.getByRole('button',{name:'Download play history (CSV)'}).click();
   const file=await download;
   expect(file.suggestedFilename()).toBe('play-history.csv');
   const text=readFileSync(await file.path(),'utf8');

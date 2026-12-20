@@ -33,7 +33,21 @@ async function stopSession(id:string,title:string){
 const named=(title:string)=>title||'an unknown title';
 // Interval edits in minutes, per task, until saved.
 let minutes=$state<Record<string,string>>({});
-const shown=(t:ScheduledTask)=>minutes[t.name]??String(Math.round(t.interval_seconds/60));
+// Exact, so an interval in seconds (such as a 90 s default) is saved as is.
+const shown=(t:ScheduledTask)=>minutes[t.name]??String(Number((t.interval_seconds/60).toFixed(4)));
+// Fetched rather than linked, so an error is shown instead of being saved
+// as the file.
+async function download(){
+ const response=await fetch('/api/v1/admin/activity/history.csv');
+ if(!response.ok){
+  const reason=await response.json().then((body:{error?:string})=>body.error,()=>undefined);
+  if(response.status===403){clearInterval(timer);activity=null;}
+  throw Object.assign(new Error(reason??`The play history could not be downloaded (${response.status}).`),{status:response.status});
+ }
+ const url=URL.createObjectURL(await response.blob());
+ const link=document.createElement('a');link.href=url;link.download='play-history.csv';document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),60000);
+}
 async function setInterval_(t:ScheduledTask,seconds:number|null){
  const next=await api('admin/schedules/'+t.name,'PUT',{interval_seconds:seconds});
  delete minutes[t.name];
@@ -46,7 +60,7 @@ onDestroy(()=>{clearInterval(timer);generation++;});
 </script>
 
 <section>
-<div class="heading"><h2>Activity</h2><span><a class="button" href="/api/v1/admin/activity/history.csv" download>Download play history (CSV)</a> <button onclick={()=>guard(load)}>Refresh activity</button></span></div>
+<div class="heading"><h2>Activity</h2><span><button onclick={()=>guard(download)}>Download play history (CSV)</button> <button onclick={()=>guard(load)}>Refresh activity</button></span></div>
 {#if status}<p role="status">{status}</p>{/if}{#if stale}<p role="status" class="note">Activity could not be refreshed; showing the last answer.</p>{/if}
 {#if activity}
  <h3>Server sessions</h3>
@@ -64,9 +78,9 @@ onDestroy(()=>{clearInterval(timer);generation++;});
  <ul>{#each activity.tasks as t}<li><b>{labels[t.name]??t.name}</b>, {every(t.interval_seconds)}{#if t.running} · running now{/if}{#if t.name==='library-scan'} · last full scan finished {when(t.last_finished)}{/if}
   {#if t.default_seconds!==undefined}
    <form class="schedule" onsubmit={(e)=>{e.preventDefault();const value=Number(shown(t));guard(()=>setInterval_(t,Math.round(value*60)));}}>
-    <label>Interval for {labels[t.name]??t.name}, in minutes <input type="number" required min={Math.ceil((t.min_seconds??60)/60)} max={Math.floor((t.max_seconds??2592000)/60)} step="1" value={shown(t)} oninput={(e)=>minutes[t.name]=e.currentTarget.value}></label>
-    <button>Save interval</button>
-    {#if t.interval_seconds!==t.default_seconds}<button type="button" onclick={()=>guard(()=>setInterval_(t,null))}>Use default ({every(t.default_seconds)})</button>{/if}
+    <label>Interval for {labels[t.name]??t.name}, in minutes <input type="number" required min={(t.min_seconds??60)/60} max={(t.max_seconds??2592000)/60} step="any" value={shown(t)} oninput={(e)=>minutes[t.name]=e.currentTarget.value}></label>
+    <button aria-label="Save interval for {labels[t.name]??t.name}">Save</button>
+    {#if t.overridden}<button type="button" onclick={()=>guard(()=>setInterval_(t,null))}>Use default ({every(t.default_seconds)})</button>{/if}
    </form>
   {/if}
   {#if t.tuners?.length}<ul>{#each t.tuners as tuner}<li>{tuner.name}: refreshed {when(tuner.refreshed)}{#if tuner.error} ({tuner.error}){/if}</li>{/each}</ul>{/if}</li>{/each}</ul>
@@ -74,5 +88,5 @@ onDestroy(()=>{clearInterval(timer);generation++;});
 </section>
 
 <style>
-.heading{display:flex;justify-content:space-between;align-items:center;gap:20px}table{width:100%;border-collapse:collapse;margin-bottom:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid #293741;vertical-align:top}.history{padding-left:20px}.history li{margin:4px 0}.note{color:#91a6b4;font-size:13px}.schedule{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:6px 0}.schedule input{width:8em}a.button{display:inline-block}.hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.heading{display:flex;justify-content:space-between;align-items:center;gap:20px}table{width:100%;border-collapse:collapse;margin-bottom:12px}th,td{text-align:left;padding:8px;border-bottom:1px solid #293741;vertical-align:top}.history{padding-left:20px}.history li{margin:4px 0}.note{color:#91a6b4;font-size:13px}.schedule{display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin:6px 0}.schedule input{width:8em}.hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 </style>

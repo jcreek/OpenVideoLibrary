@@ -9976,8 +9976,11 @@ async fn administrators_set_schedules_that_apply_at_once_and_survive_a_restart()
     for (path, body, status) in [
         (url, set(json!(59)), 400),
         (url, set(json!(30 * 86400 + 1)), 400),
-        (url, set(json!(-1)), 422),
-        (url, json!({"interval_seconds":120,"extra":1}), 422),
+        (url, set(json!(-1)), 400),
+        (url, json!({"interval_seconds":120,"extra":1}), 400),
+        // An empty body must not clear an override.
+        (url, json!({}), 400),
+        (url, json!("120"), 400),
         ("/api/v1/admin/schedules/maintenance", set(json!(120)), 404),
         (
             "/api/v1/admin/schedules/live-tv-refresh",
@@ -10006,10 +10009,26 @@ async fn administrators_set_schedules_that_apply_at_once_and_survive_a_restart()
     assert_eq!(before[0]["min_seconds"], 60);
     assert_eq!(before[1]["interval_seconds"], 12 * 3600);
     assert_eq!(before[1]["min_seconds"], 3600);
+    assert_eq!(before[0]["overridden"], false);
     assert!(
         before[2].get("default_seconds").is_none(),
         "maintenance is not configurable"
     );
+    // Malformed JSON is the same 400.
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(url)
+                .header("Authorization", format!("Bearer {admin}"))
+                .header("X-OVL-Request", "1")
+                .body(Body::from("{"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
 
     // An hour-long interval: no interval scan in the first minute.
     tokio::time::pause();
@@ -10023,9 +10042,10 @@ async fn administrators_set_schedules_that_apply_at_once_and_survive_a_restart()
         (
             status,
             body["interval_seconds"].clone(),
-            body["default_seconds"].clone()
+            body["default_seconds"].clone(),
+            body["overridden"].clone()
         ),
-        (StatusCode::OK, json!(60), json!(3600))
+        (StatusCode::OK, json!(60), json!(3600), json!(true))
     );
     tokio::time::timeout(Duration::from_secs(5), async {
         while app.last_scan.load(std::sync::atomic::Ordering::Relaxed) == 0 {
@@ -10076,19 +10096,71 @@ async fn administrators_set_schedules_that_apply_at_once_and_survive_a_restart()
     assert_eq!(after[1]["interval_seconds"], 7200);
     let (status, body) = request(&router, "PUT", url, Some(&admin), Some(set(Value::Null))).await;
     assert_eq!(
-        (status, body["interval_seconds"].clone()),
-        (StatusCode::OK, json!(7 * 3600))
+        (
+            status,
+            body["interval_seconds"].clone(),
+            body["overridden"].clone()
+        ),
+        (StatusCode::OK, json!(7 * 3600), json!(false))
     );
     assert_eq!(
         tasks(router.clone(), admin.clone()).await[0]["interval_seconds"],
         7 * 3600
     );
+    // An override equal to the default is still an override.
+    let (_, body) = request(
+        &router,
+        "PUT",
+        url,
+        Some(&admin),
+        Some(set(json!(7 * 3600))),
+    )
+    .await;
+    assert_eq!(body["overridden"], true);
+    let (_, body) = request(&router, "PUT", url, Some(&admin), Some(set(Value::Null))).await;
+    assert_eq!(body["overridden"], false);
     let stored: i64 = app
         .db
         .call(|c| Ok(c.query_row("SELECT count(*) FROM ovl_schedules", [], |r| r.get(0))?))
         .await
         .unwrap();
     assert_eq!(stored, 1, "only the Live TV override remains");
+    // Rows the server would not accept are ignored at startup, leaving the
+    // defaults; a default beyond a month raises the maximum to match.
+    app.db
+        .call(|c| {
+            c.execute("INSERT INTO ovl_schedules(name,interval_seconds) VALUES('library-scan',10),('future-task',600)", [])?;
+            c.execute("UPDATE ovl_schedules SET interval_seconds=60 WHERE name='live-tv-refresh'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    app.shutdown().await;
+    drop(router);
+    drop(app);
+    let app = App::open(Config {
+        scan_interval: Duration::from_secs(40 * 86400),
+        ..config(root.path())
+    })
+    .unwrap();
+    let router = app.router();
+    let admin = account(&router, "admin").await;
+    let after = tasks(router.clone(), admin.clone()).await;
+    assert_eq!(
+        (
+            after[0]["interval_seconds"].clone(),
+            after[0]["overridden"].clone(),
+            after[0]["max_seconds"].clone()
+        ),
+        (json!(40 * 86400), json!(false), json!(40 * 86400))
+    );
+    assert_eq!(
+        (
+            after[1]["interval_seconds"].clone(),
+            after[1]["overridden"].clone()
+        ),
+        (json!(12 * 3600), json!(false))
+    );
     app.shutdown().await;
 }
 
@@ -10125,6 +10197,8 @@ async fn administrators_export_play_history_as_csv() {
     app.db
         .call(move |c| {
             c.execute("UPDATE items SET series='',title='=HYPERLINK(\"x\"), part 1' WHERE id=?", [id])?;
+            // The oldest row: an oversized title, cut on export.
+            c.execute("INSERT INTO ovl_playback_history(user_id,title,live,mode,started,last_seen) VALUES(1,?1,1,'auto',1600000000,1600000000)", ["é".repeat(2000)])?;
             let tx = c.transaction()?;
             for n in 0..12_001_i64 {
                 tx.execute(
@@ -10177,7 +10251,7 @@ async fn administrators_export_play_history_as_csv() {
     let lines: Vec<&str> = text.split("\r\n").collect();
     assert_eq!(
         lines.len(),
-        1 + 12_002 + 1,
+        1 + 12_003 + 1,
         "header, every row, trailing break"
     );
     assert_eq!(lines[0], "started_utc,account,title,mode,live");
@@ -10194,15 +10268,34 @@ async fn administrators_export_play_history_as_csv() {
         lines[12_002],
         "2023-11-14T22:13:20Z,\"admin\",\"bulk\",\"remux\",no"
     );
-    assert_eq!(lines[12_003], "");
+    assert_eq!(
+        lines[12_003],
+        format!(
+            "2020-09-13T12:26:40Z,\"admin\",\"{}\",\"auto\",yes",
+            "é".repeat(500)
+        )
+    );
+    assert_eq!(lines[12_004], "");
 
-    // One export at a time.
-    let held = app.history_export.try_acquire().unwrap();
+    // One export at a time: a body not yet read holds the slot, and a client
+    // that goes away releases it.
+    let unread = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(url)
+                .header("Authorization", format!("Bearer {admin}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unread.status(), 200);
     assert_eq!(
         request(&router, "GET", url, Some(&admin), None).await.0,
         429
     );
-    drop(held);
+    drop(unread);
     assert_eq!(
         request(&router, "GET", url, Some(&admin), None).await.0,
         200

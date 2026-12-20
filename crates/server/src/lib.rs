@@ -130,7 +130,7 @@ pub struct App {
     /// Intervals of the library scan and Live TV refresh.
     pub schedules: schedule::Schedules,
     /// One play-history export at a time.
-    pub history_export: Semaphore,
+    pub history_export: Arc<Semaphore>,
     _lock: File,
 }
 impl App {
@@ -215,7 +215,7 @@ impl App {
             last_scan: std::sync::atomic::AtomicI64::new(0),
             activity_totals: std::sync::Mutex::new(None),
             schedules,
-            history_export: Semaphore::new(1),
+            history_export: Arc::new(Semaphore::new(1)),
             _lock: lock,
         }))
     }

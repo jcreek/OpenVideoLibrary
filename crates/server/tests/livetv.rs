@@ -1011,3 +1011,64 @@ async fn a_live_hls_source_cannot_open_local_files() {
     );
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_shorter_refresh_interval_refreshes_stale_tuners_at_once() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin, _, _) = setup(&root).await;
+    let (playlist, guide) = fixtures(&root.path().join("tv"), "http://127.0.0.1:9/news.ts");
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/livetv/tuners",
+        Some(&admin),
+        Some(json!({"Name":"Antenna","Playlist":playlist,"Guide":guide})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    // Loaded three hours ago: fresh under the 12-hour default.
+    let old = ovl_server::auth::now() - 3 * 3600;
+    app.db
+        .call(move |c| {
+            c.execute("UPDATE ovl_tuners SET refreshed=?", [old])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let refreshed = |app: Arc<App>| async move {
+        app.db
+            .call(|c| {
+                Ok(c.query_row("SELECT refreshed FROM ovl_tuners", [], |r| {
+                    r.get::<_, i64>(0)
+                })?)
+            })
+            .await
+            .unwrap()
+    };
+    // The startup check passes it over.
+    tokio::time::pause();
+    app.background();
+    tokio::time::sleep(Duration::from_secs(31)).await;
+    tokio::time::resume();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(refreshed(app.clone()).await, old);
+    // An hourly interval makes it stale, and the change wakes the check
+    // rather than waiting for the next hourly one.
+    let (status, v) = request(
+        &router,
+        "PUT",
+        "/api/v1/admin/schedules/live-tv-refresh",
+        Some(&admin),
+        Some(json!({"interval_seconds":3600})),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while refreshed(app.clone()).await == old {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the shorter interval did not refresh the stale tuner");
+    app.shutdown().await;
+}
