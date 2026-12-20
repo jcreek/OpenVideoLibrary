@@ -60,11 +60,28 @@ async fn offline(app: &Arc<App>) -> bool {
 }
 
 /// Creates a file and waits for the watcher to index it, so every change made
-/// before it has been seen and reconciled.
+/// before it has been seen and reconciled. The reconcile count is raised
+/// after the record is written, and one file can give two events (created,
+/// then written), so this also waits for the count to rise and then stay
+/// still for well over the quiet period.
 async fn sync_point(app: &Arc<App>, dir: &Path, name: &str) {
+    let before = app.watch_reconciles.load(Ordering::Acquire);
     let marker = dir.join(name);
     std::fs::write(&marker, b"marker").unwrap();
     wait_for(name, async || indexed(app, &marker).await).await;
+    wait_for("the marker's reconcile", async || {
+        app.watch_reconciles.load(Ordering::Acquire) > before
+    })
+    .await;
+    let mut seen = app.watch_reconciles.load(Ordering::Acquire);
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let now = app.watch_reconciles.load(Ordering::Acquire);
+        if now == seen {
+            break;
+        }
+        seen = now;
+    }
 }
 
 async fn watched_library(root: &TempDir) -> (Arc<App>, PathBuf) {
