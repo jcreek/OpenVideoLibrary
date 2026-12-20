@@ -3505,7 +3505,14 @@ favourites, access and rating checks, and the scanner is unchanged.
 - Extras: files directly inside the folder's `Trailers`, `Extras`,
   `Behind The Scenes`, `Deleted Scenes`, `Featurettes`, `Interviews`,
   `Scenes`, `Shorts`, `Samples`, `Clips` or `Other` subfolders (any case).
-  Deeper files and other subfolders are not extras.
+  Deeper files and other subfolders are not extras. Also, files directly in
+  the folder whose name ends in `-`, `.` or `_` and one of `trailer`,
+  `sample`, `scene`, `clip`, `interview`, `behindthescenes`, `deleted`,
+  `deletedscene`, `featurette`, `short`, `other` or `extra` (any case), after
+  something else (`Name (Year)-trailer.mkv`). Such a file is listed under the
+  folder it stands for (Trailers, Behind The Scenes and so on). A name
+  ending in a space and the word (`Name (Year) - Trailer`) stays a labelled
+  version, as before. A file named only `trailer.mkv` is neither.
 - Only a film that is itself a version of its folder has a family; an extra, a
   stray file, a loose file in a flat folder, a file directly in the library's
   own folder and any item in a TV library get empty lists.
@@ -3548,9 +3555,14 @@ Tests:
 - The browser test "a film offers its other versions and its extras" scans a
   real folder, switches version from the picker and opens the trailer.
 
-Not done: versions of TV episodes, progress shared across versions, extras
-named by suffix (`Name-trailer.mkv`), edition metadata from NFO and a choice
-of default version.
+Extras named by suffix were added afterwards (above). They are covered by the
+`related::tests` unit test and by
+`film_families_skip_other_libraries_deep_files_and_the_library_root`: listed
+first by path, under Trailers, still listed for a limited viewer, and with no
+family of their own.
+
+Not done: versions of TV episodes, progress shared across versions, edition
+metadata from NFO and a choice of default version.
 
 Verification:
 - Locally (Apple M4, macOS) on cd40b5b: fmt, clippy, workspace tests, Python

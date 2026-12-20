@@ -7,7 +7,9 @@
 //!   or the folder's name, `" - "` and a label (`Name (Year) - Director's
 //!   Cut.mkv`). Flat folders of many films never group.
 //! - **extras** are files directly inside one of the folder's extras
-//!   subfolders, such as `Trailers/` or `Behind The Scenes/`.
+//!   subfolders, such as `Trailers/` or `Behind The Scenes/`, and files in
+//!   the folder whose name ends in `-`, `.` or `_` and an extra's kind, such
+//!   as `Name (Year)-trailer.mkv`.
 use crate::{App, auth::User, error::Result};
 use axum::{
     Extension, Json,
@@ -31,6 +33,32 @@ pub const EXTRAS_FOLDERS: &[&str] = &[
     "extras",
     "trailers",
 ];
+/// Name endings that make a file in a film's folder an extra, compared
+/// without case, with the extras folder each stands for.
+pub const EXTRAS_SUFFIXES: &[(&str, &str)] = &[
+    ("trailer", "Trailers"),
+    ("sample", "Samples"),
+    ("scene", "Scenes"),
+    ("clip", "Clips"),
+    ("interview", "Interviews"),
+    ("behindthescenes", "Behind The Scenes"),
+    ("deleted", "Deleted Scenes"),
+    ("deletedscene", "Deleted Scenes"),
+    ("featurette", "Featurettes"),
+    ("short", "Shorts"),
+    ("other", "Other"),
+    ("extra", "Extras"),
+];
+/// The extras folder a file name's ending stands for, if any: a separator
+/// (`-`, `.` or `_`) then one of [`EXTRAS_SUFFIXES`], after something else.
+fn suffix_extra(stem: &str) -> Option<&'static str> {
+    let lower = stem.to_lowercase();
+    EXTRAS_SUFFIXES.iter().find_map(|(suffix, kind)| {
+        let head = lower.strip_suffix(suffix)?;
+        let before = head.strip_suffix(['-', '.', '_'])?;
+        (!before.trim().is_empty()).then_some(*kind)
+    })
+}
 /// Files read from one film's folder at most.
 pub const FOLDER_FILES: i64 = 2000;
 
@@ -55,7 +83,9 @@ pub fn classify(folder: &str, rest: &str) -> Option<Relation> {
     match rest.split_once('/') {
         None => {
             let stem = stem(rest);
-            if stem == folder {
+            if let Some(kind) = suffix_extra(&stem) {
+                Some(Relation::Extra(kind.to_owned()))
+            } else if stem == folder {
                 Some(Relation::Version(String::new()))
             } else {
                 stem.strip_prefix(folder)
@@ -218,5 +248,26 @@ mod tests {
         assert_eq!(classify(film, "Trailers/Deeper/Teaser.mp4"), None);
         assert_eq!(classify(film, "Posters/Teaser.mp4"), None);
         assert_eq!(classify(film, "Trailers/"), None);
+        // Extras by name ending, beside the film.
+        let e = |k: &str| Some(Relation::Extra(k.into()));
+        assert_eq!(classify(film, "Film (2020)-trailer.mkv"), e("Trailers"));
+        assert_eq!(classify(film, "Teaser.TRAILER.mp4"), e("Trailers"));
+        assert_eq!(
+            classify(film, "Making of_behindthescenes.mkv"),
+            e("Behind The Scenes")
+        );
+        assert_eq!(
+            classify(film, "Film (2020)-deletedscene.mkv"),
+            e("Deleted Scenes")
+        );
+        // Not an extra: no separator, nothing before it, or a version label.
+        assert_eq!(classify(film, "Film (2020) trailer.mkv"), None);
+        assert_eq!(classify(film, "-trailer.mkv"), None);
+        assert_eq!(classify(film, "trailer.mkv"), None);
+        assert_eq!(classify(film, "Film (2020) - Trailer.mkv"), v("Trailer"));
+        assert_eq!(
+            classify(film, "Film (2020) - Shortened.mkv"),
+            v("Shortened")
+        );
     }
 }

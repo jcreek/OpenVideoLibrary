@@ -10985,6 +10985,8 @@ async fn film_families_skip_other_libraries_deep_files_and_the_library_root() {
             // The library root's own name, and root-level lookalikes.
             ids.push(add(10, format!("{movies_db}{sep}Movies.mkv"))?); // 5
             ids.push(add(10, format!("{movies_db}{sep}Movies - Copy.mkv"))?); // 6
+            // An extra named by its ending, beside the film.
+            ids.push(add(10, format!("{film}{sep}Film (2020)-trailer.mkv"))?); // 7
             // Deep files sorting before the versions, more than the cap.
             for n in 0..deep {
                 add(
@@ -11024,9 +11026,11 @@ async fn film_families_skip_other_libraries_deep_files_and_the_library_root() {
         vec![ids[0], ids[1]],
         "other library and deep files excluded"
     );
-    assert_eq!(ids_of(&body["extras"]), vec![ids[3], ids[2]]);
-    // A file named after the library's own folder is not a film folder.
-    for id in [ids[5], ids[6]] {
+    assert_eq!(ids_of(&body["extras"]), vec![ids[7], ids[3], ids[2]]);
+    assert_eq!(body["extras"][0]["kind"], "Trailers");
+    // A file named after the library's own folder is not a film folder, and
+    // an extra has no family of its own.
+    for id in [ids[5], ids[6], ids[7]] {
         assert_eq!(
             related(admin.clone(), id).await.1,
             json!({"versions": [], "extras": []})
@@ -11070,7 +11074,7 @@ async fn film_families_skip_other_libraries_deep_files_and_the_library_root() {
     assert_eq!(status, 200);
     let (_, body) = related(viewer.clone(), ids[0]).await;
     assert_eq!(ids_of(&body["versions"]), vec![ids[0], ids[1]]);
-    assert_eq!(ids_of(&body["extras"]), vec![ids[2]]);
+    assert_eq!(ids_of(&body["extras"]), vec![ids[7], ids[2]]);
     // The lookup is a range on the path index, not a read of the library.
     let plan: Vec<String> = app
         .db

@@ -183,8 +183,9 @@ Audit the complete inventory against the pinned release before claiming parity.
   (20 December): `Name (Year) - Label` files are versions, files in
   Trailers/Extras/Behind The Scenes and similar subfolders are extras, each
   still its own item under every access and rating check. Evidence in
-  VALIDATION. Not done: versions of TV episodes, merged progress across
-  versions, extras named by suffix (`-trailer`) and edition metadata from NFO.
+  VALIDATION. Extras named by suffix (`-trailer`) also done. Not done:
+  versions of TV episodes, merged progress across versions and edition
+  metadata from NFO.
 - [ ] Richer discovery, filtering, metadata, automated matching and provider
   failure-preservation behavior. Done (20 December): library and smart
   collection filters for watched state, the reader's own stars and newest
