@@ -3694,3 +3694,35 @@ retention, transcoding recordings, fair shares of slots between accounts,
 and acceptance against a real IPTV source or tuner (owner action). The
 free-space stop during a recording has no test (only the check before it
 starts).
+
+Verification:
+- Locally (Apple M4, macOS) on 2f0470c: fmt, clippy, workspace tests, Python
+  regressions (40), the ignored generated-media tests (`OVL_ACCELERATOR=cpu`,
+  24 passed, including the FFmpeg recording test), the web check and build,
+  and the full Playwright suite (116 passed, 1 skipped; Chromium as Chrome,
+  Firefox, Playwright WebKit). The earlier 28a7a89 run also passed in full.
+- N100 over SSH on 8d726fa and again on 2f0470c: environment, driver
+  override, format, clippy, integration, software media, physical SDR and
+  physical HDR all pass. The 2f0470c record is in
+  `docs/validation-n100-dvr.json`, redacted. The N100 checks do not include
+  the ignored FFmpeg recording test.
+- Independent adversarial review over three rounds, with no blocking
+  findings. Fixed from the first: Stop answered 202 with no body, which the
+  web UI showed as an error; a recording due while every slot was busy
+  failed instead of waiting; the end was judged by the clock while FFmpeg
+  ended by stream time; every HLS variant was recorded; long names in other
+  scripts exceeded file-name limits; a library added later could contain the
+  folder; files being recorded were visible to the scanner; an unmounted
+  share would be recorded into; plus a per-account total, a stop race,
+  retries when saving a result, orphaned files of deleted owners, empty
+  partial files after a restart, time-bounded filesystem checks, retention
+  stuck on failing files, a fallback title, clock-free next-hour recordings,
+  unique button names and ordered list reads. From the second: the marker
+  check covered every folder, locking out a new folder or a lost marker
+  (records now note their folder); concurrent marker creation; the marker
+  written at scheduling; partial names kept when unsettled; a file noted
+  before it is created; streams that died early marked completed. From the
+  third: a table from the earlier commits gained its column on upgrade
+  (tested), and the marker and fast-source limits are stated above. No
+  findings remain open; the documented limits are the remaining trade-offs.
+

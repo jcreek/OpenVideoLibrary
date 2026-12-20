@@ -20,10 +20,14 @@ accounts, keys, paths) out of this public file.
    TV, tvOS) and the toolchain. Apple platforms also need a developer account
    and signing identity.
 4. **Live TV and DVR (todo §5).** Name a legal test source: an M3U/IPTV URL
-   or a tuner you are licensed to use, and an XMLTV guide. Recordings also
-   need a separate writable destination. M3U/XMLTV Live TV is built and
-   tested against generated local fixtures; real-source acceptance, long
-   sessions and DVR remain blocked on this.
+   or a tuner you are licensed to use, and an XMLTV guide. M3U/XMLTV Live TV
+   and DVR recordings are built and tested against generated local
+   fixtures; real-source acceptance and long sessions remain blocked on
+   this. To record on a real host, choose a writable recording folder
+   (`OVL_RECORDINGS`) separate from the data folder and from library folders
+   (it may be its own library), and optionally `OVL_MAX_RECORDINGS` and
+   `OVL_RECORDING_KEEP`. Recording stays off until you do; on the N100 it
+   needs a folder outside the household media mounts.
 5. **Names shown on shared lists.** A shared collection or playlist shows its
    owner's account name, which is also their sign-in name, to every account.
    The web UI warns before sharing. Decide whether that is acceptable for your
