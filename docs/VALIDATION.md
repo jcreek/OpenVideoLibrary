@@ -3507,13 +3507,24 @@ favourites, access and rating checks, and the scanner is unchanged.
   `Scenes`, `Shorts`, `Samples`, `Clips` or `Other` subfolders (any case).
   Deeper files and other subfolders are not extras.
 - Only a film that is itself a version of its folder has a family; an extra, a
-  stray file, a loose file in a flat folder and any item in a TV library get
-  empty lists.
-- The lookup reads at most 2,000 files under the folder, by an indexed path
-  range, under the caller's library access and rating limit. An item the
-  caller cannot see is 404, as elsewhere.
-- The player shows a Version picker, which opens the chosen version, and an
-  Extras list.
+  stray file, a loose file in a flat folder, a file directly in the library's
+  own folder and any item in a TV library get empty lists.
+- The lookup is a range on the path index over the folder's files at most one
+  folder deep, under the caller's library access and rating limit, read at
+  most 2,000 rows. Deeper files are excluded in the query, so they cannot use
+  up the cap; a single folder with more than 2,000 versions and extras would
+  be cut short in path order. An item the caller cannot see is 404, as
+  elsewhere.
+- Measured on an Apple M4 with 200,000 files in one library (21 runs of the
+  prepared query, warm cache, a temporary test not kept in the tree): median
+  0.002 ms with the path range, 10.8 ms (10.7 to 11.4) for the first version,
+  whose `f.library_id=?` term made SQLite read every file of the library by
+  the library index. The test
+  `film_families_skip_other_libraries_deep_files_and_the_library_root`
+  asserts the query plan is a path range with no temporary sort.
+- The player shows a Version picker, which opens the chosen version and keeps
+  a playing queue, and an Extras list; an extra offers a way back to its
+  film. Responses for an earlier item or another account are ignored.
 
 Tests:
 - `related::tests::versions_and_extras_follow_the_folder` covers the naming
@@ -3526,6 +3537,12 @@ Tests:
   empty lists, a viewer without the library gets 404, and a rating limit
   hiding one version leaves no choice, keeps the extras and makes the hidden
   version 404.
+- `film_families_skip_other_libraries_deep_files_and_the_library_root` checks a
+  file of another library under the same path is excluded, more than 2,000
+  deeper files sorting first do not hide the versions, a file named after the
+  library's own folder has no family, a rating limit hides an extra, and the
+  query plan. Removing the path-range form, the depth filter or the root check
+  each makes it fail.
 - The browser test "a film offers its other versions and its extras" scans a
   real folder, switches version from the picker and opens the trailer.
 

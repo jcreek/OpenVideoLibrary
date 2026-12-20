@@ -1933,4 +1933,7 @@ test('a film offers its other versions and its extras',async({page})=>{
  await expect(page.getByRole('heading',{name:'Teaser'})).toBeVisible();
  await expect(page.getByLabel('Version',{exact:true})).toHaveCount(0);
  await expect(page.getByText(/^Extras \(/)).toHaveCount(0);
+ // And back to the film it came from.
+ await page.getByRole('button',{name:"Back to Sample Film (2020) - Director's Cut"}).click();
+ await expect(page.getByLabel('Version',{exact:true})).toBeVisible();
 });

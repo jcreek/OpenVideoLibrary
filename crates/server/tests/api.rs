@@ -10867,3 +10867,162 @@ async fn versions_and_extras_come_from_a_films_folder_under_each_readers_access(
     // The hidden version itself is not found.
     assert_eq!(related(viewer.clone(), cut).await.0, 404);
 }
+
+#[tokio::test]
+async fn film_families_skip_other_libraries_deep_files_and_the_library_root() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let sep = std::path::MAIN_SEPARATOR;
+    let movies = format!("{}{sep}Movies", root.path().display());
+    let deep = ovl_server::related::FOLDER_FILES + 5;
+    let movies_db = movies.clone();
+    let ids: Vec<i64> = app
+        .db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            tx.execute(
+                "INSERT INTO libraries(id,name,path,kind) VALUES(10,'Movies',?,'movie')",
+                [&movies_db],
+            )?;
+            // Another library whose files share the folder's path prefix.
+            tx.execute(
+                "INSERT INTO libraries(id,name,path,kind) VALUES(11,'Other',?,'movie')",
+                [format!("{movies_db}{sep}Other")],
+            )?;
+            let mut ids = Vec::new();
+            let add = |library: i64, path: String| -> rusqlite::Result<i64> {
+                let title = std::path::Path::new(&path)
+                    .file_stem()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned();
+                tx.execute("INSERT INTO items(title) VALUES(?)", [&title])?;
+                let item = tx.last_insert_rowid();
+                tx.execute(
+                    "INSERT INTO media_files(item_id,library_id,path,mtime,size) VALUES(?,?,?,0,1)",
+                    rusqlite::params![item, library, path],
+                )?;
+                Ok(item)
+            };
+            let film = format!("{movies_db}{sep}Film (2020)");
+            ids.push(add(10, format!("{film}{sep}Film (2020).mkv"))?); // 0
+            ids.push(add(10, format!("{film}{sep}Film (2020) - Cut.mkv"))?); // 1
+            ids.push(add(10, format!("{film}{sep}Trailers{sep}Teaser.mkv"))?); // 2
+            ids.push(add(10, format!("{film}{sep}Trailers{sep}Rated.mkv"))?); // 3
+            ids.push(add(11, format!("{film}{sep}Film (2020) - Other.mkv"))?); // 4
+            // The library root's own name, and root-level lookalikes.
+            ids.push(add(10, format!("{movies_db}{sep}Movies.mkv"))?); // 5
+            ids.push(add(10, format!("{movies_db}{sep}Movies - Copy.mkv"))?); // 6
+            // Deep files sorting before the versions, more than the cap.
+            for n in 0..deep {
+                add(
+                    10,
+                    format!("{film}{sep}Behind The Scenes{sep}A{sep}{n:05}.mkv"),
+                )?;
+            }
+            tx.commit()?;
+            Ok(ids)
+        })
+        .await
+        .unwrap();
+    let related = |token: String, id: i64| {
+        let router = router.clone();
+        async move {
+            request(
+                &router,
+                "GET",
+                &format!("/api/v1/items/{id}/related"),
+                Some(&token),
+                None,
+            )
+            .await
+        }
+    };
+    let ids_of = |list: &Value| -> Vec<i64> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v["id"].as_i64().unwrap())
+            .collect()
+    };
+    let (status, body) = related(admin.clone(), ids[0]).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        ids_of(&body["versions"]),
+        vec![ids[0], ids[1]],
+        "other library and deep files excluded"
+    );
+    assert_eq!(ids_of(&body["extras"]), vec![ids[3], ids[2]]);
+    // A file named after the library's own folder is not a film folder.
+    for id in [ids[5], ids[6]] {
+        assert_eq!(
+            related(admin.clone(), id).await.1,
+            json!({"versions": [], "extras": []})
+        );
+    }
+    // A rating limit hides an extra.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"limited","Password":"test-password-123","Libraries":[10]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "limited").await;
+    let viewer_id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let rated = ids[3];
+    app.db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')",
+                [rated],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{viewer_id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":12,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, body) = related(viewer.clone(), ids[0]).await;
+    assert_eq!(ids_of(&body["versions"]), vec![ids[0], ids[1]]);
+    assert_eq!(ids_of(&body["extras"]), vec![ids[2]]);
+    // The lookup is a range on the path index, not a read of the library.
+    let plan: Vec<String> = app
+        .db
+        .call(|c| {
+            let mut s = c.prepare(&format!(
+                "EXPLAIN QUERY PLAN {}",
+                ovl_server::related::sql()
+            ))?;
+            let mut n = s.parameter_count();
+            let args: Vec<rusqlite::types::Value> = std::iter::from_fn(|| {
+                (n > 0).then(|| {
+                    n -= 1;
+                    rusqlite::types::Value::Integer(1)
+                })
+            })
+            .collect();
+            Ok(
+                s.query_map(rusqlite::params_from_iter(args), |r| r.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<_>>()?,
+            )
+        })
+        .await
+        .unwrap();
+    let plan = plan.join("\n");
+    assert!(plan.contains("path>? AND path<?"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}

@@ -32,7 +32,7 @@ pub const EXTRAS_FOLDERS: &[&str] = &[
     "trailers",
 ];
 /// Files read from one film's folder at most.
-const FOLDER_FILES: i64 = 2000;
+pub const FOLDER_FILES: i64 = 2000;
 
 /// How a file in a film's folder relates to the film.
 #[derive(Debug, PartialEq, Eq)]
@@ -72,6 +72,24 @@ pub fn classify(folder: &str, rest: &str) -> Option<Relation> {
     }
 }
 
+/// The lookup of one film folder's files: those at most one folder deep below
+/// the folder, in path order, that the caller may see. `+f.library_id` keeps
+/// SQLite on the path index (a range) rather than the library index, which
+/// would read every file of the library.
+pub fn sql() -> String {
+    format!(
+        "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{},f.path AS file_path
+         FROM media_files f JOIN items i ON i.id=f.item_id JOIN libraries l ON l.id=f.library_id
+         LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?
+         WHERE +f.library_id=? AND f.path>=? AND f.path<?||char(1114111)
+         AND instr(substr(substr(f.path,?),instr(substr(f.path,?),?)+1),?)=0
+         AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?)) AND {}
+         ORDER BY f.path LIMIT ?",
+        crate::api::RATING_COLUMN,
+        crate::ratings::clause("f.item_id")
+    )
+}
+
 /// The versions and extras of an item the caller can see, each limited to
 /// items the caller can see.
 pub async fn related(
@@ -79,7 +97,7 @@ pub async fn related(
     Extension(u): Extension<User>,
     Path(id): Path<i64>,
 ) -> Result<Json<Value>> {
-    let (path, _, library, kind) = crate::media::locate_item(&app, u, id, true).await?;
+    let (path, root, library, kind) = crate::media::locate_item(&app, u, id, true).await?;
     let empty = || Json(json!({"versions": [], "extras": []}));
     if kind != "movie" {
         return Ok(empty());
@@ -93,6 +111,10 @@ pub async fn related(
     ) else {
         return Ok(empty());
     };
+    // A loose file in the library's own folder is not in a film's folder.
+    if dir == std::path::Path::new(&root) {
+        return Ok(empty());
+    }
     let separator = std::path::MAIN_SEPARATOR.to_string();
     let prefix = format!("{}{separator}", dir.to_string_lossy());
     // The film itself may be an extra or a file outside its own folder; only
@@ -104,26 +126,33 @@ pub async fn related(
     if !matches!(classify(&folder, &own), Some(Relation::Version(_))) {
         return Ok(empty());
     }
+    let sep = separator.clone();
     let rows = app
         .db
         .call(move |c| {
             let [limit, unknown, unrated, _] = u.rating_args();
-            // A range on the indexed path: every file below the folder.
-            let sql = format!(
-                "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{},f.path
-                 FROM media_files f JOIN items i ON i.id=f.item_id JOIN libraries l ON l.id=f.library_id
-                 LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?
-                 WHERE f.library_id=? AND f.path>=? AND f.path<?||char(1114111)
-                 AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?)) AND {}
-                 ORDER BY f.path LIMIT ?",
-                crate::api::RATING_COLUMN,
-                crate::ratings::clause("f.item_id")
-            );
-            let mut statement = c.prepare(&sql)?;
-            let path_column = statement.column_index("path")?;
+            let start = prefix.chars().count() as i64 + 1;
+            let mut statement = c.prepare(&sql())?;
+            let path_column = statement.column_index("file_path")?;
             Ok(statement
                 .query_map(
-                    params![u.id, library, prefix, prefix, u.admin, u.id, limit, unknown, unrated, limit, FOLDER_FILES],
+                    params![
+                        u.id,
+                        library,
+                        prefix,
+                        prefix,
+                        start,
+                        start,
+                        sep.clone(),
+                        sep,
+                        u.admin,
+                        u.id,
+                        limit,
+                        unknown,
+                        unrated,
+                        limit,
+                        FOLDER_FILES
+                    ],
                     |r| Ok((crate::api::item_row(r)?, r.get::<_, String>(path_column)?)),
                 )?
                 .collect::<rusqlite::Result<Vec<_>>>()?)
