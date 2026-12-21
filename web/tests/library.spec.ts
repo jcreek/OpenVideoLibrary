@@ -1750,6 +1750,9 @@ test('favourites, my rating and playback preferences follow the account',async({
   await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
   await page.getByRole('button',{name:'All media',exact:true}).click();
   await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).first().click();
+  // Wait for the title's media details: their menus can rewrap the toolbar
+  // and move the button out from under a click made before them.
+  await expect(page.getByLabel('Audio',{exact:true}).locator('option')).not.toHaveCount(0);
   await page.getByRole('button',{name:'Add to favourites',exact:true}).click();
   await expect(page.getByRole('button',{name:'Remove from favourites',exact:true})).toHaveAttribute('aria-pressed','true');
   await page.getByLabel('My rating',{exact:true}).selectOption('4');

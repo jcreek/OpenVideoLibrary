@@ -5073,3 +5073,23 @@ Recorded, not fixed:
 - Overlapping libraries are refused at creation. A legacy overlap (only
   logged) lets an outer library's title reach an inner library root's
   `.actors`, which is inside its own tree.
+
+Runs on dcb3a7b:
+- Local: the workspace, Python (40), ignored generated-media (26 passed,
+  OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
+- N100: all 8 checks passed (`docs/validation-n100-actors-climb.json`).
+- Playwright: 127 passed, 1 skipped, 1 failed. The failure was WebKit,
+  "favourites, my rating and playback preferences follow the account":
+  after the click on "Add to favourites" the button never changed.
+  - The trace shows the click was made, about 3 ms after the button was
+    found enabled and stable, but the page never sent its user-data
+    request. The only requests were the test's own reset and cleanup.
+  - The likely cause is the toolbar rewrapping when the title's media
+    details fill its Audio and Subtitles menus, which moves the button
+    from under the click. This was not proved.
+  - It is unrelated to this change (an image lookup and tests). The same
+    test passed in every engine on the earlier runs that day.
+  - The test now waits for the media details before clicking. It then
+    passed 15 runs (5 in each engine). The failure was rare, so that does
+    not prove the fix.
+  - The full Playwright rerun is recorded below.
