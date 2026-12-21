@@ -1480,11 +1480,15 @@ async fn find_person_image(
 
 /// Titles a person page looks through for an image.
 const PERSON_PAGE_TITLES: usize = 20;
+/// Person page image searches at once, apart from the title image lookups
+/// they share [`PERSON_LOOKUPS`] with, so they cannot crowd those out.
+static PERSON_PAGE_SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// `GET /people/image?name=`: a person's local image, from the first of
 /// their titles (cast or crew, most recent first) the caller may see that
-/// has one in its `.actors` folders. At most [`PERSON_PAGE_TITLES`] titles
-/// are tried.
+/// has one in its `.actors` folders, under the name as that title's NFO
+/// spells it. At most [`PERSON_PAGE_TITLES`] titles are tried, within
+/// [`OPEN_TIMEOUT`] in all.
 pub async fn person_page_image(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -1492,16 +1496,29 @@ pub async fn person_page_image(
     req: Request,
 ) -> Result<Response> {
     let name = crate::api::person_name(&q)?;
-    let ids = crate::api::person_titles(&app, u, name.clone(), false, PERSON_PAGE_TITLES).await?;
-    for id in ids {
-        let Ok((path, root, _, _)) = resolve_item_root(&app, u, id, false).await else {
-            continue;
-        };
-        if let Some(real) = find_person_image(&app, &path, &root, &name).await? {
-            return serve_artwork(&app, real, req).await;
+    let _search = tokio::time::timeout(OPEN_TIMEOUT, PERSON_PAGE_SEARCHES.acquire())
+        .await
+        .map_err(|_| Error::new(503, "person image searches busy"))?
+        .map_err(|_| Error::new(500, "person image worker failed"))?;
+    let titles = crate::api::person_titles(&app, u, name, PERSON_PAGE_TITLES).await?;
+    let search = async {
+        for (id, stored) in titles {
+            let Ok((path, root, _, _)) = resolve_item_root(&app, u, id, false).await else {
+                continue;
+            };
+            if let Some(real) = find_person_image(&app, &path, &root, &stored).await? {
+                return Ok(Some(real));
+            }
         }
+        Ok::<_, Error>(None)
+    };
+    let found = tokio::time::timeout(OPEN_TIMEOUT, search)
+        .await
+        .map_err(|_| Error::new(504, "person image lookup timed out"))??;
+    match found {
+        Some(real) => serve_artwork(&app, real, req).await,
+        None => Err(Error::new(404, "no person image")),
     }
-    Err(Error::new(404, "no person image"))
 }
 
 #[derive(Deserialize)]

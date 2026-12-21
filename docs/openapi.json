@@ -1066,7 +1066,7 @@
     "/api/v1/people/image": {
       "get": {
         "summary": "Serve a person's local image for their person page",
-        "description": "From the most recent of the person's cast or crew titles the caller may see that has an image in its .actors folders (as for a title's people), trying at most 20 titles. Artists have none. 404 when none is found.",
+        "description": "From the most recent of the person's cast or crew titles the caller may see that has an image in its .actors folders (as for a title's people). Titles are chosen ignoring ASCII case; the image file is named as each title's NFO spells the name. At most 20 titles are tried, within 5 seconds in all, and two searches run at once. Artists have none. 404 when none is found.",
         "operationId": "get__people_image",
         "parameters": [
           {
@@ -1138,6 +1138,16 @@
           },
           "500": {
             "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Person image searches busy",
             "content": {
               "application/json": {
                 "schema": {

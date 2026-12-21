@@ -1978,7 +1978,7 @@ test('a title lists its cast and filters the library by a person',async({page})=
  // A person page above it: their image, how many credits the reader can
  // see, and their part in each title.
  const about=page.getByRole('region',{name:'About Fixture Actor'});
- await expect(about.getByText('1 credit you can see',{exact:true})).toBeVisible();
+ await expect(about.getByText('1 title you can see',{exact:true})).toBeVisible();
  await expect.poll(async()=>about.locator('img').evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth)).toBe(32);
  await expect(page.locator('.card .credit')).toHaveText(['as Detective']);
  await page.getByRole('button',{name:'Clear person Fixture Actor',exact:true}).click();

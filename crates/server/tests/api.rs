@@ -14420,6 +14420,11 @@ async fn person_pages_list_visible_credits_and_an_image() {
          <director>Ann Lee</director><actor><name>Ann Lee</name><role>Herself</role></actor></movie>",
     );
     title(
+        &films,
+        "Undated",
+        "<movie><title>Undated</title><actor><name>Ann Lee</name></actor></movie>",
+    );
+    title(
         &other,
         "Hidden Film",
         "<movie><title>Hidden Film</title><year>2000</year>\
@@ -14435,6 +14440,9 @@ async fn person_pages_list_visible_credits_and_an_image() {
     std::fs::create_dir(other.join(".actors")).unwrap();
     std::fs::write(other.join(".actors/Ann_Lee.jpg"), b"hidden face").unwrap();
     std::fs::write(other.join(".actors/Bo_Kim.jpg"), b"bo").unwrap();
+    // And one for the whole films library, so for the rated new film.
+    std::fs::create_dir(films.join(".actors")).unwrap();
+    std::fs::write(films.join(".actors/Ann_Lee.png"), b"rated face").unwrap();
     std::fs::create_dir(films.join("Old/.actors")).unwrap();
     std::fs::write(films.join("Old/.actors/Ann_Lee.png"), b"film face").unwrap();
     let mut ids = Vec::new();
@@ -14493,9 +14501,11 @@ async fn person_pages_list_visible_credits_and_an_image() {
             s("Song", "artist", ""),
             s("Hidden Film", "actor", ""),
             s("Old Film", "actor", "Pilot"),
+            s("Undated", "actor", ""),
         ]
     );
     assert_eq!(v["credits"][0]["item"]["year"], 2020);
+    assert_eq!(v["credits"][5]["item"]["year"], Value::Null);
     // Names are checked like the person filter.
     for bad in ["", "%20", &"x".repeat(129)] {
         assert_eq!(page(&admin, bad).await.0, 400, "{bad:?}");
@@ -14527,7 +14537,11 @@ async fn person_pages_list_visible_credits_and_an_image() {
     assert_eq!(status, 200, "{v}");
     assert_eq!(
         summary(&v),
-        [s("Song", "artist", ""), s("Old Film", "actor", "Pilot")]
+        [
+            s("Song", "artist", ""),
+            s("Old Film", "actor", "Pilot"),
+            s("Undated", "actor", "")
+        ]
     );
     // Someone credited only where the viewer cannot look has no page.
     assert_eq!(page(&viewer, "Bo%20Kim").await.0, 404);
@@ -14551,11 +14565,16 @@ async fn person_pages_list_visible_credits_and_an_image() {
         (status, body)
     };
     // The image comes from the most recent title that has one: for the
-    // administrator the hidden film's (2000, before the old film's 1990),
-    // for the viewer, who may not see that film, the old film's.
+    // administrator the rated new film's, for the viewer, who may see
+    // neither it (rated 18) nor the hidden film, the old film's.
     assert_eq!(
         image(&admin, "Ann%20Lee").await,
-        (StatusCode::OK, b"hidden face".to_vec())
+        (StatusCode::OK, b"rated face".to_vec())
+    );
+    // In any case: the file is named as the NFO spells the name.
+    assert_eq!(
+        image(&admin, "ann%20lee").await,
+        (StatusCode::OK, b"rated face".to_vec())
     );
     assert_eq!(
         image(&viewer, "Ann%20Lee").await,

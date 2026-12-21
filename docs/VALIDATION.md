@@ -5438,10 +5438,14 @@ Runs on dcb3a7b:
     characters or has control characters is refused with 400.
 - `GET /people/image?name=` serves the person's image from the `.actors`
   folders of the most recent visible title that has one, trying at most 20
-  of their cast and crew titles. The lookup is the one the title image
-  endpoint uses, now shared as `find_person_image`.
+  of their cast and crew titles.
+  - The lookup is the one the title image endpoint uses, now shared as
+    `find_person_image`.
+  - The file is named as each title's NFO spells the name.
+  - The search takes at most 5 seconds in all (504 after that), and two run
+    at once (503 when busy), apart from title image lookups.
 - Web: narrowing the library to a person (the existing "Titles with" button)
-  shows a person section above the cards: the image, the number of credits
+  shows a person section above the cards: the image, the number of titles
   the reader can see, and the person's part on each card. It is cleared
   with the filter and on sign-out.
 - API test `person_pages_list_visible_credits_and_an_image` checks:
@@ -5459,3 +5463,45 @@ Runs on dcb3a7b:
   video test.
 - Not done: images from providers, biographies, a separate page address
   for a person, and an index of all people.
+- Independent review of 0b53647: no blocking findings. Disposition:
+  - IMPORTANT, fixed:
+    - The image search had no overall deadline or admission bound: up to
+      20 titles in sequence, each with its own 5 s waits, sharing the title
+      image permits. It now has a 5 s overall deadline and its own two
+      slots.
+    - The image file was named from the requested name, so a lowercase
+      request missed `Ann_Lee.jpg` on case-sensitive disks. It now uses the
+      name as each title's NFO spells it. Test: a lowercase request. Using
+      the requested name instead fails the test.
+    - The page ran one query per credit, up to 500, on the database worker.
+      The credits and their title rows are now one statement. That also
+      removes the race in which a title removed between the two queries
+      failed the whole page with a 500.
+  - MINOR, fixed:
+    - The web header showed the new name with the previous person's count
+      and image until the new page arrived. The section now shows only a
+      page for the current name.
+    - The page is read again with each list, so it follows scans and
+      access changes.
+    - The count is of titles, not credit rows, and says "and perhaps more"
+      at the 500 cap.
+    - Each card's credit text is computed once per page, not filtered per
+      card.
+  - New tests:
+    - titles with no year come last;
+    - the image is chosen under a parental limit: the administrator gets
+      the rated film's, the viewer the old film's. Without the rating
+      check, the test fails.
+  - Recorded, not fixed:
+    - A name with only hidden credits answers 404 after scanning its rows,
+      so its time reveals roughly how many there are, as with the existing
+      person filter.
+    - No test for: the overall deadline, the 500 cap, the search skipping
+      an unavailable file, or the sign-out reset in the browser.
+    - No timing on a large catalogue.
+- On 0b53647, all local checks passed:
+  - fmt, clippy and workspace tests;
+  - Python (40);
+  - ignored generated-media (27);
+  - web check and build;
+  - Playwright: 137 passed, 1 skipped.

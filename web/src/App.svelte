@@ -52,8 +52,9 @@ let musicSelected=false;
 // The person page shown above the library while it is narrowed to a person;
 // null when there is none or it could not be read.
 let personPage:PersonPage|null=null,noPersonPageImage=false;
-// A person's credits in one title, as shown on its card.
-const creditText=(id:number)=>personPage?.credits.filter(c=>c.item.id===id).map(c=>c.kind==='actor'?(c.role?'as '+c.role:'Cast'):c.kind==='director'?'Director':c.kind==='artist'?'Artist':'Writer').join(' · ')??'';
+// The person's part in each title, as shown on its card.
+let credits=new Map<number,string>();
+$: credits=(()=>{const m=new Map<number,string>();for(const c of personPage?.credits??[]){const text=c.kind==='actor'?(c.role?'as '+c.role:'Cast'):c.kind==='director'?'Director':c.kind==='artist'?'Artist':'Writer';m.set(c.item.id,m.has(c.item.id)?m.get(c.item.id)+' · '+text:text);}return m;})();
 // A picture in a photo library: shown, never played.
 let photoSelected=false;
 const isPhoto=(item:Item)=>libraries.some(l=>l.id===item.library_id&&l.kind==='photo');
@@ -130,10 +131,10 @@ async function load(){
  // Only a search whose results are shown counts as applied.
  if(generation===browseGeneration){items=rows;appliedQuery=searched;}
  // The person page, best effort: the library list stands without it.
+ // Read again with each list, so it follows scans and access changes.
  const shown=personFilter;
  if(!shown){personPage=null;return;}
- if(personPage?.name.toLowerCase()===shown.toLowerCase())return;
- personPage=null;noPersonPageImage=false;
+ if(personPage?.name!==shown){personPage=null;noPersonPageImage=false;}
  const page=await api('people?'+new URLSearchParams({name:shown})).catch(()=>null);
  if(generation===browseGeneration&&personFilter===shown)personPage=page;
 }
@@ -623,7 +624,7 @@ function formatTime(seconds:number){return Math.floor(seconds/3600)+':'+String(M
 <span class="eyebrow">ALBUM</span><h2>{album.album}</h2><p>{album.artist||'Unknown artist'} · {album.tracks} tracks</p></button>{/each}</div>
 {#if albums.length===0}<p>No indexed albums found.</p>{/if}
 <nav><button disabled={offset===0} onclick={()=>{offset=Math.max(0,offset-100);guard(load);}}>Previous</button><button disabled={albums.length<100} onclick={()=>{offset+=100;guard(load);}}>Next</button></nav>
-{:else if section==='live'}<LiveTV {api} {admin} {guard}/>{:else if section==='activity'&&admin}<ActivityView {api} {guard}/>{:else if section==='series'}<div class="grid">{#each shows.filter(s=>!library||String(s.library_id)===String(library)).filter(s=>s.name.toLowerCase().includes(query.toLowerCase())) as show}<button class="show" onclick={()=>guard(()=>browseShow(show))}><span class="eyebrow">TV SERIES</span><h2>{show.name}</h2><p>{show.seasons} seasons · {show.episodes} episodes · {show.watched} watched</p></button>{/each}</div>{:else}{#if personFilter&&personPage}<section class="person-page" aria-label={'About '+personPage.name}>{#if !noPersonPageImage}<img alt="" width="96" height="96" src={'/api/v1/people/image?'+new URLSearchParams({name:personPage.name})} onerror={()=>{noPersonPageImage=true;}}/>{/if}<div><h2>{personFilter}</h2><p>{personPage.credits.length===1?'1 credit':personPage.credits.length+' credits'} you can see</p></div></section>{/if}<div class="grid">{#each items as item}<button class="card" onclick={()=>open(item)}><div class="poster" style:background-image={"linear-gradient(0deg,rgba(0,0,0,.6),transparent),url(/api/v1/items/"+item.id+"/artwork)"}><span>{libraries.some(l=>l.id===item.library_id&&l.kind==='music')?'MUSIC':isPhoto(item)?'PHOTO':libraries.some(l=>l.id===item.library_id&&l.kind==='musicvideo')?'MUSIC VIDEO':item.series?'TV':'FILM'}</span>{#if !isPhoto(item)}<b>▶</b>{/if}{#if item.watched}<span>WATCHED</span>{/if}</div><h2>{item.title}</h2>{#if personPage&&creditText(item.id)}<p class="credit">{creditText(item.id)}</p>{/if}{#if item.series}<p>{item.series} · S{item.season} E{item.episode}</p>{:else if isPhoto(item)}<p>Picture</p>{:else}<p>{item.year?item.year+' · ':''}{item.position>0?'Continue watching':'Ready to play'}</p>{/if}</button>{/each}</div>
+{:else if section==='live'}<LiveTV {api} {admin} {guard}/>{:else if section==='activity'&&admin}<ActivityView {api} {guard}/>{:else if section==='series'}<div class="grid">{#each shows.filter(s=>!library||String(s.library_id)===String(library)).filter(s=>s.name.toLowerCase().includes(query.toLowerCase())) as show}<button class="show" onclick={()=>guard(()=>browseShow(show))}><span class="eyebrow">TV SERIES</span><h2>{show.name}</h2><p>{show.seasons} seasons · {show.episodes} episodes · {show.watched} watched</p></button>{/each}</div>{:else}{#if personFilter&&personPage?.name===personFilter}<section class="person-page" aria-label={'About '+personPage.name}>{#if !noPersonPageImage}<img alt="" width="96" height="96" src={'/api/v1/people/image?'+new URLSearchParams({name:personPage.name})} onerror={()=>{noPersonPageImage=true;}}/>{/if}<div><h2>{personPage.name}</h2><p>{credits.size===1?'1 title':credits.size+' titles'} you can see{personPage.credits.length>=500?', and perhaps more':''}</p></div></section>{/if}<div class="grid">{#each items as item}<button class="card" onclick={()=>open(item)}><div class="poster" style:background-image={"linear-gradient(0deg,rgba(0,0,0,.6),transparent),url(/api/v1/items/"+item.id+"/artwork)"}><span>{libraries.some(l=>l.id===item.library_id&&l.kind==='music')?'MUSIC':isPhoto(item)?'PHOTO':libraries.some(l=>l.id===item.library_id&&l.kind==='musicvideo')?'MUSIC VIDEO':item.series?'TV':'FILM'}</span>{#if !isPhoto(item)}<b>▶</b>{/if}{#if item.watched}<span>WATCHED</span>{/if}</div><h2>{item.title}</h2>{#if credits.has(item.id)}<p class="credit">{credits.get(item.id)}</p>{/if}{#if item.series}<p>{item.series} · S{item.season} E{item.episode}</p>{:else if isPhoto(item)}<p>Picture</p>{:else}<p>{item.year?item.year+' · ':''}{item.position>0?'Continue watching':'Ready to play'}</p>{/if}</button>{/each}</div>
 {#if items.length===0}<section class="empty"><h2>{libraries.length?'No titles found.':'Bring your collection.'}</h2><p>{libraries.length?'Try another search, or scan your libraries.':'Add a media folder below, then start a scan.'}</p></section>{/if}
 <nav><button disabled={offset===0} onclick={()=>{offset=Math.max(0,offset-100);guard(load);}}>Previous</button><button disabled={items.length<100} onclick={()=>{offset+=100;guard(load);}}>Next</button></nav>{/if}
 <SessionsView {api} {guard}/>

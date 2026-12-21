@@ -1054,18 +1054,28 @@ pub(crate) fn person_name(q: &HashMap<String, String>) -> Result<String> {
 /// Most credits a person page lists.
 const PERSON_CREDITS: usize = 500;
 
-/// The SQL of a person's credits in the titles a reader may see: each
-/// title's id, the person's kind and role there, most recent title first.
-/// Parameters: the name, then admin, user id and the rating arguments.
+/// The SQL of a person's credits in the titles a reader may see, one row
+/// each: the title's row (as [`item_row`] reads it, from a file in a library
+/// the reader may see), then `credit_kind`, `credit_role` and the name as
+/// stored (`credit_name`); most recent title first, titles with no year
+/// last. Parameters: the name, admin, user id, then the rating arguments.
 fn person_credits_sql(artists: bool, limit: usize) -> String {
     let artists = if artists {
-        " UNION ALL SELECT item_id,position,'artist','',1 FROM ovl_item_artists WHERE name=?1"
+        " UNION ALL SELECT item_id,position,'artist','',name,1 FROM ovl_item_artists WHERE name=?1"
     } else {
         ""
     };
     format!(
-        "SELECT c.item_id,c.kind,c.role FROM (SELECT item_id,position,kind,role,0 g FROM ovl_item_people WHERE name=?1{artists}) c
-         JOIN items i ON i.id=c.item_id LEFT JOIN ovl_item_details d ON d.item_id=i.id
+        "SELECT i.id,
+          (SELECT f.library_id FROM media_files f WHERE f.item_id=i.id
+            AND (?2 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?3))
+            ORDER BY f.id LIMIT 1),
+          i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{RATING_COLUMN},
+          c.kind AS credit_kind,c.role AS credit_role,c.name AS credit_name
+         FROM (SELECT item_id,position,kind,role,name,0 g FROM ovl_item_people WHERE name=?1{artists}) c
+         JOIN items i ON i.id=c.item_id
+         LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?3
+         LEFT JOIN ovl_item_details d ON d.item_id=i.id
          WHERE EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=c.item_id
           AND (?2 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?3))
           AND {})
@@ -1074,34 +1084,33 @@ fn person_credits_sql(artists: bool, limit: usize) -> String {
     )
 }
 
-/// Titles, most recent first, in which a reader may see `name` credited;
-/// artists too when `artists`.
+/// Titles, most recent first, in which a reader may see `name` credited as
+/// cast or crew, each with the name as its NFO spells it.
 pub(crate) async fn person_titles(
     app: &App,
     u: User,
     name: String,
-    artists: bool,
     limit: usize,
-) -> Result<Vec<i64>> {
+) -> Result<Vec<(i64, String)>> {
     app.db
         .call(move |c| {
             let [rating, unknown, unrated, _] = u.rating_args();
-            let mut ids: Vec<i64> = Vec::new();
-            let mut s = c.prepare_cached(&person_credits_sql(artists, PERSON_CREDITS))?;
+            let mut titles: Vec<(i64, String)> = Vec::new();
+            let mut s = c.prepare_cached(&person_credits_sql(false, PERSON_CREDITS))?;
             let rows = s.query_map(
                 params![name, u.admin, u.id, rating, unknown, unrated, rating],
-                |r| r.get::<_, i64>(0),
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>("credit_name")?)),
             )?;
-            for id in rows {
-                let id = id?;
-                if !ids.contains(&id) {
-                    ids.push(id);
-                    if ids.len() >= limit {
+            for row in rows {
+                let (id, stored) = row?;
+                if !titles.iter().any(|(t, _)| *t == id) {
+                    titles.push((id, stored));
+                    if titles.len() >= limit {
                         break;
                     }
                 }
             }
-            Ok(ids)
+            Ok(titles)
         })
         .await
 }
@@ -1110,7 +1119,8 @@ pub(crate) async fn person_titles(
 /// the caller may see (library grant and parental limit), most recent title
 /// first, at most 500: each title as in the library list, with the kind and
 /// role there. 404 when the caller can see no credit, so a page tells
-/// nothing about titles the caller may not see.
+/// nothing about titles the caller may not see. One statement, so the
+/// credits and their titles agree.
 async fn person_page(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -1121,30 +1131,23 @@ async fn person_page(
         app.db
             .call(move |c| {
                 let [rating, unknown, unrated, _] = u.rating_args();
-                let credits: Vec<(i64, String, String)> = c
+                let credits: Vec<Value> = c
                     .prepare_cached(&person_credits_sql(true, PERSON_CREDITS))?
                     .query_map(
                         params![name, u.admin, u.id, rating, unknown, unrated, rating],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                        |r| {
+                            Ok(json!({
+                                "item": item_row(r)?,
+                                "kind": r.get::<_, String>("credit_kind")?,
+                                "role": r.get::<_, String>("credit_role")?,
+                            }))
+                        },
                     )?
                     .collect::<rusqlite::Result<_>>()?;
                 if credits.is_empty() {
                     return Err(Error::new(404, "person not found"));
                 }
-                // Each title's row for this reader, from a file in a library
-                // the reader may see.
-                let mut titles = c.prepare_cached(&format!(
-                    "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{RATING_COLUMN}
-                     FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?1
-                     WHERE i.id=?2 AND (?3 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?1))
-                     ORDER BY f.id LIMIT 1"
-                ))?;
-                let mut out = Vec::new();
-                for (id, kind, role) in credits {
-                    let item = titles.query_row(params![u.id, id, u.admin], item_row)?;
-                    out.push(json!({"item": item, "kind": kind, "role": role}));
-                }
-                Ok(json!({"name": name, "credits": out}))
+                Ok(json!({"name": name, "credits": credits}))
             })
             .await?,
     ))
