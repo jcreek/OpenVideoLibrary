@@ -153,7 +153,13 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                 if depth == 2
                     && matches!(
                         name.as_slice(),
-                        b"year" | b"premiered" | b"genre" | b"studio" | b"director" | b"credits"
+                        b"year"
+                            | b"premiered"
+                            | b"genre"
+                            | b"studio"
+                            | b"director"
+                            | b"credits"
+                            | b"artist"
                     )
                 {
                     field = Some((name, String::new()));
@@ -242,11 +248,11 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                         }
                         b"genre" => add_names(&mut genres, text, true),
                         b"studio" => add_names(&mut studios, text, false),
-                        b"director" | b"credits" => {
-                            let kind = if name.as_slice() == b"director" {
-                                "director"
-                            } else {
-                                "writer"
+                        b"director" | b"credits" | b"artist" => {
+                            let kind = match name.as_slice() {
+                                b"director" => "director",
+                                b"artist" => "artist",
+                                _ => "writer",
                             };
                             for person in text.split(['|', ';']).flat_map(|p| p.split(" / ")) {
                                 add_person(&mut people, kind, person, "");
@@ -469,6 +475,8 @@ pub enum Kind {
     Music,
     /// Still pictures, titled by file name.
     Photo,
+    /// Music videos: videos read like films, with their NFO's artists.
+    MusicVideo,
 }
 
 /// Whether `path`, beneath `root`, passes through a folder or file a photo
@@ -562,7 +570,7 @@ fn discover(
         let extensions: &[&str] = match kind {
             Kind::Music => &["mp3", "m4a", "flac", "ogg", "opus", "wav"],
             Kind::Photo => PHOTO_EXTENSIONS,
-            Kind::Video => VIDEO_EXTENSIONS,
+            Kind::Video | Kind::MusicVideo => VIDEO_EXTENSIONS,
         };
         if !extensions.contains(&ext.as_str()) {
             continue;
@@ -604,7 +612,9 @@ fn discover(
         }
         let nfo = p.with_extension("nfo");
         let mut overview = String::new();
-        let name_year = (kind == Kind::Video).then(|| file_year(&stem)).flatten();
+        let name_year = matches!(kind, Kind::Video | Kind::MusicVideo)
+            .then(|| file_year(&stem))
+            .flatten();
         // Pictures have no NFO: nothing is read beside them.
         let sidecar = if kind == Kind::Photo {
             Err(std::io::Error::from(std::io::ErrorKind::NotFound))
@@ -770,8 +780,17 @@ pub(crate) async fn library(
                 match &f.details {
                     Details::Set { genres, studios, people, .. } => {
                         if let Some(people) = people {
+                            // Artists are kept in their own table.
+                            let stored:Vec<String>=tx.prepare_cached("SELECT name FROM ovl_item_artists WHERE item_id=? ORDER BY position")?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                            let artists:Vec<String>=people.iter().filter(|p|p.kind=="artist").map(|p|p.name.clone()).collect();
+                            if stored!=artists {
+                                tx.execute("DELETE FROM ovl_item_artists WHERE item_id=?",[item])?;
+                                for (position,name) in artists.iter().enumerate() {
+                                    tx.execute("INSERT INTO ovl_item_artists(item_id,position,name) VALUES(?,?,?)",params![item,position as i64,name])?;
+                                }
+                            }
                             let stored:Vec<(String,String,String)>=tx.prepare_cached("SELECT kind,name,role FROM ovl_item_people WHERE item_id=? ORDER BY position")?.query_map([item],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
-                            let wanted:Vec<(String,String,String)>=people.iter().map(|p|(p.kind.to_owned(),p.name.clone(),p.role.clone())).collect();
+                            let wanted:Vec<(String,String,String)>=people.iter().filter(|p|p.kind!="artist").map(|p|(p.kind.to_owned(),p.name.clone(),p.role.clone())).collect();
                             if stored!=wanted {
                                 tx.execute("DELETE FROM ovl_item_people WHERE item_id=?",[item])?;
                                 for (position,(kind,name,role)) in wanted.iter().enumerate() {
@@ -878,7 +897,7 @@ pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, kind: K
 pub(crate) async fn libraries(app: &App) -> Result<Vec<(i64, PathBuf, Kind)>> {
     app.db
         .call(|c| {
-            let mut s = c.prepare("SELECT id,path,EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id),EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id) FROM libraries l ORDER BY id")?;
+            let mut s = c.prepare("SELECT id,path,EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id),EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id),EXISTS(SELECT 1 FROM ovl_musicvideo_libraries v WHERE v.library_id=l.id) FROM libraries l ORDER BY id")?;
             Ok(s.query_map([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
@@ -887,6 +906,8 @@ pub(crate) async fn libraries(app: &App) -> Result<Vec<(i64, PathBuf, Kind)>> {
                         Kind::Music
                     } else if r.get::<_, bool>(3)? {
                         Kind::Photo
+                    } else if r.get::<_, bool>(4)? {
+                        Kind::MusicVideo
                     } else {
                         Kind::Video
                     },

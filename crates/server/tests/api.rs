@@ -14222,3 +14222,161 @@ async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
     assert_eq!(kept(tall).len(), 1, "{:?}", kept(tall));
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn music_video_libraries_read_artists_from_their_nfo() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let dir = std::fs::canonicalize(root.path()).unwrap().join("videos");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("Song One (2001).mp4"), b"song").unwrap();
+    std::fs::write(
+        dir.join("Song One (2001).nfo"),
+        "<musicvideo><title>Song One</title><artist>Band A</artist>\
+         <artist>Band B | Guest C</artist><album>First</album>\
+         <actor><name>Dancer</name><role>Lead</role></actor>\
+         <director>Maker</director></musicvideo>",
+    )
+    .unwrap();
+    std::fs::write(dir.join("Clip Two.mkv"), b"clip").unwrap();
+    // Pictures and music are not indexed in a music video library.
+    std::fs::write(dir.join("Cover.jpg"), b"cover").unwrap();
+    std::fs::write(dir.join("Track.mp3"), b"track").unwrap();
+    let other = std::fs::canonicalize(root.path()).unwrap().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("Hidden Song.mp4"), b"hidden").unwrap();
+    std::fs::write(
+        other.join("Hidden Song.nfo"),
+        "<musicvideo><artist>Band A</artist></musicvideo>",
+    )
+    .unwrap();
+    let mut ids = Vec::new();
+    for (name, path) in [("Music videos", &dir), ("Other videos", &other)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":"musicvideo"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let (_, libraries) = request(&router, "GET", "/api/v1/libraries", Some(&admin), None).await;
+    for library in libraries.as_array().unwrap() {
+        assert_eq!(library["kind"], "musicvideo", "{library}");
+    }
+    // Older builds read the v1 row as a film library of the same videos.
+    let v1_kind = app
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT group_concat(DISTINCT kind) FROM libraries",
+                [],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(v1_kind, "movie");
+    let titles = async |token: &str, query: &str| -> Vec<String> {
+        let (status, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items{query}"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        let mut t: Vec<String> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect();
+        t.sort();
+        t
+    };
+    assert_eq!(
+        titles(&admin, "").await,
+        ["Clip Two", "Hidden Song", "Song One"]
+    );
+    let (_, items) = request(
+        &router,
+        "GET",
+        "/api/v1/items?q=Song%20One",
+        Some(&admin),
+        None,
+    )
+    .await;
+    let song = &items.as_array().unwrap()[0];
+    assert_eq!(song["year"], 2001);
+    let song = song["id"].as_i64().unwrap();
+    // Cast and crew keep their positions; the artists follow, in order.
+    let (status, people) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{song}/people"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{people}");
+    assert_eq!(
+        people,
+        json!([
+            {"kind":"actor","name":"Dancer","role":"Lead"},
+            {"kind":"director","name":"Maker","role":""},
+            {"kind":"artist","name":"Band A","role":""},
+            {"kind":"artist","name":"Band B","role":""},
+            {"kind":"artist","name":"Guest C","role":""},
+        ])
+    );
+    // An artist is a person filter, in any case, under each reader's access.
+    assert_eq!(
+        titles(&admin, "?person=band%20a").await,
+        ["Hidden Song", "Song One"]
+    );
+    assert_eq!(titles(&admin, "?person=Guest%20C").await, ["Song One"]);
+    // With a search, the filter is checked on each row instead.
+    assert_eq!(
+        titles(&admin, "?q=song&person=Guest%20C").await,
+        ["Song One"]
+    );
+    assert_eq!(
+        titles(&admin, "?q=hidden&person=Band%20A").await,
+        ["Hidden Song"]
+    );
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let viewer = account(&router, "viewer").await;
+    assert_eq!(titles(&viewer, "?person=Band%20A").await, ["Song One"]);
+    // The artists follow the NFO when it changes.
+    std::fs::write(
+        dir.join("Song One (2001).nfo"),
+        "<musicvideo><title>Song One</title><artist>Band B</artist></musicvideo>",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    let (_, people) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{song}/people"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(people, json!([{"kind":"artist","name":"Band B","role":""}]));
+    assert_eq!(titles(&admin, "?person=Band%20A").await, ["Hidden Song"]);
+    app.shutdown().await;
+}

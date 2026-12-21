@@ -201,7 +201,7 @@ async fn libraries(
     Extension(u): Extension<User>,
 ) -> Result<Json<Value>> {
     Ok(Json(app.db.call(move|c|{
-        let mut s=c.prepare("SELECT id,name,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' WHEN EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id) THEN 'photo' ELSE kind END,offline,coalesce((SELECT scheduled FROM ovl_library_settings o WHERE o.library_id=l.id),1) FROM libraries l WHERE ? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?) ORDER BY id")?;
+        let mut s=c.prepare("SELECT id,name,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' WHEN EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id) THEN 'photo' WHEN EXISTS(SELECT 1 FROM ovl_musicvideo_libraries v WHERE v.library_id=l.id) THEN 'musicvideo' ELSE kind END,offline,coalesce((SELECT scheduled FROM ovl_library_settings o WHERE o.library_id=l.id),1) FROM libraries l WHERE ? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?) ORDER BY id")?;
         let rows=s.query_map(params![u.admin,u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"offline":r.get::<_,bool>(3)?,"scheduled":r.get::<_,bool>(4)?})))?;
         Ok(Value::Array(rows.collect::<std::result::Result<Vec<_>,_>>()?))
     }).await?))
@@ -220,7 +220,9 @@ async fn add_library(
 ) -> Result<impl axum::response::IntoResponse> {
     admin(u)?;
     let b: Library = parse(&body)?;
-    if b.name.is_empty() || !["movie", "tv", "music", "photo"].contains(&b.kind.as_str()) {
+    if b.name.is_empty()
+        || !["movie", "tv", "music", "photo", "musicvideo"].contains(&b.kind.as_str())
+    {
         return Err(Error::new(400, "invalid library"));
     }
     let path = tokio::fs::canonicalize(b.path)
@@ -264,12 +266,17 @@ async fn add_library(
             }
             let music = b.kind == "music";
             let photo = b.kind == "photo";
+            let musicvideo = b.kind == "musicvideo";
             tx.execute(
                 "INSERT INTO libraries(name,path,kind) VALUES(?,?,?)",
                 params![
                     b.name,
                     path.to_string_lossy(),
-                    if music || photo { "movie" } else { &b.kind }
+                    if music || photo || musicvideo {
+                        "movie"
+                    } else {
+                        &b.kind
+                    }
                 ],
             )
             .map_err(|_| Error::new(409, "library exists"))?;
@@ -283,6 +290,12 @@ async fn add_library(
             if photo {
                 tx.execute(
                     "INSERT INTO ovl_photo_libraries(library_id) VALUES(?)",
+                    [id],
+                )?;
+            }
+            if musicvideo {
+                tx.execute(
+                    "INSERT INTO ovl_musicvideo_libraries(library_id) VALUES(?)",
                     [id],
                 )?;
             }
@@ -689,8 +702,8 @@ pub fn item_query(
     let person_few = !searching
         && match &person {
             Some(person) => few(
-                "SELECT 1 FROM ovl_item_people WHERE name=?",
-                vec![person.clone().into()],
+                "SELECT 1 FROM ovl_item_people WHERE name=? UNION ALL SELECT 1 FROM ovl_item_artists WHERE name=?",
+                vec![person.clone().into(), person.clone().into()],
             )?,
             None => false,
         };
@@ -735,7 +748,8 @@ pub fn item_query(
             discovery_args.push(studio.clone().into());
         }
         if let Some(person) = &person {
-            discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_people pp WHERE pp.name=? AND pp.item_id=b.item_id)");
+            discovery.push_str(" AND (EXISTS(SELECT 1 FROM ovl_item_people pp WHERE pp.name=? AND pp.item_id=b.item_id) OR EXISTS(SELECT 1 FROM ovl_item_artists pa WHERE pa.name=? AND pa.item_id=b.item_id))");
+            discovery_args.push(person.clone().into());
             discovery_args.push(person.clone().into());
         }
         if let Some((from, to)) = years {
@@ -830,10 +844,11 @@ pub fn item_query(
     }
     if let Some(person) = &person {
         sql.push_str(if person_few {
-            " AND i.id IN(SELECT item_id FROM ovl_item_people WHERE name=?)"
+            " AND i.id IN(SELECT item_id FROM ovl_item_people WHERE name=? UNION SELECT item_id FROM ovl_item_artists WHERE name=?)"
         } else {
-            " AND EXISTS(SELECT 1 FROM ovl_item_people pp WHERE pp.name=? AND pp.item_id=i.id)"
+            " AND (EXISTS(SELECT 1 FROM ovl_item_people pp WHERE pp.name=? AND pp.item_id=i.id) OR EXISTS(SELECT 1 FROM ovl_item_artists pa WHERE pa.name=? AND pa.item_id=i.id))"
         });
+        args.push(person.clone().into());
         args.push(person.clone().into());
     }
     if let Some((from, to)) = years {
@@ -1045,7 +1060,9 @@ async fn people(
                 }
                 let people = c
                     .prepare_cached(
-                        "SELECT kind,name,role FROM ovl_item_people WHERE item_id=? ORDER BY position",
+                        // Cast and crew in their NFO order, then the artists:
+                        // a person's position (for its image) is unchanged.
+                        "SELECT kind,name,role FROM (SELECT 0 g,position,kind,name,role FROM ovl_item_people WHERE item_id=?1 UNION ALL SELECT 1,position,'artist',name,'' FROM ovl_item_artists WHERE item_id=?1) ORDER BY g,position",
                     )?
                     .query_map([id], |r| {
                         Ok(json!({"kind": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "role": r.get::<_, String>(2)?}))

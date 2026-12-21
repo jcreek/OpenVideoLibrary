@@ -23,6 +23,8 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   file name, hidden and NAS system folders skipped, shown in the grid as
   cached 320-pixel thumbnails and whole in a web viewer; a picture never
   starts a playback session. No EXIF.
+- Music video libraries: videos played like films, with their NFO's artists
+  listed and usable as a person filter.
 - Permission checks and symlink containment on media access, artwork, subtitles,
   metadata operations, progress, list entries and playback session requests.
 - Direct/range playback, remux, single/adaptive HLS, audio selection, text subtitles,

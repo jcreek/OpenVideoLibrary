@@ -3,7 +3,7 @@ import {spawn,execFileSync,type ChildProcess} from 'node:child_process';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-let server:ChildProcess,root:string,media:string,music:string,photos:string,serverLog='';
+let server:ChildProcess,root:string,media:string,music:string,photos:string,videos:string,serverLog='';
 test.afterEach(async({},testInfo)=>{if(testInfo.status!==testInfo.expectedStatus)await testInfo.attach('server-log',{body:serverLog,contentType:'text/plain'});});
 test.beforeEach(async({browser},testInfo)=>{testInfo.annotations.push({type:'browser-version',description:browser.version()});});
 const username='browser-admin',password='browser-test-password-123';
@@ -37,6 +37,8 @@ test.beforeAll(async()=>{
  const embedded=join(music,'embedded');mkdirSync(embedded);
  execFileSync('ffmpeg',['-nostdin','-v','error','-i',join(music,'First track.mp3'),'-i',join(music,'cover.png'),
   '-map','0:a:0','-map','1:v:0','-c','copy','-disposition:v','attached_pic',join(embedded,'Second track.mp3')]);
+ videos=join(root,'videos');mkdirSync(videos);copyFileSync(join(media,'Example.S01E01.mp4'),join(videos,'Fixture Song.mp4'));
+ writeFileSync(join(videos,'Fixture Song.nfo'),'<musicvideo><title>Fixture Song</title><artist>Fixture Band</artist></musicvideo>');
  photos=join(root,'photos');mkdirSync(join(photos,'Holiday'),{recursive:true});
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=blue:size=64x48','-frames:v','1','-threads','1',join(photos,'Holiday','Fixture beach.png')]);
  writeFileSync(join(music,'First track.lrc'),'[00:00.10]Opening line\n[00:01.50]Jump here\n[00:01.50]<00:01.40>Word <00:02.40>by word\n[offset:+500]\n');
@@ -1133,6 +1135,35 @@ test('an administrator adds a photo library and views a picture without playing 
  expect(playbacks).toEqual([]);
  await page.getByRole('button',{name:'Close player',exact:true}).click();
  await expect(picture).toHaveCount(0);
+});
+
+test('a music video names its artist, who narrows the library, and plays',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)
+  expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ await page.goto('/');
+ await page.getByText('Manage libraries',{exact:true}).click();
+ await page.getByLabel('Name',{exact:true}).fill('Video fixture');
+ await page.getByLabel('Server folder').fill(videos);
+ await page.getByLabel('Media type').selectOption('musicvideo');
+ await page.getByRole('button',{name:'Add library',exact:true}).click();
+ await expect(page.getByLabel('Library',{exact:true}).locator('option').filter({hasText:'Video fixture'})).toHaveCount(1);
+ const library=(await (await page.request.get('/api/v1/libraries')).json()).find((l:{name:string})=>l.name==='Video fixture');
+ expect(library.kind).toBe('musicvideo');
+ expect((await page.request.post('/api/v1/scan',{headers})).status()).toBe(202);
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ await page.getByLabel('Library',{exact:true}).selectOption(String(library.id));
+ const card=page.locator('.card').filter({has:page.getByRole('heading',{name:'Fixture Song',exact:true})});
+ await expect(card.getByText('MUSIC VIDEO',{exact:true})).toBeVisible();
+ await card.click();
+ await expect(page.locator('video')).toHaveCount(1);
+ await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThan(0);
+ await page.getByText('Cast & crew (1)',{exact:true}).click();
+ await expect(page.getByText('Artist',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Titles with Fixture Band',exact:true}).click();
+ await expect(page.locator('.card h2')).toHaveText(['Fixture Song']);
+ await page.getByRole('button',{name:'Clear person Fixture Band',exact:true}).click();
 });
 
 test('music library tags and decoded audio queue playback',async({page,browserName})=>{

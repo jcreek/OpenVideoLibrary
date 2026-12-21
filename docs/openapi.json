@@ -1008,7 +1008,7 @@
     },
     "/api/v1/items/{id}/people": {
       "get": {
-        "summary": "List a title's cast and crew",
+        "summary": "List a title's cast and crew in NFO order, then its NFO artists",
         "description": "The people from the title's NFO, in its order: <actor> elements with their <name> and <role>, <director> and <credits> (writers), in the order they come, at most 50. Episodes do not take their series' people. 404 when the caller may not see the title (library grant and parental limit).",
         "operationId": "get__items_id_people",
         "parameters": [
@@ -4452,7 +4452,8 @@
             "enum": [
               "actor",
               "director",
-              "writer"
+              "writer",
+              "artist"
             ]
           },
           "name": {
@@ -4489,7 +4490,8 @@
               "movie",
               "tv",
               "music",
-              "photo"
+              "photo",
+              "musicvideo"
             ]
           },
           "offline": {
@@ -4588,7 +4590,8 @@
               "movie",
               "tv",
               "music",
-              "photo"
+              "photo",
+              "musicvideo"
             ]
           }
         },

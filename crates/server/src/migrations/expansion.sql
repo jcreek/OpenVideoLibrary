@@ -222,3 +222,17 @@ CREATE TABLE IF NOT EXISTS ovl_list_limited (
 CREATE TABLE IF NOT EXISTS ovl_photo_libraries (
  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE
 );
+-- Music video libraries: a v1 `libraries` row (kind 'movie': older builds
+-- index and play the same videos as films) marked here.
+CREATE TABLE IF NOT EXISTS ovl_musicvideo_libraries (
+ library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE
+);
+-- A title's artists from its NFO `<artist>`, in the NFO's order. Kept apart
+-- from `ovl_item_people`, whose kinds older databases fix by a CHECK.
+CREATE TABLE IF NOT EXISTS ovl_item_artists (
+ item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 49),
+ name TEXT NOT NULL COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 128),
+ PRIMARY KEY(item_id,position)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ovl_item_artists_name ON ovl_item_artists(name,item_id);

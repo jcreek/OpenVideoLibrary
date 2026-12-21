@@ -185,7 +185,9 @@ Audit the complete inventory against the pinned release before claiming parity.
   are titled by file name and shown in the web viewer, never played. Hidden
   files and folders are skipped. Cached 320-pixel thumbnails for the grid
   (21 December). Not done: EXIF dates and orientation, albums, slideshows
-  and RAW or HEIC formats. Books, comics and music videos remain.
+  and RAW or HEIC formats. Music video libraries (21 December): videos read
+  like films, with their NFO's `<artist>` names listed and filterable; no
+  albums or artist pages. Books and comics remain.
 - [x] Offer a film's versions and extras from its folder in movie libraries
   (20 December): `Name (Year) - Label` files are versions, files in
   Trailers/Extras/Behind The Scenes and similar subfolders are extras, each

@@ -5356,3 +5356,34 @@ Runs on dcb3a7b:
   - Both photo tests (plain, and ignored generated) passed.
   - Since 04c4515's full local run, only the early size check and an
     OpenAPI description changed.
+
+## Music video libraries (21 December)
+
+- Adds a `musicvideo` library kind: a v1 `libraries` row with kind `movie`,
+  marked in the new additive table `ovl_musicvideo_libraries`. An older
+  build indexes and plays the same videos as a film library.
+- Scans index video files with no episode parsing. They read the NFO as
+  for films, and take a "(YYYY)" year from the file name.
+- NFO `<artist>` elements (split on `|`, `;` and ` / `) are kept in the new
+  table `ovl_item_artists`, in the NFO's order. They are not added to
+  `ovl_item_people`, whose kinds older databases fix by a CHECK constraint
+  that SQLite cannot change in place.
+  - The people endpoint lists cast and crew, then the artists, as kind
+    `artist`, so each person's position (used for its image) is unchanged.
+  - The person filter matches either table, in both its forms (few matches,
+    and checked per row with a search).
+  - `<artist>` is read from any NFO, so a film's NFO artist would also be
+    listed.
+- API test `music_video_libraries_read_artists_from_their_nfo` checks:
+  - the kind and the v1 row;
+  - that only videos are indexed, with the year from the file name;
+  - people order;
+  - artist filters in any case, with and without a search;
+  - a viewer limited to one library;
+  - artists following a changed NFO.
+- Mutation check: without the artist check in the per-row filter, the test
+  fails.
+- Playwright test "a music video names its artist, who narrows the library,
+  and plays" passes in Chromium as Chrome, Firefox and WebKit, alongside
+  the photo and cast tests.
+- Not done: `<album>` is not read; no artist pages or artist images.
