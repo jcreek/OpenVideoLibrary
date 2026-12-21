@@ -5096,13 +5096,18 @@ Runs on dcb3a7b:
     test passed in every engine in the earlier full runs that day (local
     logs).
   - Fixed:
-    - The video now reserves a 16:9 box before it loads, so its height no
-      longer changes for 16:9 media. That also removes a real misclick for
-      users.
+    - The video reserves a 16:9 box until it loads
+      (`aspect-ratio: auto 16/9`), then takes the picture's own shape. 16:9
+      media no longer moves the page, which also removes a real misclick
+      for users. Other shapes still resize the box once, as before.
+    - A fixed 16:9 box (7396c08) was dropped after review: it shrank
+      portrait clips and boxed other shapes in bars.
     - The test waits for the media details and for preparation to finish
       before clicking.
   - A first version (6e95224) waited only for the media details. It passed
     15 runs (5 in each engine) of that version. The failure was rare, so
     those runs do not prove either version fixes it.
 - Playwright on 6e95224 (the first version of the wait): 128 passed,
+  1 skipped.
+- Playwright on 7396c08 (fixed 16:9 box, both waits): 128 passed,
   1 skipped.
