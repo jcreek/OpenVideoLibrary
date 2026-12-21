@@ -453,10 +453,13 @@ async fn interval_scans_skip_unscheduled_libraries_unless_owed_a_scan() {
         indexed(&app, &a.join("Zeta.mkv")).await
     })
     .await;
-    assert!(
-        app.scan_owed.lock().unwrap().contains(&b_id),
-        "a failed scan dropped the mark"
-    );
+    // A scan lifts B's mark while it scans B, and puts it back if that
+    // fails; scans run every second, so look between them. With watching
+    // off nothing else marks B, so a dropped mark never comes back.
+    wait_for("the mark kept after a failed scan", async || {
+        app.scans.available_permits() == 1 && app.scan_owed.lock().unwrap().contains(&b_id)
+    })
+    .await;
     assert!(
         indexed(&app, &b.join("Beta.mkv")).await,
         "records were removed"

@@ -4904,3 +4904,28 @@ Recorded, not fixed:
   measured.
 - The scanner walks `.actors` folders: each image costs one visit of the
   scan budget, but none is indexed.
+
+Follow-up review of the fixes: no blocking or important findings. Two
+cosmetic points are recorded, not fixed:
+- The new response codes are not in numeric order in the OpenAPI file.
+- 400 is documented as a JSON `Error`, but axum's rejection of a
+  non-integer path segment is plain text. The artwork and artist image
+  paths make the same claim; that is an existing inaccuracy.
+
+Runs on 72755c7:
+- Local: the workspace, Python (40), ignored generated-media (26 passed,
+  OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
+  Playwright: 125 passed, 1 skipped.
+- N100: 7 of 8 checks passed. Integration failed (exit 101) in the watch
+  test `interval_scans_skip_unscheduled_libraries_unless_owed_a_scan`, at
+  "a failed scan dropped the mark".
+  - This was a race in the test, not in the server. The interval loop
+    scans every second, and a scan lifts a library's mark while it scans
+    that library, putting it back if the scan fails. The test looked
+    during that window, which the slower host hit.
+  - The same test had passed on the N100 for bc0f075.
+  - The test now waits for a moment with no scan running and the mark
+    present. A dropped mark would never come back, so the test still
+    fails if a failed scan loses the mark. It passed 5 runs in a row
+    locally.
+  - The N100 rerun is below.
