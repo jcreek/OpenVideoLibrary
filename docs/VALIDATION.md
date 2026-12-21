@@ -4803,3 +4803,15 @@ Evidence for 66ff20a, before these follow-up fixes:
   OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
   Playwright: 125 passed, 1 skipped.
 - N100: all 8 checks passed (`docs/validation-n100-schedules.json`).
+
+Second follow-up review (75ca082): no blocking findings.
+- A failed scan of any scope already keeps an owed library's mark. The
+  code comment now says so.
+- Fixed an existing bug the review found: a scan stopped by shutdown marked
+  its library offline until the next scan. A cancelled scan now leaves the
+  stored state alone. The unit test
+  `a_scan_stopped_by_shutdown_leaves_the_library_online` fails without the
+  fix, and checks that a root that is really gone is still recorded as
+  offline.
+- Minor: a doubled doc comment was removed, and the watcher's own full
+  reconcile is noted as not clearing a mark (at worst one extra scan).

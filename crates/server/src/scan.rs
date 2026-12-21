@@ -792,14 +792,19 @@ pub(crate) async fn library(
     }
     Ok(())
 }
-/// Scans all of one library and records whether it was reachable.
 /// Scans a whole library and records whether it was reachable. Returns
 /// whether the scan completed.
 pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) -> bool {
     let result = library(app, id, root, None, music, &mut Budget::new()).await;
     let offline = result.is_err();
+    // A scan stopped by shutdown says nothing about the root: keep the
+    // stored state rather than showing the library offline.
+    let cancelled = matches!(&result, Err(e) if e.0.as_u16() == 499);
     if let Err(e) = result {
         tracing::warn!(library=id,error=%e,"scan incomplete; records preserved");
+    }
+    if cancelled {
+        return false;
     }
     let _ = app
         .db
@@ -905,8 +910,8 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
                 if wanted {
                     app.scan_owed.lock().unwrap().remove(&id);
                     scanned += 1;
-                    // A scan that did not finish still owes the work it
-                    // took on, and an unscheduled library keeps its mark.
+                    // A scan that did not finish, of any scope, still owes
+                    // the work: the library keeps its mark.
                     if !full_library(&app, id, root, music).await && owed {
                         app.scan_owed.lock().unwrap().insert(id);
                     }
@@ -932,6 +937,64 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{Details, NfoRating, file_year, nfo_details, nfo_rating};
+
+    #[tokio::test]
+    async fn a_scan_stopped_by_shutdown_leaves_the_library_online() {
+        let root = tempfile::TempDir::new().unwrap();
+        let media = std::fs::canonicalize(root.path()).unwrap().join("media");
+        std::fs::create_dir_all(&media).unwrap();
+        std::fs::write(media.join("Alpha.mkv"), b"film").unwrap();
+        let app = crate::App::open(crate::Config {
+            data: root.path().join("data"),
+            listen: "127.0.0.1:0".into(),
+            web: root.path().join("web"),
+            secure_cookies: false,
+            max_streams: 2,
+            transcode_bytes: 16 << 20,
+            min_free_bytes: 1 << 20,
+            scan_interval: std::time::Duration::from_secs(3600),
+            stream_idle: std::time::Duration::from_secs(5),
+            watch: None,
+            recordings: None,
+            max_recordings: 2,
+            recording_keep: None,
+        })
+        .unwrap();
+        let path = media.to_string_lossy().into_owned();
+        let id = app
+            .db
+            .call(move |c| {
+                c.execute(
+                    "INSERT INTO libraries(name,path,kind,offline) VALUES('A',?,'movie',0)",
+                    [path],
+                )?;
+                Ok(c.last_insert_rowid())
+            })
+            .await
+            .unwrap();
+        let offline = async || {
+            app.db
+                .call(move |c| {
+                    Ok(
+                        c.query_row("SELECT offline FROM libraries WHERE id=?", [id], |r| {
+                            r.get::<_, bool>(0)
+                        })?,
+                    )
+                })
+                .await
+                .unwrap()
+        };
+        app.cancel.cancel();
+        assert!(!super::full_library(&app, id, media.clone(), false).await);
+        assert!(
+            !offline().await,
+            "a cancelled scan marked the library offline"
+        );
+        // A root that is really gone is still recorded as offline.
+        std::fs::remove_dir_all(&media).unwrap();
+        assert!(!super::full_library(&app, id, media, false).await);
+        assert!(offline().await);
+    }
 
     #[test]
     fn nfo_cast_and_crew_keep_order_and_are_bounded() {

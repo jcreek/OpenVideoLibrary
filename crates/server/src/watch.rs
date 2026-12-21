@@ -410,6 +410,8 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
     for (id, root, music, change) in due {
         let started = Instant::now();
         if change.full {
+            // This does not clear an owed mark: at worst one extra
+            // scheduled scan of the library.
             scan::full_library(&app, id, root, music).await;
         } else {
             let mut budget = scan::Budget::new();
