@@ -4980,7 +4980,8 @@ names to readers, so this is a small widening, but it is one.
 The web list panel has a "Share only with" field (names separated by
 commas) for the owner's lists. It shows who the list is shared with.
 Clearing the field shares the list with every account. Account names that
-contain a comma cannot be entered there; the API accepts them.
+contain a comma, or start or end with a space (the field trims each name),
+cannot be entered there; the API accepts them.
 
 Not done: sharing with groups.
 
