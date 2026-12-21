@@ -1095,18 +1095,15 @@ async fn photo_thumbnail(app: &Arc<App>, id: i64, path: PathBuf) -> Result<Respo
         .map(str::to_owned)
         .collect();
     args.extend(confined_input(format));
-    args.extend(
-        [
-            "-f".to_owned(),
-            format.to_owned(),
-            "-threads".to_owned(),
-            "1".to_owned(),
-            "-max_pixels".to_owned(),
-            THUMBNAIL_PIXELS.to_string(),
-            "-i".to_owned(),
-        ]
-        .into_iter(),
-    );
+    args.extend([
+        "-f".to_owned(),
+        format.to_owned(),
+        "-threads".to_owned(),
+        "1".to_owned(),
+        "-max_pixels".to_owned(),
+        THUMBNAIL_PIXELS.to_string(),
+        "-i".to_owned(),
+    ]);
     args.push(inherited(0));
     let scale = format!(
         "scale=w='min({THUMBNAIL_SIZE},iw)':h='min({THUMBNAIL_SIZE},ih)':force_original_aspect_ratio=decrease"
