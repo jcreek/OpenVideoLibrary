@@ -14588,3 +14588,295 @@ async fn person_pages_list_visible_credits_and_an_image() {
     assert_eq!(image(&admin, "").await.0, 400);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn lists_can_be_shared_with_groups_kept_by_administrators() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("films");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("Alpha.mkv"), b"film").unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Films","Path":media,"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let films = v["id"].as_i64().unwrap();
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let alpha = items[0]["id"].as_i64().unwrap();
+    let mut tokens = Vec::new();
+    for name in ["owner", "friend", "other"] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            "/api/v1/users",
+            Some(&admin),
+            Some(json!({"Name":name,"Password":"test-password-123","Libraries":[films]})),
+        )
+        .await;
+        assert_eq!(status, 201);
+        tokens.push(account(&router, name).await);
+    }
+    let (owner, friend, other) = (&tokens[0], &tokens[1], &tokens[2]);
+    let call = async |method: &str, path: &str, token: &str, body: Option<Value>| {
+        request(&router, method, path, Some(token), body).await
+    };
+    // Only administrators keep groups.
+    let family = json!({"Name":"Family","Members":["owner","friend"]});
+    assert_eq!(
+        call("POST", "/api/v1/groups", owner, Some(family.clone()))
+            .await
+            .0,
+        403
+    );
+    for bad in [
+        json!({"Name":"","Members":[]}),
+        json!({"Name":" Family","Members":[]}),
+        json!({"Name":"x".repeat(65),"Members":[]}),
+        json!({"Name":"Family","Members":["nobody"]}),
+        json!({"Name":"Family","Members":["friend","friend"]}),
+        json!({"Name":"Family","Members":[],"Extra":1}),
+    ] {
+        assert_eq!(
+            call("POST", "/api/v1/groups", &admin, Some(bad.clone()))
+                .await
+                .0,
+            400,
+            "{bad}"
+        );
+    }
+    let (status, v) = call("POST", "/api/v1/groups", &admin, Some(family)).await;
+    assert_eq!(status, 201, "{v}");
+    let group = v["id"].as_i64().unwrap();
+    assert_eq!(
+        call(
+            "POST",
+            "/api/v1/groups",
+            &admin,
+            Some(json!({"Name":"FAMILY","Members":[]}))
+        )
+        .await
+        .0,
+        409
+    );
+    let (status, v) = call(
+        "POST",
+        "/api/v1/groups",
+        &admin,
+        Some(json!({"Name":"Others","Members":["other"]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    // Administrators see every group and its members; others only the
+    // names of the groups they are in.
+    let (_, v) = call("GET", "/api/v1/groups", &admin, None).await;
+    assert_eq!(v[0]["name"], "Family");
+    assert_eq!(v[0]["members"], json!(["friend", "owner"]));
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    let (_, v) = call("GET", "/api/v1/groups", friend, None).await;
+    assert_eq!(v, json!([{"id":group,"name":"Family","members":[]}]));
+    // Shared with the group: its members read it, nobody else does.
+    let (status, v) = call("POST", "/api/v1/lists", owner, Some(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Shared":true,"SharedWithGroups":["family"]}))).await;
+    assert_eq!(status, 201, "{v}");
+    let list = v["id"].as_i64().unwrap();
+    let names = async |token: &str| -> Vec<String> {
+        let (_, v) = request(&router, "GET", "/api/v1/lists", Some(token), None).await;
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let open = async |token: &str| {
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/lists/{list}"),
+            Some(token),
+            None,
+        )
+        .await
+    };
+    assert_eq!(names(friend).await, ["Picks"]);
+    assert!(names(other).await.is_empty());
+    assert!(names(&admin).await.is_empty());
+    assert_eq!(open(other).await.0, 404);
+    let (status, v) = open(friend).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["shared_with_groups"], json!([]));
+    assert_eq!(v["entries"].as_array().unwrap().len(), 1);
+    let (_, v) = open(owner).await;
+    assert_eq!(
+        (
+            v["shared"].clone(),
+            v["shared_with"].clone(),
+            v["shared_with_groups"].clone()
+        ),
+        (json!(true), json!([]), json!(["Family"]))
+    );
+    // An older build sees no share-with-everyone row, so keeps it private.
+    let everyone = async || -> i64 {
+        app.db
+            .call(move |c| {
+                Ok(c.query_row(
+                    "SELECT count(*) FROM ovl_list_shares WHERE list_id=?",
+                    [list],
+                    |r| r.get(0),
+                )?)
+            })
+            .await
+            .unwrap()
+    };
+    assert_eq!(everyone().await, 0);
+    let save = async |token: &str, body: Value| {
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/lists/{list}"),
+            Some(token),
+            Some(body),
+        )
+        .await
+    };
+    // A save that names nobody keeps the groups.
+    assert_eq!(
+        save(
+            owner,
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":1,"Shared":true})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    // An account names only groups it is in, and a group it is not in
+    // answers as an unknown one.
+    for body in [
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Others"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Nobody"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":false,"SharedWithGroups":["Family"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Family","Family"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":vec!["x"; 21]}),
+    ] {
+        let (status, v) = save(owner, body.clone()).await;
+        assert_eq!(status, 400, "{body}");
+        assert_ne!(v["error"], "group not found", "{body}");
+    }
+    assert_eq!(open(owner).await.1["shared_with_groups"], json!(["Family"]));
+    // Accounts and groups together: either reads it.
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":["other"],"SharedWithGroups":["Family"]})).await.0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    assert_eq!(names(other).await, ["Picks"]);
+    // Naming only accounts replaces the groups too.
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":3,"Shared":true,"SharedWith":["other"]})).await.0,
+        200
+    );
+    assert!(names(friend).await.is_empty());
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":4,"Shared":true,"SharedWith":[],"SharedWithGroups":["Family"]})).await.0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    assert!(names(other).await.is_empty());
+    // Leaving the group ends access at once.
+    assert_eq!(
+        call(
+            "PUT",
+            &format!("/api/v1/groups/{group}"),
+            &admin,
+            Some(json!({"Name":"Family","Members":["owner"]}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(names(friend).await.is_empty());
+    assert_eq!(open(friend).await.0, 404);
+    assert!(
+        call("GET", "/api/v1/groups", friend, None)
+            .await
+            .1
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    // Joining again restores it.
+    assert_eq!(
+        call(
+            "PUT",
+            &format!("/api/v1/groups/{group}"),
+            &admin,
+            Some(json!({"Name":"Family","Members":["owner","friend"]}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    // Renaming to a name in use is refused; unknown groups are 404.
+    assert_eq!(
+        call(
+            "PUT",
+            &format!("/api/v1/groups/{group}"),
+            &admin,
+            Some(json!({"Name":"others","Members":[]}))
+        )
+        .await
+        .0,
+        409
+    );
+    assert_eq!(
+        call(
+            "PUT",
+            "/api/v1/groups/99999",
+            &admin,
+            Some(json!({"Name":"New","Members":[]}))
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        call("DELETE", &format!("/api/v1/groups/{group}"), owner, None)
+            .await
+            .0,
+        403
+    );
+    // A removed group's list stays limited: nobody else may read it, and a
+    // save that names nobody does not open it to every account.
+    assert_eq!(
+        call("DELETE", &format!("/api/v1/groups/{group}"), &admin, None)
+            .await
+            .0,
+        200
+    );
+    assert_eq!(
+        call("DELETE", &format!("/api/v1/groups/{group}"), &admin, None)
+            .await
+            .0,
+        404
+    );
+    assert!(names(friend).await.is_empty());
+    assert_eq!(
+        save(
+            owner,
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":5,"Shared":true})
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(names(friend).await.is_empty());
+    assert!(names(other).await.is_empty());
+    assert_eq!(everyone().await, 0);
+    app.shutdown().await;
+}

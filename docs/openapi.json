@@ -2244,6 +2244,230 @@
         }
       }
     },
+    "/api/v1/groups": {
+      "get": {
+        "summary": "List account groups",
+        "description": "For an administrator, every group with its members' account names. For anyone else, the groups they belong to, with members always empty.",
+        "operationId": "get__groups",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Group"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          }
+        }
+      },
+      "post": {
+        "summary": "Add an account group (administrators)",
+        "description": "At most 100 groups. Names are unique ignoring ASCII case.",
+        "operationId": "post__groups",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteGroup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "id"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name, or an unknown or repeated member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "409": {
+            "description": "Name in use, or 100 groups already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/{id}": {
+      "put": {
+        "summary": "Rename an account group and replace its members (administrators)",
+        "description": "Membership is read whenever a list is read, so a removed member loses the group's lists at once.",
+        "operationId": "put__groups_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WriteGroup"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name, or an unknown or repeated member",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Name in use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove an account group (administrators)",
+        "description": "Lists shared with it stay limited to their other readers, if any, and are not opened to every account.",
+        "operationId": "delete__groups_id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No such group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/lists": {
       "get": {
         "summary": "List personal collections, playlists and queues",
@@ -5931,6 +6155,58 @@
         ],
         "additionalProperties": false
       },
+      "Group": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "members"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
+          },
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Member account names, by name; empty for anyone but an administrator."
+          }
+        }
+      },
+      "WriteGroup": {
+        "type": "object",
+        "required": [
+          "Name",
+          "Members"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "Name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "No surrounding spaces or control characters."
+          },
+          "Members": {
+            "type": "array",
+            "maxItems": 500,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Account names; every one must exist."
+          }
+        }
+      },
       "MediaListSummary": {
         "type": "object",
         "properties": {
@@ -5962,6 +6238,13 @@
             "type": "boolean",
             "description": "Readable by every account, or by the accounts in shared_with only; each under its own access."
           },
+          "shared_with_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For the owner: the group names a shared list is limited to, as well as shared_with's accounts. Always empty for other readers."
+          },
           "shared_with": {
             "type": "array",
             "items": {
@@ -5988,7 +6271,8 @@
           "shared",
           "smart",
           "owner",
-          "shared_with"
+          "shared_with",
+"shared_with_groups"
         ],
         "additionalProperties": false
       },
@@ -6034,6 +6318,13 @@
           "shared": {
             "type": "boolean",
             "description": "Readable by every account, or by the accounts in shared_with only; each under its own access."
+          },
+          "shared_with_groups": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For the owner: the group names a shared list is limited to, as well as shared_with's accounts. Always empty for other readers."
           },
           "shared_with": {
             "type": "array",
@@ -6141,7 +6432,8 @@
           "smart",
           "rule",
           "owner",
-          "shared_with"
+          "shared_with",
+"shared_with_groups"
         ],
         "additionalProperties": false
       },
@@ -6195,6 +6487,17 @@
           "Shared": {
             "type": "boolean",
             "description": "Readable by every account, each under its own access, or with SharedWith by the accounts named there only. Not for queues. A write replaces the list, so leaving this out stops sharing."
+          },
+          "SharedWithGroups": {
+            "type": "array",
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "description": "Group names to limit a shared list to, as well as SharedWith's accounts; with both empty a shared list is shared with every account. Needs Shared. Giving either replaces both; leaving both out keeps who the list is shared with. Anyone but an administrator names only groups they belong to; any other name is refused (400) like an unknown one."
           },
           "SharedWith": {
             "type": "array",

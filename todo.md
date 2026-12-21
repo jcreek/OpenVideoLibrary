@@ -223,7 +223,7 @@ Audit the complete inventory against the pinned release before claiming parity.
   read-only with every account and smart collections from library filters,
   each run under the reader's access (API and browser tests; see
   VALIDATION). Sharing with chosen accounts done (21 December); sharing with
-  groups is not implemented.
+  account groups, which administrators keep, done (21 December).
 - [x] Administrator Activity view: server sessions with a stop action, plays
   including direct play,
   playback history with bounded retention, per-account totals and the state

@@ -27,6 +27,8 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   listed and usable as a person filter.
 - Person pages: narrowing the library to a person shows their image and
   their part in each title, from the credits the reader may see.
+- Account groups: administrators keep named groups of accounts, and a list
+  can be shared with groups as well as with chosen accounts.
 - Permission checks and symlink containment on media access, artwork, subtitles,
   metadata operations, progress, list entries and playback session requests.
 - Direct/range playback, remux, single/adaptive HLS, audio selection, text subtitles,

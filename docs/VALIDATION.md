@@ -5548,3 +5548,58 @@ Runs on dcb3a7b:
   - Playwright: 137 passed, 1 skipped.
 - The N100 passed 8/8 on 98aafa7 (environment, driver override, format,
   clippy, integration, software media, physical SDR and HDR).
+
+## Account groups and list sharing with groups (21 December)
+
+- New tables, added on every start with `user_version` left at 2:
+  - `ovl_groups`: names unique ignoring ASCII case, 1 to 64 characters;
+  - `ovl_group_members`;
+  - `ovl_list_groups`.
+- A list shared only with groups has its `ovl_list_limited` row and no
+  `ovl_list_shares` row, so an older build keeps it private.
+- Endpoints:
+  - `GET /groups`: an administrator sees every group and its members;
+    anyone else sees only the names of the groups they are in.
+  - `POST /groups`, `PUT /groups/{id}` and `DELETE /groups/{id}`:
+    administrators only.
+  - Limits: 100 groups and 500 members each. Unknown or repeated members
+    are refused (400), and a name in use answers 409.
+- Lists take `SharedWithGroups`, up to 20 names.
+  - Either `SharedWith` or `SharedWithGroups` given replaces both; both
+    left out keep who the list is shared with.
+  - Anyone but an administrator names only groups they belong to. Others
+    are refused like unknown ones.
+  - Membership is read on every list read, so leaving a group ends access
+    at once.
+  - A removed group's lists stay limited to their other readers, and a
+    later save that names nobody does not open them to every account.
+  - Owners see `shared_with_groups`; other readers see it empty.
+- API test `lists_can_be_shared_with_groups_kept_by_administrators` checks:
+  - administrator-only writes, and every refusal (400s, 409s, 404s);
+  - what each account sees from `GET /groups`;
+  - members reading the list, and the administrator and non-members not
+    reading it;
+  - no share-with-everyone row;
+  - saves that keep or replace who the list is shared with;
+  - a group the owner is not in refused like an unknown one;
+  - accounts and groups together;
+  - leaving and rejoining;
+  - removal keeping the list limited.
+- Mutation checks: letting any account name any group, and dropping the
+  group clause from list reads, each make the test fail.
+- Playwright `a list shared with a group is read by its members only, while
+  they are in it` checks, through the page:
+  - an administrator creates a group;
+  - the list is shared with it;
+  - the setting is kept after a reload;
+  - a member is swapped out and loses the list, the new member gains it;
+  - the group is removed.
+  - It passes in Chromium as Chrome, Firefox and WebKit, as does the
+    chosen-accounts test.
+- Not done:
+  - groups for library access;
+  - a picker listing account names for non-administrators;
+  - nested groups.
+- Account names stay visible to administrators only. A group member sees
+  the group's name, not its other members. Item 5 of OWNER-ACTIONS (account
+  name disclosure) still stands for sharing by account name.

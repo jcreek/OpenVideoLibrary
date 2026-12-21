@@ -2120,6 +2120,62 @@ test('a list shared with one account is hidden from the others',async({page,brow
  }finally{await page.request.delete('/api/v1/lists/'+id,{headers});}
 });
 
+test('a list shared with a group is read by its members only, while they are in it',async({page,browser})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const secret='share-test-password-123';
+ for(const name of ['share-friend','share-other']){
+  const exists=(await (await page.request.get('/api/v1/users')).json()).some((u:{name:string})=>u.name===name);
+  if(!exists)expect((await page.request.post('/api/v1/users',{headers,data:{Name:name,Password:secret,Libraries:[]}})).status()).toBe(201);
+ }
+ const stamp=Date.now(),group='Friends '+stamp,listName='Grouped '+stamp;
+ const created=await page.request.post('/api/v1/lists',{headers,data:{Kind:'playlist',Name:listName,ItemIDs:[]}});
+ expect(created.status()).toBe(201);const id=(await created.json()).id;
+ const visibleTo=async(name:string)=>{
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:18096'});
+  try{
+   expect((await context.request.post('/api/v1/login',{headers,data:{Name:name,Password:secret}})).status()).toBe(200);
+   return ((await (await context.request.get('/api/v1/lists')).json()) as {name:string}[]).some(l=>l.name===listName);
+  }finally{await context.close();}
+ };
+ try{
+  // An administrator makes the group from the account settings.
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByText('Account groups',{exact:true}).click();
+  await page.getByLabel('Group name',{exact:true}).fill(group);
+  await page.getByLabel('Members',{exact:true}).fill('share-friend');
+  await page.getByRole('button',{name:'Create group',exact:true}).click();
+  await expect(page.getByLabel(group+' members',{exact:true})).toHaveValue('share-friend');
+  // The list is shared with it.
+  await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
+  await page.getByRole('button',{name:listName+' · playlist',exact:true}).click();
+  await page.getByLabel('Groups',{exact:true}).fill(group);
+  await page.getByRole('button',{name:'Save sharing',exact:true}).click();
+  await expect(page.locator('.hint').filter({hasText:'Shared with group '+group+' only.'})).toBeVisible();
+  expect(await visibleTo('share-friend')).toBe(true);
+  expect(await visibleTo('share-other')).toBe(false);
+  await page.reload();await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
+  await page.getByRole('button',{name:listName+' · playlist · shared',exact:true}).click();
+  await expect(page.getByLabel('Groups',{exact:true})).toHaveValue(group);
+  // Out of the group, out of the list.
+  await page.getByText('Account groups',{exact:true}).click();
+  await page.getByLabel(group+' members',{exact:true}).fill('share-other');
+  await page.getByRole('button',{name:'Save '+group,exact:true}).click();
+  await expect(page.getByText('Group '+group+' saved.',{exact:true})).toBeVisible();
+  expect(await visibleTo('share-friend')).toBe(false);
+  expect(await visibleTo('share-other')).toBe(true);
+  // Removed, the group shares nothing, and the list is not opened to all.
+  await page.getByRole('button',{name:'Remove '+group,exact:true}).click();
+  await expect(page.getByLabel(group+' members',{exact:true})).toHaveCount(0);
+  expect(await visibleTo('share-other')).toBe(false);
+  expect(await visibleTo('share-friend')).toBe(false);
+ }finally{
+  await page.request.delete('/api/v1/lists/'+id,{headers});
+  for(const g of (await (await page.request.get('/api/v1/groups')).json()) as {id:number,name:string}[])if(g.name===group)await page.request.delete('/api/v1/groups/'+g.id,{headers});
+ }
+});
+
 test('an administrator sees what is playing and stops it from Activity',async({page})=>{
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);

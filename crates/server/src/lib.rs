@@ -5,6 +5,7 @@ pub mod db;
 pub mod dvr;
 pub mod error;
 mod fmp4;
+pub mod groups;
 pub mod hardware;
 pub mod lists;
 pub mod livetv;

@@ -120,6 +120,14 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/playback/{session}/{file}", get(playback::segment))
         .route("/playback/{session}", axum::routing::delete(playback::stop))
         .route("/capabilities", get(media::capabilities))
+        .route(
+            "/groups",
+            get(crate::groups::all).post(crate::groups::create),
+        )
+        .route(
+            "/groups/{id}",
+            put(crate::groups::update).delete(crate::groups::remove),
+        )
         .route("/lists", get(lists::all).post(lists::create))
         .route("/lists/{id}/cursor", put(lists::cursor))
         .route(
