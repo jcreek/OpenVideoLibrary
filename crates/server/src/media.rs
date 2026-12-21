@@ -1487,8 +1487,11 @@ static PERSON_PAGE_SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::co
 /// `GET /people/image?name=`: a person's local image, from the first of
 /// their titles (cast or crew, most recent first) the caller may see that
 /// has one in its `.actors` folders, under the name as that title's NFO
-/// spells it. At most [`PERSON_PAGE_TITLES`] titles are tried, within
-/// [`OPEN_TIMEOUT`] in all.
+/// spells it. At most [`PERSON_PAGE_TITLES`] titles are tried; the answer
+/// comes within [`OPEN_TIMEOUT`] of a search slot (504 after that). The
+/// search runs as a tracked task that keeps its slot until its file checks
+/// end, so a hung disk holds at most [`PERSON_PAGE_SEARCHES`] of them,
+/// however often a client retries.
 pub async fn person_page_image(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -1496,12 +1499,15 @@ pub async fn person_page_image(
     req: Request,
 ) -> Result<Response> {
     let name = crate::api::person_name(&q)?;
-    let _search = tokio::time::timeout(OPEN_TIMEOUT, PERSON_PAGE_SEARCHES.acquire())
+    let slot = tokio::time::timeout(OPEN_TIMEOUT, PERSON_PAGE_SEARCHES.acquire())
         .await
         .map_err(|_| Error::new(503, "person image searches busy"))?
         .map_err(|_| Error::new(500, "person image worker failed"))?;
     let titles = crate::api::person_titles(&app, u, name, PERSON_PAGE_TITLES).await?;
-    let search = async {
+    let search_app = app.clone();
+    let search = app.tasks.spawn(async move {
+        let _slot = slot;
+        let app = search_app;
         for (id, stored) in titles {
             let Ok((path, root, _, _)) = resolve_item_root(&app, u, id, false).await else {
                 continue;
@@ -1511,10 +1517,11 @@ pub async fn person_page_image(
             }
         }
         Ok::<_, Error>(None)
-    };
+    });
     let found = tokio::time::timeout(OPEN_TIMEOUT, search)
         .await
-        .map_err(|_| Error::new(504, "person image lookup timed out"))??;
+        .map_err(|_| Error::new(504, "person image lookup timed out"))?
+        .map_err(|_| Error::new(500, "person image worker failed"))??;
     match found {
         Some(real) => serve_artwork(&app, real, req).await,
         None => Err(Error::new(404, "no person image")),

@@ -5442,8 +5442,13 @@ Runs on dcb3a7b:
   - The lookup is the one the title image endpoint uses, now shared as
     `find_person_image`.
   - The file is named as each title's NFO spells the name.
-  - The search takes at most 5 seconds in all (504 after that), and two run
-    at once (503 when busy), apart from title image lookups.
+  - Two searches run at once, apart from title image lookups. A request
+    waits up to 5 s for a slot (503), and the search then answers within
+    5 s (504), so about 10 s plus the credits query at worst.
+  - A search runs as a tracked task that keeps its slot until its file
+    checks end. A hung disk therefore holds at most two blocking file
+    checks for person pages, however often a client retries. Shutdown
+    waits for these tasks.
 - Web: narrowing the library to a person (the existing "Titles with" button)
   shows a person section above the cards: the image, the number of titles
   the reader can see, and the person's part on each card. It is cleared
@@ -5505,3 +5510,19 @@ Runs on dcb3a7b:
   - ignored generated-media (27);
   - web check and build;
   - Playwright: 137 passed, 1 skipped.
+- Follow-up review of 98aafa7: no blocking findings.
+  - IMPORTANT, fixed: when the 5 s deadline fired, the dropped search
+    released its slot while its file checks kept running untracked. A
+    client retrying against a hung mount could pile up blocking threads.
+    The search now runs as a tracked task holding its slot. This is not
+    tested: it needs a hung mount.
+  - MINOR, fixed: the documented worst case is now about 10 s, counting
+    the wait for a slot. The web compares names without surrounding spaces,
+    as the server trims them.
+  - MINOR, recorded: a slow early title can use the whole 5 s and give 504
+    even though a later title has an image. The web then shows no image.
+  - No test covers the deadline or the 503.
+- On 98aafa7, these local checks passed: fmt, clippy, workspace tests, web
+  check and build, and Playwright (137 passed, 1 skipped). Python and the
+  ignored suites were not rerun; they last passed on 0b53647, and this fix
+  changes neither.
