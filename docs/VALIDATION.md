@@ -5672,3 +5672,48 @@ Runs on dcb3a7b:
   - web check and build;
   - Playwright: 140 passed, 1 skipped.
 - On a696903 (person pages, final), the N100 passed 8/8.
+
+## Photo EXIF: year taken and orientation (21 December)
+
+- Year taken:
+  - A photo scan reads the first 128 KiB of each new or changed JPEG,
+    opened without following symlinks, and takes the year from its EXIF
+    `DateTimeOriginal`, else `DateTimeDigitized`, else `DateTime`.
+  - The year is kept as the title's year, so the year filter and item rows
+    show it. File names' "(YYYY)" are not read for pictures.
+  - `ovl_photo_exif` records the file version (mtime and size) read, so
+    an unchanged picture is never read again. An unreadable one is not
+    retried until it changes.
+- Bounds:
+  - 4,096 reads per scan, within the existing 60 s metadata deadline;
+  - each read is a tracked blocking task with a 5 s limit;
+  - a read that times out stops EXIF reads for the rest of that scan, so a
+    hung disk holds at most one blocked read per scan.
+  - Pictures left unread are read by a later scan.
+- Parser (`exif.rs`): every offset is checked against the bytes read, at
+  most 512 entries per directory, years 1800 to 2200 only. Unit tests:
+  - both byte orders;
+  - the order of preference;
+  - unset, out-of-range and malformed dates;
+  - every truncation and every single-byte change of a sample block (no
+    panic).
+- API test `photos_take_their_year_from_exif_once_per_version` checks:
+  - years for an EXIF JPEG, a plain one, a broken block and a PNG named
+    "(1999)";
+  - the year filter;
+  - a changed picture re-read;
+  - an unchanged one (same size and modification time, new bytes) not
+    re-read;
+  - re-read once touched.
+  - Mutation: reading every scan fails the test.
+- Orientation: FFmpeg 6.0 here already turns a JPEG by its EXIF
+  orientation when decoding through `jpeg_pipe`, so thumbnails needed no
+  change. Browsers apply it to the full picture by default
+  (`image-orientation: from-image`).
+  - The ignored generated-media thumbnail test now includes a 1200x800
+    JPEG marked orientation 6, and expects a 213x320 thumbnail. It passes
+    locally. The N100's FFmpeg build is checked by its run.
+- Not measured: the time EXIF reads add to a first scan of a large photo
+  library on a NAS.
+- Not done: full taken dates and sorting by them; EXIF from PNG, WebP or
+  HEIC.

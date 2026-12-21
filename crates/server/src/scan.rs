@@ -452,6 +452,8 @@ pub(crate) struct Budget {
     deadline: Instant,
     /// Music tag probes still allowed.
     probes: usize,
+    /// Picture EXIF reads still allowed.
+    exif_reads: usize,
     /// When music tag probing must stop.
     metadata_deadline: Instant,
 }
@@ -466,6 +468,7 @@ impl Budget {
             visits: 1_000_000,
             deadline: now + Duration::from_secs(1800),
             probes: 256,
+            exif_reads: 4096,
             metadata_deadline: now + Duration::from_secs(60),
         }
     }
@@ -752,6 +755,35 @@ pub(crate) async fn library(
                     Some(probe)
                 }
             } else { None };
+            // A picture's year from its EXIF block, read once per version of
+            // the file; otherwise what is stored stays.
+            let mut f = f;
+            let mut exif_read = false;
+            if kind == Kind::Photo {
+                f.details = Details::Keep(None);
+                if budget.exif_reads > 0 && Instant::now() < metadata_deadline {
+                    let (path, mtime, size) = (f.path.clone(), f.mtime, f.size);
+                    let read = app.db.call(move |c| Ok(c.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM media_files f JOIN ovl_photo_exif e ON e.file_id=f.id
+                          WHERE f.path=?1 AND e.mtime=?2 AND e.size=?3)",
+                        rusqlite::params![path, mtime, size], |r| r.get::<_, bool>(0))?)).await?;
+                    if !read {
+                        budget.exif_reads -= 1;
+                        let path = std::path::PathBuf::from(&f.path);
+                        match crate::media::bounded_blocking(&app.tasks, Duration::from_secs(5), ("picture read timed out", "picture read failed"), move || crate::exif::read_year(&path)).await {
+                            Ok(Ok(year)) => {
+                                f.details = Details::Set { year, genres: Some(Vec::new()), studios: Some(Vec::new()), people: Some(Vec::new()) };
+                                exif_read = true;
+                            }
+                            // Unreadable: this version is not read again.
+                            Ok(Err(_)) => exif_read = true,
+                            // A disk this slow gets no more reads this scan.
+                            Err(_) => budget.exif_reads = 0,
+                        }
+                        if cancel.is_cancelled() { return Err(Error::new(499, "scan cancelled")); }
+                    }
+                }
+            }
             let now = auth::now();
             app.db.call(move|c|{
                 let tx=c.transaction()?;
@@ -820,6 +852,10 @@ pub(crate) async fn library(
                     // gets its name's year.
                     Details::Keep(Some(year)) => { tx.execute("INSERT OR IGNORE INTO ovl_item_details(item_id,year) VALUES(?,?)",params![item,year])?; }
                     Details::Keep(_) => {}
+                }
+                if exif_read {
+                    tx.execute("INSERT INTO ovl_photo_exif(file_id,mtime,size) SELECT id,?2,?3 FROM media_files WHERE path=?1
+                                ON CONFLICT(file_id) DO UPDATE SET mtime=excluded.mtime,size=excluded.size",params![f.path,f.mtime,f.size])?;
                 }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,

@@ -4,6 +4,7 @@ pub mod auth;
 pub mod db;
 pub mod dvr;
 pub mod error;
+mod exif;
 mod fmp4;
 pub mod groups;
 pub mod hardware;

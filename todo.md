@@ -184,8 +184,10 @@ Audit the complete inventory against the pinned release before claiming parity.
   Done (21 December): photo libraries, a first slice. JPEG, PNG, WebP and GIF
   are titled by file name and shown in the web viewer, never played. Hidden
   files and folders are skipped. Cached 320-pixel thumbnails for the grid
-  (21 December). Not done: EXIF dates and orientation, albums, slideshows
-  and RAW or HEIC formats. Music video libraries (21 December): videos read
+  (21 December). EXIF (21 December): a JPEG's year taken, for the year
+  filter, and thumbnails turned by its orientation. Not done: full taken
+  dates and sorting by them, EXIF from PNG, WebP or HEIC, albums,
+  slideshows and RAW or HEIC formats. Music video libraries (21 December): videos read
   like films, with their NFO's `<artist>` names listed and filterable; no
   albums or artist pages. Books and comics remain, blocked on a dependency
   choice (OWNER-ACTIONS: books and comics).

@@ -4789,7 +4789,7 @@
           },
           "year": {
             "type": ["integer", "null"],
-            "description": "The title's year: the NFO's <year>, else the year of its <premiered>, else a \"(YYYY)\" in the file name."
+            "description": "The title's year: the NFO's <year>, else the year of its <premiered>, else a \"(YYYY)\" in the file name. For a picture, the year it was taken from its JPEG EXIF block (DateTimeOriginal, else DateTimeDigitized, else DateTime), read once per version of the file."
           }
         },
         "required": [

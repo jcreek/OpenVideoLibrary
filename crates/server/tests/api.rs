@@ -14106,6 +14106,26 @@ async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
     make("testsrc2=size=100x50", "Small.png");
     make("testsrc2=size=640x480", "Moving.gif");
     make("testsrc2=size=800x800", "Modern.webp");
+    // A camera picture stored on its side, with an EXIF orientation of 6
+    // (turn 90 degrees clockwise) in an APP1 block after the start marker.
+    make("testsrc2=size=1200x800", "Sideways.jpg");
+    let sideways = std::fs::read(dir.join("Sideways.jpg")).unwrap();
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend(8u32.to_le_bytes());
+    tiff.extend(1u16.to_le_bytes());
+    tiff.extend(0x0112u16.to_le_bytes());
+    tiff.extend(3u16.to_le_bytes());
+    tiff.extend(1u32.to_le_bytes());
+    tiff.extend(6u32.to_le_bytes());
+    tiff.extend(0u32.to_le_bytes());
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend(tiff);
+    let mut rotated = sideways[..2].to_vec();
+    rotated.extend([0xFF, 0xE1]);
+    rotated.extend(((app1.len() + 2) as u16).to_be_bytes());
+    rotated.extend(app1);
+    rotated.extend(&sideways[2..]);
+    std::fs::write(dir.join("Sideways.jpg"), rotated).unwrap();
     std::fs::write(dir.join("Broken.jpg"), b"not a picture").unwrap();
     let (status, v) = request(
         &router,
@@ -14159,6 +14179,8 @@ async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
         ("Small", (100, 50)),
         ("Moving", (320, 240)),
         ("Modern", (320, 320)),
+        // Turned as its EXIF orientation says.
+        ("Sideways", (213, 320)),
     ] {
         let (status, kind, body) = artwork(id(title)).await;
         assert_eq!(status, 200, "{title}");
@@ -15031,5 +15053,121 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     assert_eq!(names(other).await, ["Picks"]);
     assert!(names(friend).await.is_empty());
     assert_eq!(everyone().await, 0);
+    app.shutdown().await;
+}
+
+/// A JPEG start whose EXIF block says it was taken in `year`.
+fn jpeg_taken(year: u32) -> Vec<u8> {
+    let mut tiff = b"II*\0".to_vec();
+    tiff.extend(8u32.to_le_bytes());
+    // IFD0: an EXIF IFD pointer only.
+    tiff.extend(1u16.to_le_bytes());
+    tiff.extend(0x8769u16.to_le_bytes());
+    tiff.extend(4u16.to_le_bytes());
+    tiff.extend(1u32.to_le_bytes());
+    tiff.extend(26u32.to_le_bytes());
+    tiff.extend(0u32.to_le_bytes());
+    // The EXIF IFD at 26: DateTimeOriginal at 44.
+    tiff.extend(1u16.to_le_bytes());
+    tiff.extend(0x9003u16.to_le_bytes());
+    tiff.extend(2u16.to_le_bytes());
+    tiff.extend(20u32.to_le_bytes());
+    tiff.extend(44u32.to_le_bytes());
+    tiff.extend(0u32.to_le_bytes());
+    tiff.extend(format!("{year:04}:06:07 08:09:10\0").as_bytes());
+    let mut app1 = b"Exif\0\0".to_vec();
+    app1.extend(tiff);
+    let mut out = vec![0xFF, 0xD8, 0xFF, 0xE1];
+    out.extend(((app1.len() + 2) as u16).to_be_bytes());
+    out.extend(app1);
+    out.extend([0xFF, 0xDA, 0, 2, 0xFF, 0xD9]);
+    out
+}
+
+#[tokio::test]
+async fn photos_take_their_year_from_exif_once_per_version() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let dir = std::fs::canonicalize(root.path()).unwrap().join("photos");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("Taken.jpg"), jpeg_taken(2009)).unwrap();
+    std::fs::write(dir.join("Plain.jpg"), b"\xFF\xD8\xFF\xD9").unwrap();
+    std::fs::write(dir.join("Broken.jpg"), b"\xFF\xD8\xFF\xE1\xFF\xFFExif").unwrap();
+    // A file name's "(YYYY)" is not read for pictures.
+    std::fs::write(dir.join("Named (1999).png"), b"png").unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Photos","Path":dir,"Kind":"photo"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let library = v["id"].as_i64().unwrap();
+    let years = async || -> Vec<(String, Value)> {
+        let (_, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?library={library}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        let mut out: Vec<_> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| (i["title"].as_str().unwrap().to_owned(), i["year"].clone()))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    };
+    scan_and_wait(&app).await;
+    assert_eq!(
+        years().await,
+        [
+            ("Broken".to_owned(), Value::Null),
+            ("Named (1999)".to_owned(), Value::Null),
+            ("Plain".to_owned(), Value::Null),
+            ("Taken".to_owned(), json!(2009)),
+        ]
+    );
+    // The year filter finds it.
+    let (_, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items?library={library}&year_from=2009&year_to=2009"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(v.as_array().unwrap().len(), 1, "{v}");
+    assert_eq!(v[0]["title"], "Taken");
+    // A changed picture is read again.
+    std::fs::write(dir.join("Plain.jpg"), jpeg_taken(2015)).unwrap();
+    // An unchanged one (same size and time) is not: its new date is unseen.
+    let taken = dir.join("Taken.jpg");
+    let modified = std::fs::metadata(&taken).unwrap().modified().unwrap();
+    std::fs::write(&taken, jpeg_taken(2020)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&taken)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    scan_and_wait(&app).await;
+    let now = years().await;
+    assert_eq!(now[2], ("Plain".to_owned(), json!(2015)));
+    assert_eq!(now[3], ("Taken".to_owned(), json!(2009)));
+    // Touched, it is read again.
+    std::fs::File::options()
+        .write(true)
+        .open(&taken)
+        .unwrap()
+        .set_modified(modified + std::time::Duration::from_secs(60))
+        .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(years().await[3], ("Taken".to_owned(), json!(2020)));
     app.shutdown().await;
 }
