@@ -4598,3 +4598,20 @@ Review: no blocking findings. Fixed:
   failing does not stop the other or the rest of the page.
 - Minor: a removed `tvshow.nfo` clearing inherited studios is now tested.
 - Minor: the notes above on music NFOs, older builds and scan cost.
+
+The follow-up review found no blocking or important findings. Fixed:
+- A list that fails to load no longer clears its filter. It keeps what was
+  shown, and the failure is reported.
+- A stale account's error no longer wipes an error already on screen.
+
+Verification of studios:
+- Locally (Apple M4, macOS) on 84c7a23, all passed:
+  - fmt, clippy and the workspace tests;
+  - the Python regressions (40) and the ignored generated-media tests (26);
+  - the web check and build;
+  - Playwright: 119 passed, 1 skipped.
+- After the web-only follow-up fixes, the web check, the web build and the
+  full Playwright suite passed again: 119 passed, 1 skipped.
+- N100 over SSH on 84c7a23: all eight checks pass. The redacted record is in
+  `docs/validation-n100-studios.json`. The follow-up changed only the web
+  client, which the N100 checks do not cover.
