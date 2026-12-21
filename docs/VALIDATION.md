@@ -4687,3 +4687,14 @@ Recorded, not fixed:
   is picked a little earlier. Results are unchanged.
 - The OpenAPI length applies to the raw value, while the server trims it
   first, as with genres and studios.
+
+Verification of cast and crew:
+- Locally (Apple M4, macOS) on ac95117, all passed:
+  - fmt, clippy and the workspace tests;
+  - the Python regressions (40) and the ignored generated-media tests (26);
+  - the web check and build;
+  - Playwright: 122 passed, 1 skipped.
+- N100 over SSH on ac95117: all eight checks pass. The redacted record is in
+  `docs/validation-n100-people.json`.
+- 3b5ef41 then added only the positive control to the API test. That test
+  passed locally.
