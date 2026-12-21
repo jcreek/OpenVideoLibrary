@@ -30,9 +30,14 @@ struct Write {
     revision: i64,
     #[serde(default)]
     cursor: usize,
-    /// Readable by every account under its own access.
+    /// Readable by every account under its own access, or with
+    /// `SharedWith`, by the accounts named there only.
     #[serde(default)]
     shared: bool,
+    /// Account names a shared list is limited to; empty for every account.
+    /// Left out, an update keeps who the list is shared with.
+    #[serde(default, rename = "SharedWith")]
+    shared_with: Option<Vec<String>>,
     /// Filters for a smart collection, which has no stored entries.
     #[serde(default)]
     rule: Option<Rule>,
@@ -155,6 +160,16 @@ async fn validate(app: &Arc<App>, u: User, b: &Write) -> Result<Vec<i64>> {
     if b.shared && b.kind == "queue" {
         return Err(Error::new(400, "a playback queue cannot be shared"));
     }
+    if let Some(names) = &b.shared_with
+        && ((!b.shared && !names.is_empty())
+            || names.len() > MAX_READERS
+            || names
+                .iter()
+                .any(|n| n.is_empty() || n.chars().count() > 200)
+            || names.iter().collect::<std::collections::HashSet<_>>().len() != names.len())
+    {
+        return Err(Error::new(400, "invalid list sharing"));
+    }
     if b.kind == "collection"
         && b.item_ids
             .iter()
@@ -181,20 +196,24 @@ pub async fn all(
     // Your own lists first, then up to 100 lists others have shared.
     Ok(Json(app.db.call(move|c|{let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.owner_id=?1 ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
         let mut out=s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?;
-        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_list_shares h JOIN ovl_lists l ON l.id=h.list_id WHERE l.owner_id<>?1 AND l.kind<>'queue' ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
+        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.id IN (SELECT list_id FROM ovl_list_shares UNION SELECT list_id FROM ovl_list_readers WHERE user_id=?1) AND l.owner_id<>?1 AND l.kind<>'queue' ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
         out.extend(s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?);Ok(Value::Array(out))}).await?))
 }
-/// Summary columns; `?1` is the reader.
+/// The most accounts a list can be shared with by name.
+const MAX_READERS: usize = 50;
+
+/// Summary columns; `?1` is the reader. The accounts a list is limited to
+/// are shown to its owner only.
 /// A share on a queue or filters on a non-collection, which an older build
 /// could leave behind by changing a list's kind, count as absent.
-const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id)";
-/// Lists readable by someone other than their owner.
-const SHARED: &str =
-    "l.kind<>'queue' AND EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id)";
+const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id)),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id),CASE WHEN l.owner_id=?1 THEN (SELECT json_group_array(name) FROM (SELECT u.name FROM ovl_list_readers r JOIN users u ON u.id=r.user_id WHERE r.list_id=l.id ORDER BY u.name)) ELSE '[]' END";
+/// Lists `?1` may read without owning them: shared with every account, or
+/// with `?1` by name.
+const SHARED: &str = "l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id AND r.user_id=?1))";
 
 fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(
-        json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?,"mine":r.get::<_,bool>(5)?,"shared":r.get::<_,bool>(6)?,"smart":r.get::<_,bool>(7)?,"owner":r.get::<_,Option<String>>(8)?.unwrap_or_default()}),
+        json!({"id":r.get::<_,i64>(0)?,"kind":r.get::<_,String>(1)?,"name":r.get::<_,String>(2)?,"revision":r.get::<_,i64>(3)?,"cursor":r.get::<_,i64>(4)?,"mine":r.get::<_,bool>(5)?,"shared":r.get::<_,bool>(6)?,"smart":r.get::<_,bool>(7)?,"owner":r.get::<_,Option<String>>(8)?.unwrap_or_default(),"shared_with":serde_json::from_str::<Value>(&r.get::<_,String>(9)?).unwrap_or_else(|_|json!([]))}),
     )
 }
 
@@ -205,7 +224,7 @@ pub async fn one(
 ) -> Result<Json<Value>> {
     let (mut out,entries)=app.db.call(move|c|{
         // Readable by its owner, or by anyone once shared.
-        let (mut out,rule)=c.query_row(&format!("SELECT {SUMMARY},(SELECT count(*) FROM ovl_list_entries WHERE list_id=l.id),(SELECT rule FROM ovl_smart_lists m WHERE m.list_id=l.id AND l.kind='collection') FROM ovl_lists l WHERE l.id=?2 AND (l.owner_id=?1 OR {SHARED})"),params![u.id,id],|r|{let mut out=summary(r)?;out["entry_count"]=r.get::<_,i64>(9)?.into();Ok((out,r.get::<_,Option<String>>(10)?))}).optional()?.ok_or_else(||Error::new(404,"list not found"))?;
+        let (mut out,rule)=c.query_row(&format!("SELECT {SUMMARY},(SELECT count(*) FROM ovl_list_entries WHERE list_id=l.id),(SELECT rule FROM ovl_smart_lists m WHERE m.list_id=l.id AND l.kind='collection') FROM ovl_lists l WHERE l.id=?2 AND (l.owner_id=?1 OR {SHARED})"),params![u.id,id],|r|{let mut out=summary(r)?;out["entry_count"]=r.get::<_,i64>(10)?.into();Ok((out,r.get::<_,Option<String>>(11)?))}).optional()?.ok_or_else(||Error::new(404,"list not found"))?;
         if let Some(rule)=rule{
             // Run the filters for this reader, as the library list does.
             let rule:Rule=serde_json::from_str(&rule).map_err(|_|Error::new(500,"smart collection unreadable"))?;
@@ -268,7 +287,7 @@ pub async fn create(
                     params![id, pos as i64, item],
                 )?;
             }
-            set_options(&tx, id, &b)?;
+            set_options(&tx, id, u.id, &b)?;
             tx.commit()?;
             Ok(id)
         })
@@ -289,7 +308,7 @@ pub async fn update(
         if b.revision!=rev{return Err(Error::new(409,"list changed; reload before saving"));}
         tx.execute("UPDATE ovl_lists SET kind=?,name=?,cursor=?,revision=revision+1,updated=? WHERE id=?",params![b.kind,b.name,b.cursor as i64,auth::now(),id])?;
         tx.execute("DELETE FROM ovl_list_entries WHERE list_id=?",[id])?;
-        for (pos,item) in b.item_ids.iter().enumerate(){tx.execute("INSERT INTO ovl_list_entries VALUES(?,?,?)",params![id,pos as i64,item])?;}set_options(&tx,id,&b)?;tx.commit()?;Ok(rev+1)
+        for (pos,item) in b.item_ids.iter().enumerate(){tx.execute("INSERT INTO ovl_list_entries VALUES(?,?,?)",params![id,pos as i64,item])?;}set_options(&tx,id,u.id,&b)?;tx.commit()?;Ok(rev+1)
     }).await?;
     Ok(Json(json!({"id":id,"revision":revision})))
 }
@@ -313,15 +332,55 @@ pub async fn delete(
     Ok(Json(json!({"ok":true})))
 }
 
-/// Stores whether a list is shared and its smart filters.
-fn set_options(c: &rusqlite::Connection, id: i64, b: &Write) -> Result<()> {
-    if b.shared {
+/// Stores who a list is shared with and its smart filters. `owner` is the
+/// account writing it.
+fn set_options(c: &rusqlite::Connection, id: i64, owner: i64, b: &Write) -> Result<()> {
+    let everyone = |c: &rusqlite::Connection| -> Result<()> {
+        c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
         c.execute(
             "INSERT OR IGNORE INTO ovl_list_shares(list_id) VALUES(?)",
             [id],
         )?;
-    } else {
-        c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
+        Ok(())
+    };
+    match (&b.shared_with, b.shared) {
+        (_, false) => {
+            c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
+            c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+        }
+        // An update that does not say keeps who the list is shared with.
+        (None, true) => {
+            let limited: bool = c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?)",
+                [id],
+                |r| r.get(0),
+            )?;
+            if !limited {
+                everyone(c)?;
+            }
+        }
+        (Some(names), true) if names.is_empty() => everyone(c)?,
+        (Some(names), true) => {
+            c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
+            c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+            for name in names {
+                let reader: Option<i64> = c
+                    .query_row("SELECT id FROM users WHERE name=?", [name], |r| r.get(0))
+                    .optional()?;
+                match reader {
+                    None => return Err(Error::new(400, "unknown account")),
+                    Some(reader) if reader == owner => {
+                        return Err(Error::new(400, "a list cannot be shared with its owner"));
+                    }
+                    Some(reader) => {
+                        c.execute(
+                            "INSERT INTO ovl_list_readers(list_id,user_id) VALUES(?,?)",
+                            params![id, reader],
+                        )?;
+                    }
+                }
+            }
+        }
     }
     match &b.rule {
         Some(rule) => {

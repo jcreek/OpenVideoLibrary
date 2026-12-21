@@ -13532,3 +13532,158 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
     assert_eq!(image(&viewer, delta, 0).await.0, 404);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn lists_can_be_shared_with_chosen_accounts_only() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let media = root.path().join("films");
+    std::fs::create_dir_all(&media).unwrap();
+    std::fs::write(media.join("Alpha.mkv"), b"film").unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Films","Path":media,"Kind":"movie"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let films = v["id"].as_i64().unwrap();
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let alpha = items[0]["id"].as_i64().unwrap();
+    let mut tokens = Vec::new();
+    for name in ["owner", "friend", "other"] {
+        let (status, _) = request(
+            &router,
+            "POST",
+            "/api/v1/users",
+            Some(&admin),
+            Some(json!({"Name":name,"Password":"test-password-123","Libraries":[films]})),
+        )
+        .await;
+        assert_eq!(status, 201);
+        tokens.push(account(&router, name).await);
+    }
+    let (owner, friend, other) = (&tokens[0], &tokens[1], &tokens[2]);
+    let (status, v) = request(&router, "POST", "/api/v1/lists", Some(owner), Some(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Shared":true,"SharedWith":["friend"]}))).await;
+    assert_eq!(status, 201, "{v}");
+    let list = v["id"].as_i64().unwrap();
+    let names = async |token: &str| -> Vec<String> {
+        let (_, v) = request(&router, "GET", "/api/v1/lists", Some(token), None).await;
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["name"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let open = async |token: &str| {
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/lists/{list}"),
+            Some(token),
+            None,
+        )
+        .await
+    };
+    // The named account and the owner read it; nobody else, admins included.
+    assert_eq!(names(friend).await, ["Picks"]);
+    assert!(names(other).await.is_empty());
+    assert!(names(&admin).await.is_empty());
+    let (status, v) = open(friend).await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        (v["shared"].clone(), v["mine"].clone(), v["owner"].clone()),
+        (json!(true), json!(false), json!("owner"))
+    );
+    assert_eq!(
+        v["shared_with"],
+        json!([]),
+        "readers do not see who else may read it"
+    );
+    assert_eq!(v["entries"].as_array().unwrap().len(), 1);
+    assert_eq!(open(other).await.0, 404);
+    assert_eq!(open(&admin).await.0, 404);
+    let (_, v) = open(owner).await;
+    assert_eq!(v["shared_with"], json!(["friend"]));
+    // An older build sees no share-with-everyone row, so keeps it private.
+    let everyone: i64 = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM ovl_list_shares WHERE list_id=?",
+                [list],
+                |r| r.get(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(everyone, 0);
+    // A save that does not name readers (a reorder) keeps them.
+    let save = async |body: Value| {
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/lists/{list}"),
+            Some(owner),
+            Some(body),
+        )
+        .await
+    };
+    let (status, v) = save(
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":1,"Shared":true}),
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    assert!(names(other).await.is_empty());
+    assert_eq!(names(friend).await, ["Picks"]);
+    // Bad sharing is refused and changes nothing.
+    for body in [
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":["nobody"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":["owner"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":false,"SharedWith":["friend"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":["friend","friend"]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":[""]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":vec!["x"; 51]}),
+        json!({"Kind":"queue","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":["friend"]}),
+    ] {
+        assert_eq!(save(body.clone()).await.0, 400, "{body}");
+    }
+    assert_eq!(open(owner).await.1["shared_with"], json!(["friend"]));
+    assert_eq!(
+        open(owner).await.1["revision"],
+        2,
+        "a refused save changed the list"
+    );
+    // An empty list of names shares it with every account.
+    assert_eq!(save(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWith":[]})).await.0, 200);
+    assert_eq!(names(other).await, ["Picks"]);
+    assert_eq!(open(owner).await.1["shared_with"], json!([]));
+    // Back to one account, then unshared: nobody but the owner.
+    assert_eq!(save(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":3,"Shared":true,"SharedWith":["other"]})).await.0, 200);
+    assert!(names(friend).await.is_empty());
+    assert_eq!(names(other).await, ["Picks"]);
+    assert_eq!(
+        save(
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":4,"Shared":false})
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(names(other).await.is_empty());
+    assert_eq!(open(other).await.0, 404);
+    // A removed account leaves the list.
+    assert_eq!(save(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":5,"Shared":true,"SharedWith":["friend","other"]})).await.0, 200);
+    app.db
+        .call(|c| {
+            c.execute("DELETE FROM users WHERE name='friend'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(open(owner).await.1["shared_with"], json!(["other"]));
+    app.shutdown().await;
+}

@@ -1945,6 +1945,51 @@ test('a smart collection saved from library filters is shared with another accou
  }
 });
 
+test('a list shared with one account is hidden from the others',async({page,browser})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const secret='share-test-password-123';
+ for(const name of ['share-friend','share-other']){
+  const exists=(await (await page.request.get('/api/v1/users')).json()).some((u:{name:string})=>u.name===name);
+  if(!exists)expect((await page.request.post('/api/v1/users',{headers,data:{Name:name,Password:secret,Libraries:[]}})).status()).toBe(201);
+ }
+ const listName='Chosen '+Date.now();
+ const created=await page.request.post('/api/v1/lists',{headers,data:{Kind:'playlist',Name:listName,ItemIDs:[]}});
+ expect(created.status()).toBe(201);const id=(await created.json()).id;
+ const visibleTo=async(name:string)=>{
+  const context=await browser.newContext({baseURL:'http://127.0.0.1:18096'});
+  try{
+   expect((await context.request.post('/api/v1/login',{headers,data:{Name:name,Password:secret}})).status()).toBe(200);
+   return ((await (await context.request.get('/api/v1/lists')).json()) as {name:string}[]).some(l=>l.name===listName);
+  }finally{await context.close();}
+ };
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
+  await page.getByRole('button',{name:listName+' · playlist',exact:true}).click();
+  await page.getByLabel('Share only with',{exact:true}).fill('share-friend');
+  await page.getByRole('button',{name:'Save sharing',exact:true}).click();
+  await expect(page.getByText('Shared with share-friend only.',{exact:true}).first()).toBeVisible();
+  await expect(page.getByRole('button',{name:'Stop sharing',exact:true})).toHaveAttribute('aria-pressed','true');
+  expect(await visibleTo('share-friend')).toBe(true);
+  expect(await visibleTo('share-other')).toBe(false);
+  // Kept after a reload; cleared, it is shared with every account.
+  await page.reload();await page.getByRole('button',{name:'Collections & playlists',exact:true}).click();
+  await page.getByRole('button',{name:listName+' · playlist · shared',exact:true}).click();
+  await expect(page.getByLabel('Share only with',{exact:true})).toHaveValue('share-friend');
+  await page.getByLabel('Share only with',{exact:true}).fill('');
+  await page.getByRole('button',{name:'Save sharing',exact:true}).click();
+  await expect(page.getByText('Shared with every account.',{exact:true}).first()).toBeVisible();
+  expect(await visibleTo('share-other')).toBe(true);
+  // An unknown account is refused and nothing changes.
+  await page.getByLabel('Share only with',{exact:true}).fill('no-such-account');
+  await page.getByRole('button',{name:'Save sharing',exact:true}).click();
+  await expect(page.getByText('unknown account').first()).toBeVisible();
+  expect(await visibleTo('share-other')).toBe(true);
+ }finally{await page.request.delete('/api/v1/lists/'+id,{headers});}
+});
+
 test('an administrator sees what is playing and stops it from Activity',async({page})=>{
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);

@@ -4938,3 +4938,55 @@ Runs on 72755c7:
   integration. Recorded in `docs/validation-n100-people-images.json`.
   The local suites ran on 72755c7. The later commits change only the watch
   test, which passed 3 runs locally.
+
+## Lists shared with chosen accounts — 2026-12-21
+
+A shared list can be limited to named accounts, up to 50: `SharedWith` on
+`POST`/`PUT /api/v1/lists`. Only those accounts and the owner can list or
+open it; other accounts and administrators get 404, as for a list that is
+not shared. Each reader still sees only the titles it may watch.
+
+How it is stored and written:
+- The readers go in the additive `ovl_list_readers` table. A list limited
+  this way has no row in `ovl_list_shares`, so an older build keeps it
+  private rather than showing it to every account. The API test checks
+  that row is absent.
+- An empty `SharedWith` shares with every account.
+- Leaving `SharedWith` out keeps who the list is shared with, so older
+  clients that save the whole list (to reorder it, say) do not widen it.
+- Unsharing clears the readers. Removing an account removes it from every
+  list (foreign key cascade).
+- Refused (400), changing nothing: an unknown account, the owner, a
+  duplicate, an empty name, more than 50 names, names without `Shared`,
+  and a queue.
+- Who a list is limited to (`shared_with`) is shown to its owner only.
+  Readers see an empty list there, so they do not learn who else may read
+  it.
+
+Disclosure, recorded: the "unknown account" answer tells a list owner
+whether an account name exists. Shared lists already show their owners'
+names to readers, so this is a small widening, but it is one.
+
+The web list panel has a "Share only with" field (names separated by
+commas) for the owner's lists. It shows who the list is shared with.
+Clearing the field shares the list with every account. Account names that
+contain a comma cannot be entered there; the API accepts them.
+
+Not done: sharing with groups.
+
+Tests:
+- API `lists_can_be_shared_with_chosen_accounts_only` covers:
+  - who can list and open the list (admins included);
+  - `shared_with` for the owner and for readers;
+  - no share-with-everyone row;
+  - a save without names keeping them;
+  - every refused case, and that a refused save leaves the revision and
+    readers unchanged;
+  - sharing with everyone, a change of reader, unsharing;
+  - a deleted account dropping out.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "a list shared with one
+  account is hidden from the others":
+  - share with one account from the panel, and check from both accounts;
+  - the field kept after a reload;
+  - clearing it shares with every account;
+  - an unknown account is refused and nothing changes.

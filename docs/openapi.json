@@ -5690,7 +5690,14 @@
           },
           "shared": {
             "type": "boolean",
-            "description": "Readable by every account, each under its own access."
+            "description": "Readable by every account, or by the accounts in shared_with only; each under its own access."
+          },
+          "shared_with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For the owner: the account names a shared list is limited to, empty when it is shared with every account. Always empty for other readers."
           },
           "smart": {
             "type": "boolean",
@@ -5710,7 +5717,8 @@
           "mine",
           "shared",
           "smart",
-          "owner"
+          "owner",
+          "shared_with"
         ],
         "additionalProperties": false
       },
@@ -5755,7 +5763,14 @@
           },
           "shared": {
             "type": "boolean",
-            "description": "Readable by every account, each under its own access."
+            "description": "Readable by every account, or by the accounts in shared_with only; each under its own access."
+          },
+          "shared_with": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "For the owner: the account names a shared list is limited to, empty when it is shared with every account. Always empty for other readers."
           },
           "smart": {
             "type": "boolean",
@@ -5855,7 +5870,8 @@
           "shared",
           "smart",
           "rule",
-          "owner"
+          "owner",
+          "shared_with"
         ],
         "additionalProperties": false
       },
@@ -5908,7 +5924,18 @@
           },
           "Shared": {
             "type": "boolean",
-            "description": "Readable by every account, each under its own access. Not for queues. A write replaces the list, so leaving this out stops sharing."
+            "description": "Readable by every account, each under its own access, or with SharedWith by the accounts named there only. Not for queues. A write replaces the list, so leaving this out stops sharing."
+          },
+          "SharedWith": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "description": "Account names to limit a shared list to; empty shares it with every account. Needs Shared. Left out, a write keeps who the list is shared with. An unknown name, or the owner's own, is refused (400)."
           },
           "Rule": {
             "type": "object",

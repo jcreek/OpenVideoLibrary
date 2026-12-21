@@ -202,3 +202,12 @@ CREATE TABLE IF NOT EXISTS ovl_library_settings (
  library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
  scheduled INTEGER NOT NULL DEFAULT 1 CHECK(scheduled IN (0,1))
 );
+-- A list shared with chosen accounts only, readable by them and its owner.
+-- Such a list has no row in ovl_list_shares, so a build without this table
+-- keeps it private rather than showing it to every account.
+CREATE TABLE IF NOT EXISTS ovl_list_readers (
+ list_id INTEGER NOT NULL REFERENCES ovl_lists(id) ON DELETE CASCADE,
+ user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ PRIMARY KEY(list_id,user_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ovl_list_readers_user ON ovl_list_readers(user_id,list_id);
