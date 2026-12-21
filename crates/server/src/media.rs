@@ -1489,9 +1489,12 @@ static PERSON_PAGE_SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::co
 /// has one in its `.actors` folders, under the name as that title's NFO
 /// spells it. At most [`PERSON_PAGE_TITLES`] titles are tried; the answer
 /// comes within [`OPEN_TIMEOUT`] of a search slot (504 after that). The
-/// search runs as a tracked task that keeps its slot until its file checks
-/// end, so a hung disk holds at most [`PERSON_PAGE_SEARCHES`] of them,
-/// however often a client retries.
+/// search runs as a tracked task that keeps its slot until the title check
+/// in flight at its deadline ends, and starts no title after the deadline
+/// or once the server is shutting down. Retries against a hung disk thus
+/// leave a bounded number of stuck checks: one per slot, plus those left by
+/// [`find_person_image`]'s own timeout, which hold [`PERSON_LOOKUPS`]
+/// permits.
 pub async fn person_page_image(
     State(app): State<Arc<App>>,
     Extension(u): Extension<User>,
@@ -1505,10 +1508,16 @@ pub async fn person_page_image(
         .map_err(|_| Error::new(500, "person image worker failed"))?;
     let titles = crate::api::person_titles(&app, u, name, PERSON_PAGE_TITLES).await?;
     let search_app = app.clone();
+    let deadline = tokio::time::Instant::now() + OPEN_TIMEOUT;
     let search = app.tasks.spawn(async move {
         let _slot = slot;
         let app = search_app;
         for (id, stored) in titles {
+            // Given up on, or shutting down: start no more titles, so only
+            // the check in flight keeps the slot.
+            if tokio::time::Instant::now() >= deadline || app.cancel.is_cancelled() {
+                break;
+            }
             let Ok((path, root, _, _)) = resolve_item_root(&app, u, id, false).await else {
                 continue;
             };

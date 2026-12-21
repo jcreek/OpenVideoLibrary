@@ -5445,10 +5445,12 @@ Runs on dcb3a7b:
   - Two searches run at once, apart from title image lookups. A request
     waits up to 5 s for a slot (503), and the search then answers within
     5 s (504), so about 10 s plus the credits query at worst.
-  - A search runs as a tracked task that keeps its slot until its file
-    checks end. A hung disk therefore holds at most two blocking file
-    checks for person pages, however often a client retries. Shutdown
-    waits for these tasks.
+  - A search runs as a tracked task. It starts no title after its 5 s
+    deadline or once shutdown begins, and keeps its slot until the check
+    in flight ends. Shutdown waits for these tasks.
+  - Retries against a hung disk leave a bounded number of stuck checks:
+    one per slot (two), plus up to the eight shared `.actors` lookup
+    permits. While those are held, title image lookups also answer 504.
 - Web: narrowing the library to a person (the existing "Titles with" button)
   shows a person section above the cards: the image, the number of titles
   the reader can see, and the person's part on each card. It is cleared
@@ -5526,3 +5528,11 @@ Runs on dcb3a7b:
   check and build, and Playwright (137 passed, 1 skipped). Python and the
   ignored suites were not rerun; they last passed on 0b53647, and this fix
   changes neither.
+- Review of 5491f7f: no blocking findings.
+  - IMPORTANT, fixed: a search that had been given up on kept going
+    through its remaining titles, holding its slot for minutes on a slow
+    disk and delaying shutdown. It now stops before each title once past
+    its deadline or on shutdown.
+  - MINOR, fixed: the wording about the number of stuck checks.
+  - MINOR, no change needed: the library list's person filter is sent
+    untrimmed, but the server trims it, as it does the page's name.

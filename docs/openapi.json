@@ -1066,7 +1066,7 @@
     "/api/v1/people/image": {
       "get": {
         "summary": "Serve a person's local image for their person page",
-        "description": "From the most recent of the person's cast or crew titles the caller may see that has an image in its .actors folders (as for a title's people). Titles are chosen ignoring ASCII case; the image file is named as each title's NFO spells the name. At most 20 titles are tried. Two searches run at once: a request waits up to 5 seconds for one (503), and the search then answers within 5 seconds (504); a search given up on keeps its place until its file checks end. Artists have none. 404 when none is found.",
+        "description": "From the most recent of the person's cast or crew titles the caller may see that has an image in its .actors folders (as for a title's people). Titles are chosen ignoring ASCII case; the image file is named as each title's NFO spells the name. At most 20 titles are tried. Two searches run at once: a request waits up to 5 seconds for one (503), and the search then answers within 5 seconds (504); a search given up on starts no further title and keeps its place until the check in flight ends. Artists have none. 404 when none is found.",
         "operationId": "get__people_image",
         "parameters": [
           {
