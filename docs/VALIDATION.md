@@ -4959,8 +4959,11 @@ How it is stored and written:
 - A share-with-everyone row wins over named readers. An older build can
   leave both, by sharing a limited list (which it shows as private) with
   everyone. The owner is then shown it as shared with every account.
-- Names must match exactly, as at sign-in (case-sensitive). Names with
-  spaces at either end, or with control characters, are refused.
+- Names must match exactly, as at sign-in (case-sensitive), so any
+  existing account can be named, spaces included.
+- A list whose named readers are all gone shows as private. A save that
+  names no readers keeps it that way. To share it again, name accounts or
+  send an empty `SharedWith` (the web toggle does).
 - Unsharing clears the readers. Removing an account removes it from every
   list (foreign key cascade).
 - Refused (400), changing nothing: an unknown account, the owner, a
@@ -5011,8 +5014,6 @@ Review: no blocking findings. Fixed:
   to the browser test.
 - The mixed state an older build can leave is now shown as shared with
   everyone, and a later save keeps it that way (API test inserts both).
-- Names are checked on the server too (no spaces at either end, no control
-  characters).
 - The notice now orders names as the hint does.
 - Added API tests:
   - a limited list made a queue is refused;
@@ -5021,3 +5022,11 @@ Review: no blocking findings. Fixed:
 
 Recorded, not fixed: the account-name disclosure is listed as a decision in
 OWNER-ACTIONS.
+
+Follow-up review: no blocking findings. Fixed:
+- A list with named readers but no `ovl_list_limited` marker could still be
+  widened, as an earlier, never-deployed build of this change wrote them.
+  The check now treats named readers as limiting too (API test).
+- A stricter name check that would have refused existing accounts with
+  spaces in their names was dropped. Exact matching stands, and the API
+  test names such an account.

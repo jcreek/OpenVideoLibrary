@@ -163,12 +163,9 @@ async fn validate(app: &Arc<App>, u: User, b: &Write) -> Result<Vec<i64>> {
     if let Some(names) = &b.shared_with
         && ((!b.shared && !names.is_empty())
             || names.len() > MAX_READERS
-            || names.iter().any(|n| {
-                n.trim() != n
-                    || n.is_empty()
-                    || n.chars().count() > 200
-                    || n.chars().any(char::is_control)
-            })
+            || names
+                .iter()
+                .any(|n| n.is_empty() || n.chars().count() > 200)
             || names.iter().collect::<std::collections::HashSet<_>>().len() != names.len())
     {
         return Err(Error::new(400, "invalid list sharing"));
@@ -358,7 +355,8 @@ fn set_options(c: &rusqlite::Connection, id: i64, owner: i64, b: &Write) -> Resu
         // it is also shared with everyone (as an older build may leave it).
         (None, true) => {
             let limited: bool = c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)
+                "SELECT (EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)
+                         OR EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?1))
                  AND NOT EXISTS(SELECT 1 FROM ovl_list_shares WHERE list_id=?1)",
                 [id],
                 |r| r.get(0),

@@ -13788,5 +13788,41 @@ async fn lists_can_be_shared_with_chosen_accounts_only() {
     );
     assert_eq!(v["entries"].as_array().unwrap().len(), 1);
     assert!(!names(&fourth).await.contains(&"Smart".to_owned()));
+    // Names match exactly, so an existing account whose name has a space
+    // at its start can be named.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":" spaced","Password":"test-password-123","Libraries":[films]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let r = revision().await;
+    assert_eq!(save(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true,"SharedWith":[" spaced"]})).await.0, 200);
+    assert_eq!(open(owner).await.1["shared_with"], json!([" spaced"]));
+    // Readers without the marker (as an earlier build of this change wrote
+    // them) still keep a save without names from widening the list.
+    app.db
+        .call(move |c| {
+            c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [list])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let r = revision().await;
+    assert_eq!(
+        save(
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true})
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(
+        names(&fourth).await.is_empty(),
+        "readers without a marker were widened"
+    );
     app.shutdown().await;
 }
