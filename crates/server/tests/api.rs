@@ -11400,6 +11400,10 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
                 [],
             )?;
             c.execute(
+                "INSERT OR IGNORE INTO ovl_item_studios(item_id,studio) SELECT id,'Noir Co' FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [],
+            )?;
+            c.execute(
                 "INSERT OR REPLACE INTO ovl_item_details(item_id,year) SELECT id,1950 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
                 [],
             )?;
@@ -11455,6 +11459,10 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
             "genre=Noir&q=Films".to_owned(),
             "year_from=1900&q=Seen".to_owned(),
             "genre=Noir&year_to=1950&sort=added".to_owned(),
+            "studio=noir%20co".to_owned(),
+            format!("studio=Noir%20Co&library={films}"),
+            "studio=Noir%20Co&q=Films".to_owned(),
+            "studio=Noir%20Co&genre=Noir&sort=added".to_owned(),
         ] {
             assert_eq!(
                 titles(&format!("/api/v1/items?{query}"), &viewer).await,
@@ -12196,6 +12204,8 @@ async fn both_genre_list_plans_name_the_same_visible_genres() {
                     n => ["Drama", "comedy", "Action"][(n % 3) as usize],
                 };
                 tx.execute("INSERT INTO ovl_item_genres(item_id,genre) VALUES(?,?)", rusqlite::params![item, genre])?;
+                // Studios: the same names, so both lists must agree.
+                tx.execute("INSERT INTO ovl_item_studios(item_id,studio) VALUES(?,?)", rusqlite::params![item, genre])?;
                 if n % 100 == 1 || n % 100 == 2 {
                     tx.execute("INSERT INTO ovl_item_ratings(item_id,label,age,source) VALUES(?,'R',17,'manual')", [item])?;
                 }
@@ -12226,6 +12236,19 @@ async fn both_genre_list_plans_name_the_same_visible_genres() {
                 let fold = |v: &[String]| v.iter().map(|g| g.to_ascii_lowercase()).collect::<Vec<_>>();
                 assert_eq!(fold(&by_title), fold(&by_name), "{id} {library:?}");
                 assert_eq!(fold(&found), fold(&by_name), "{id} {library:?}");
+                // Studios: the same answer from both of their plans, in the
+                // same visible spelling, as the genres.
+                let (studios, studio_plan) = ovl_server::api::facet_names(c, user, library, ovl_server::api::Facet::Studio)?;
+                assert_eq!((&studios, studio_plan), (&found, plan), "{id} {library:?}");
+                let (studio_names, studio_titles) = ovl_server::api::studio_plans();
+                for sql in [studio_names, studio_titles] {
+                    assert!(!sql.contains("genre"), "{sql}");
+                    let direct: Vec<String> = c
+                        .prepare(sql)?
+                        .query_map(rusqlite::params![library, user.admin, user.id, l, unknown, unrated, l], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?;
+                    assert_eq!(fold(&direct), fold(&by_name), "studios {id} {library:?}");
+                }
                 titles.push((id, library, plan, fold(&found)));
                 // The reader's "Mixed" is the visible (unrated) spelling.
                 if id == 7 && library != Some(2) {
@@ -12810,6 +12833,11 @@ async fn studios_come_from_nfos_follow_access_and_series() {
     scan_and_wait(&app).await;
     assert_eq!(names(&admin, "studio=Network").await, ["Show 1"]);
     assert_eq!(names(&admin, "genre=Finale").await, ["Show 1"]);
+    // A removed tvshow.nfo clears what episode 1 took from it.
+    std::fs::remove_file(tv.join("Show").join("tvshow.nfo")).unwrap();
+    scan_and_wait(&app).await;
+    assert!(names(&admin, "studio=Network").await.is_empty());
+    assert_eq!(names(&admin, "studio=Guest%20Co").await, ["Show 2"]);
     // A removed NFO clears the film's studios.
     std::fs::remove_file(films.join("Alpha.nfo")).unwrap();
     scan_and_wait(&app).await;

@@ -12,8 +12,12 @@ let genres:Genre[]=[],studios:Studio[]=[];
 const asciiLower=(s:string)=>s.replace(/[A-Z]/g,c=>c.toLowerCase());
 // The genres and studios of the chosen library (or all), for the Genre and
 // Studio choices.
+// Each list loads on its own: one failing leaves the other, and the rest of
+// the page, working (a failed list shows as empty and is reported).
 async function loadGenres(){const chosen=library;const scope=chosen?'?library='+encodeURIComponent(chosen):'';
- const [list,studioList]:[Genre[],Studio[]]=await Promise.all([api('genres'+scope),api('studios'+scope)]);if(chosen!==library)return;genres=list;studios=studioList;
+ const [genreResult,studioResult]=await Promise.allSettled([api('genres'+scope) as Promise<Genre[]>,api('studios'+scope) as Promise<Studio[]>]);if(chosen!==library)return;
+ const list=genreResult.status==='fulfilled'?genreResult.value:[];const studioList=studioResult.status==='fulfilled'?studioResult.value:[];genres=list;studios=studioList;
+ for(const r of [genreResult,studioResult])if(r.status==='rejected')error=r.reason instanceof Error?r.reason.message:String(r.reason);
  // A name the new list lacks would filter out everything unseen; drop it.
  let dropped=false;
  if(genreFilter&&!list.some(g=>asciiLower(g.genre)===asciiLower(genreFilter))){genreFilter='';dropped=true;}

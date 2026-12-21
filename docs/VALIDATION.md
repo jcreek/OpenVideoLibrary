@@ -4550,6 +4550,15 @@ The web library view has a Studio choice, shown when any studio exists. It
 is loaded with the genres for the chosen library, and a studio the new list
 lacks is dropped.
 
+Notes:
+- Music NFOs' `<studio>` elements are read too, since the NFO reading does
+  not depend on the library kind.
+- A smart collection saved with `Studio` cannot be read by an older build,
+  because rules refuse unknown fields. The same was already true of `Genre`.
+- Each scanned file now has one more indexed read of its stored studios.
+  An episode with its own genres but no studio now also reads the series'
+  `tvshow.nfo`, which is cached per folder. Neither cost was measured.
+
 Performance: the studio plans were not timed separately. They are the
 measured genre plans, with the same text over a table and index of the same
 shape, so their cost follows the genre figures above for the same number of
@@ -4572,3 +4581,20 @@ Tests:
 - Playwright (Chromium as Chrome, Firefox, WebKit), "library filters find
   unwatched, starred and newest titles and save them", adds the fixture's
   studio to the filter and to the saved smart collection's rule and name.
+
+Review: no blocking findings. Fixed:
+- Important: the studio filter's branches for a common studio (over 2000
+  titles) and with a library were never run. The few/many test now runs the
+  studio filter in both states, alone, with a library, with a search and
+  with a genre.
+- Important: nothing showed that a parental limit hides a studio from the
+  list, or which spelling is shown. The two-plan test now gives every title
+  a studio as well as a genre. The studio list must match the genre list,
+  plan and spelling for each reader, and both studio SQL texts are run
+  directly.
+- Minor: the derived SQL is checked to hold no "genre". The plan comment is
+  back on `genre_names`.
+- Minor: the web view loads genres and studios each on its own, so one
+  failing does not stop the other or the rest of the page.
+- Minor: a removed `tvshow.nfo` clearing inherited studios is now tested.
+- Minor: the notes above on music NFOs, older builds and scan cost.

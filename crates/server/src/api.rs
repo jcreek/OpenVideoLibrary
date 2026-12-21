@@ -902,14 +902,6 @@ pub const GENRES_BY_TITLE_SQL: &str = "SELECT g.genre FROM media_files f JOIN ov
         AND (?2 OR l.id IN(SELECT a.library_id FROM access a WHERE a.user_id=?3)))
     AND (?4>=1000 OR coalesce((SELECT coalesce(r.age,?5) FROM ovl_item_ratings r WHERE r.item_id=f.item_id),?6)<=?7)
     GROUP BY g.genre ORDER BY g.genre LIMIT 500";
-/// The genre names a reader may see, and which plan found them ("titles"
-/// or "names"). Reading the reachable titles' genres costs a read of each
-/// of their genre rows; walking the names costs a read of every row of each
-/// name no reachable title has. A reader who may open at most half the
-/// files starts from those titles, others walk the names. With similar
-/// genres per title and a parental limit hiding few titles, either reads
-/// about half of all genre rows at most; the parental limit is not counted,
-/// so a reach it mostly hides can read up to every genre row.
 /// Names a title can be listed under, each kept in its own table with the
 /// same shape and read with the same plans.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -925,12 +917,25 @@ static STUDIO_PLANS: std::sync::LazyLock<(String, String)> = std::sync::LazyLock
     };
     (studios(GENRES_SQL), studios(GENRES_BY_TITLE_SQL))
 });
+/// The genre names a reader may see, and which plan found them ("titles"
+/// or "names"). Reading the reachable titles' genres costs a read of each
+/// of their genre rows; walking the names costs a read of every row of each
+/// name no reachable title has. A reader who may open at most half the
+/// files starts from those titles, others walk the names. With similar
+/// genres per title and a parental limit hiding few titles, either reads
+/// about half of all genre rows at most; the parental limit is not counted,
+/// so a reach it mostly hides can read up to every genre row.
 pub fn genre_names(
     c: &rusqlite::Connection,
     u: User,
     library: Option<i64>,
 ) -> rusqlite::Result<(Vec<String>, &'static str)> {
     facet_names(c, u, library, Facet::Genre)
+}
+/// The studio plans, [`GENRES_SQL`] and [`GENRES_BY_TITLE_SQL`] over the
+/// studios table, for tests and the profiler.
+pub fn studio_plans() -> (&'static str, &'static str) {
+    (&STUDIO_PLANS.0, &STUDIO_PLANS.1)
 }
 /// As [`genre_names`], for any [`Facet`].
 pub fn facet_names(
