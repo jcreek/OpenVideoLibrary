@@ -5172,3 +5172,43 @@ Runs on dcb3a7b:
   - Library cards load each picture whole as their background. There are no
     thumbnails, so a page of large photos costs their full size.
   - No EXIF dates or orientation, albums, slideshows, RAW or HEIC.
+- The N100 run on b9216ad failed clippy, integration and software-media. The
+  scan unit tests still passed the old music flag; the local build had not
+  compiled them. Fixed in the follow-up commit.
+- Independent review of b9216ad: no blocking findings. Disposition:
+  - Pictures of 20 MiB or more had no artwork, so they showed nowhere (fixed).
+    The viewer now loads `/file`, which has no size bound. The card stays
+    blank for such a picture.
+  - NAS system folders were indexed (fixed): Synology `@eaDir` thumbnails,
+    `#recycle`, `#snapshot` and `@Recycle`, in any case.
+  - A cached matched poster replaced the picture (fixed): the artwork cache
+    is not read for photos.
+  - The test now also covers:
+    - upper-case `.JPG`, GIF and WebP artwork types and bytes;
+    - the size bound (404 artwork, 206 `/file`);
+    - the poster cache;
+    - NAS folders;
+    - a symlink to a hidden picture.
+  - Mutation checks: without the NAS names, `Deleted` and
+    `SYNOPHOTO_THUMB_XL` are indexed and the test fails. Without the cache
+    skip, the test fails with the poster's bytes.
+  - Review point 5 (a symlink getting around the hidden filter) does not
+    apply. Scans never follow links (`follow_links(false)`, and only regular
+    files are indexed), so a check on the link's target was dead code and was
+    removed. The test pins that the link is not indexed.
+- Recorded, not fixed:
+  - Responses carry `Cache-Control: no-store`, so every grid view and the
+    viewer download pictures again. The default all-libraries view mixes
+    photos in with films. Thumbnails are the planned fix; letting the
+    browser keep personal photos on disk was not chosen. Nothing measured.
+  - An older build reads the library as films. It would index phone clips
+    (`.mov`/`.mp4`) into it, which the new build shows as broken PHOTO cards,
+    and mark a picture-only folder offline. Nothing is deleted.
+  - Parental "block unrated" hides every picture, because pictures carry no
+    rating.
+  - The web viewer decides a picture by the loaded library list. An item
+    opened before that list loads is probed, and refused with 422.
+  - `/probe` and `/subtitles` still accept pictures, under the usual
+    inspection bounds.
+  - The viewer keeps "Mark watched" and the metadata form, and has no
+    favourites toolbar. GIF cards animate together.

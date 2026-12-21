@@ -13886,6 +13886,26 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
     std::fs::create_dir(dir.join(".thumbnails")).unwrap();
     std::fs::write(dir.join(".thumbnails/Beach.jpg"), b"cached").unwrap();
     std::fs::write(dir.join("Holiday/._Beach.jpg"), b"resource").unwrap();
+    // NAS system folders: Synology thumbnails, recycle bins and snapshots.
+    std::fs::create_dir_all(dir.join("Holiday/@eaDir/Beach.jpg")).unwrap();
+    std::fs::write(
+        dir.join("Holiday/@eaDir/Beach.jpg/SYNOPHOTO_THUMB_XL.jpg"),
+        b"thumb",
+    )
+    .unwrap();
+    std::fs::create_dir(dir.join("#recycle")).unwrap();
+    std::fs::write(dir.join("#recycle/Deleted.jpg"), b"deleted").unwrap();
+    // Scans never follow links, so a link to a hidden picture is not indexed.
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir.join(".Hidden.jpg"), dir.join("Linked.jpg")).unwrap();
+    // Every picture type, in any case; one past the artwork bound.
+    std::fs::write(dir.join("Upper.JPG"), b"upper").unwrap();
+    std::fs::write(dir.join("Moving.gif"), b"moving").unwrap();
+    std::fs::write(dir.join("Modern.webp"), b"modern").unwrap();
+    std::fs::File::create(dir.join("Panorama.jpg"))
+        .unwrap()
+        .set_len(21 << 20)
+        .unwrap();
     let other = std::fs::canonicalize(root.path()).unwrap().join("other");
     std::fs::create_dir(&other).unwrap();
     std::fs::write(other.join("Private.jpg"), b"private").unwrap();
@@ -13939,7 +13959,12 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
     let all = titles(&admin).await;
     let names: Vec<&str> = all.iter().map(|(t, _)| t.as_str()).collect();
     // Titled by file name; the NFO beside a picture is not read.
-    assert_eq!(names, ["Beach", "Private", "Sunset"]);
+    assert_eq!(
+        names,
+        [
+            "Beach", "Modern", "Moving", "Panorama", "Private", "Sunset", "Upper"
+        ]
+    );
     let id = |title: &str| all.iter().find(|(t, _)| t == title).unwrap().1;
     let fetch = async |token: &str, path: String| {
         let response = router
@@ -13974,6 +13999,40 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
     assert_eq!(status, 200);
     assert_eq!(kind.as_deref(), Some("image/jpeg"));
     assert_eq!(body, b"beach");
+    for (title, mime, bytes) in [
+        ("Upper", "image/jpeg", &b"upper"[..]),
+        ("Moving", "image/gif", b"moving"),
+        ("Modern", "image/webp", b"modern"),
+    ] {
+        let (status, kind, body) =
+            fetch(&admin, format!("/api/v1/items/{}/artwork", id(title))).await;
+        assert_eq!(status, 200, "{title}");
+        assert_eq!(kind.as_deref(), Some(mime), "{title}");
+        assert_eq!(body, bytes, "{title}");
+    }
+    // A picture past the artwork bound has no artwork, but is viewed whole.
+    let (status, _, _) = fetch(&admin, format!("/api/v1/items/{}/artwork", id("Panorama"))).await;
+    assert_eq!(status, 404);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/items/{}/file", id("Panorama")))
+                .header("Authorization", format!("Bearer {admin}"))
+                .header("Range", "bytes=0-0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 206);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
+    // A matched poster in the artwork cache never replaces a picture.
+    let cache = app.config.data.join("artwork");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join(format!("{}.jpg", id("Beach"))), b"poster").unwrap();
+    let (_, _, body) = fetch(&admin, format!("/api/v1/items/{}/artwork", id("Beach"))).await;
+    assert_eq!(body, b"beach");
     // Pictures are viewed, never played.
     let (status, v) = request(
         &router,
@@ -13996,7 +14055,10 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
     assert_eq!(status, 201, "{v}");
     let viewer = account(&router, "viewer").await;
     let seen: Vec<String> = titles(&viewer).await.into_iter().map(|(t, _)| t).collect();
-    assert_eq!(seen, ["Beach", "Sunset"]);
+    assert_eq!(
+        seen,
+        ["Beach", "Modern", "Moving", "Panorama", "Sunset", "Upper"]
+    );
     let (status, _, _) = fetch(&viewer, format!("/api/v1/items/{}/artwork", id("Private"))).await;
     assert_eq!(status, 404);
     let (status, _, body) = fetch(&viewer, format!("/api/v1/items/{}/file", id("Beach"))).await;

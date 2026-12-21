@@ -471,6 +471,19 @@ pub enum Kind {
     Photo,
 }
 
+/// Whether `path`, beneath `root`, passes through a folder or file a photo
+/// library does not show: a hidden one, or a NAS system folder.
+pub fn hidden_photo_path(root: &Path, path: &Path) -> bool {
+    path.strip_prefix(root).is_ok_and(|relative| {
+        relative.components().any(|c| {
+            let name = c.as_os_str().to_string_lossy();
+            name.starts_with('.')
+                || ["@eadir", "#recycle", "#snapshot", "@recycle"]
+                    .contains(&name.to_ascii_lowercase().as_str())
+        })
+    })
+}
+
 /// Picture files a photo library indexes.
 pub const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif"];
 
@@ -547,14 +560,9 @@ fn discover(
             continue;
         }
         // Photo folders hold hidden copies and caches: macOS `._` resource
-        // files, `.thumbnails` and the like. None of them is a picture to show.
-        if kind == Kind::Photo
-            && p.strip_prefix(root).is_ok_and(|relative| {
-                relative
-                    .components()
-                    .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
-            })
-        {
+        // files, `.thumbnails`, and NAS folders such as Synology's `@eaDir`
+        // thumbnails and `#recycle`. None of them is a picture to show.
+        if kind == Kind::Photo && hidden_photo_path(root, p) {
             continue;
         }
         let real = match std::fs::canonicalize(p) {
@@ -1032,16 +1040,16 @@ mod tests {
         // A root that is really gone is recorded as offline, and back, online.
         let away = root.path().join("away");
         std::fs::rename(&media, &away).unwrap();
-        assert!(!super::full_library(&app, id, media.clone(), false).await);
+        assert!(!super::full_library(&app, id, media.clone(), super::Kind::Video).await);
         assert!(offline().await);
         std::fs::rename(&away, &media).unwrap();
-        assert!(super::full_library(&app, id, media.clone(), false).await);
+        assert!(super::full_library(&app, id, media.clone(), super::Kind::Video).await);
         assert!(!offline().await);
         // A scan stopped by shutdown leaves that state alone, even with the
         // root gone.
         std::fs::rename(&media, &away).unwrap();
         app.cancel.cancel();
-        assert!(!super::full_library(&app, id, media, false).await);
+        assert!(!super::full_library(&app, id, media, super::Kind::Video).await);
         assert!(
             !offline().await,
             "a cancelled scan marked the library offline"

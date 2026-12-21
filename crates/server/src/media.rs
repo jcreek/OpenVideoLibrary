@@ -1035,7 +1035,9 @@ pub async fn artwork(
 ) -> Result<Response> {
     let (path, _, kind) = item_with_kind(&app, u, id).await?;
     let cache = app.config.data.join("artwork").join(format!("{id}.jpg"));
-    if let Ok(real) = tokio::fs::canonicalize(&cache).await
+    // A picture is its own artwork: a matched poster never replaces it.
+    if kind != "photo"
+        && let Ok(real) = tokio::fs::canonicalize(&cache).await
         && real == cache
         && let Ok(metadata) = tokio::fs::metadata(&real).await
         && metadata.is_file()
@@ -1063,7 +1065,8 @@ pub async fn artwork(
     ];
     let candidates = if kind == "photo" {
         // A picture is its own artwork. No thumbnail is made: the file is
-        // served whole, under the same size bound as any artwork.
+        // served whole, under the same 20 MiB bound as any artwork (larger
+        // pictures have none, and are viewed through `/file`).
         vec![path.clone()]
     } else if kind == "music" {
         album_covers
