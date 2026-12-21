@@ -163,9 +163,12 @@ async fn validate(app: &Arc<App>, u: User, b: &Write) -> Result<Vec<i64>> {
     if let Some(names) = &b.shared_with
         && ((!b.shared && !names.is_empty())
             || names.len() > MAX_READERS
-            || names
-                .iter()
-                .any(|n| n.is_empty() || n.chars().count() > 200)
+            || names.iter().any(|n| {
+                n.trim() != n
+                    || n.is_empty()
+                    || n.chars().count() > 200
+                    || n.chars().any(char::is_control)
+            })
             || names.iter().collect::<std::collections::HashSet<_>>().len() != names.len())
     {
         return Err(Error::new(400, "invalid list sharing"));
@@ -206,7 +209,7 @@ const MAX_READERS: usize = 50;
 /// are shown to its owner only.
 /// A share on a queue or filters on a non-collection, which an older build
 /// could leave behind by changing a list's kind, count as absent.
-const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id)),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id),CASE WHEN l.owner_id=?1 THEN (SELECT json_group_array(name) FROM (SELECT u.name FROM ovl_list_readers r JOIN users u ON u.id=r.user_id WHERE r.list_id=l.id ORDER BY u.name)) ELSE '[]' END";
+const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id)),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id),CASE WHEN l.owner_id=?1 AND NOT EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) THEN (SELECT json_group_array(name) FROM (SELECT u.name FROM ovl_list_readers r JOIN users u ON u.id=r.user_id WHERE r.list_id=l.id ORDER BY u.name)) ELSE '[]' END";
 /// Lists `?1` may read without owning them: shared with every account, or
 /// with `?1` by name.
 const SHARED: &str = "l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id AND r.user_id=?1))";
@@ -337,6 +340,7 @@ pub async fn delete(
 fn set_options(c: &rusqlite::Connection, id: i64, owner: i64, b: &Write) -> Result<()> {
     let everyone = |c: &rusqlite::Connection| -> Result<()> {
         c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+        c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
         c.execute(
             "INSERT OR IGNORE INTO ovl_list_shares(list_id) VALUES(?)",
             [id],
@@ -347,11 +351,15 @@ fn set_options(c: &rusqlite::Connection, id: i64, owner: i64, b: &Write) -> Resu
         (_, false) => {
             c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
             c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+            c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
         }
-        // An update that does not say keeps who the list is shared with.
+        // An update that does not say keeps who the list is shared with: a
+        // limited list stays limited, even once its readers are gone, unless
+        // it is also shared with everyone (as an older build may leave it).
         (None, true) => {
             let limited: bool = c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?)",
+                "SELECT EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)
+                 AND NOT EXISTS(SELECT 1 FROM ovl_list_shares WHERE list_id=?1)",
                 [id],
                 |r| r.get(0),
             )?;
@@ -363,6 +371,10 @@ fn set_options(c: &rusqlite::Connection, id: i64, owner: i64, b: &Write) -> Resu
         (Some(names), true) => {
             c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
             c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+            c.execute(
+                "INSERT OR IGNORE INTO ovl_list_limited(list_id) VALUES(?)",
+                [id],
+            )?;
             for name in names {
                 let reader: Option<i64> = c
                     .query_row("SELECT id FROM users WHERE name=?", [name], |r| r.get(0))

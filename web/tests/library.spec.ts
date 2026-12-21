@@ -1987,6 +1987,16 @@ test('a list shared with one account is hidden from the others',async({page,brow
   await page.getByRole('button',{name:'Save sharing',exact:true}).click();
   await expect(page.getByText('unknown account').first()).toBeVisible();
   expect(await visibleTo('share-other')).toBe(true);
+  // Limited, then unshared, then shared with everyone: the page says so.
+  await page.getByLabel('Share only with',{exact:true}).fill('share-friend');
+  await page.getByRole('button',{name:'Save sharing',exact:true}).click();
+  await expect(page.locator('.hint').filter({hasText:'Shared with share-friend only.'})).toBeVisible();
+  await page.getByRole('button',{name:'Stop sharing',exact:true}).click();
+  await page.getByRole('button',{name:'Share with everyone',exact:true}).click();
+  await expect(page.locator('.hint').filter({hasText:'Shared with every account.'})).toBeVisible();
+  await expect(page.locator('.hint').filter({hasText:'share-friend only'})).toHaveCount(0);
+  await expect(page.getByLabel('Share only with',{exact:true})).toHaveValue('');
+  expect(await visibleTo('share-other')).toBe(true);
  }finally{await page.request.delete('/api/v1/lists/'+id,{headers});}
 });
 

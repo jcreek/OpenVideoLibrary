@@ -211,3 +211,9 @@ CREATE TABLE IF NOT EXISTS ovl_list_readers (
  PRIMARY KEY(list_id,user_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_list_readers_user ON ovl_list_readers(user_id,list_id);
+-- Lists limited to named accounts, kept even when every named account is
+-- gone, so a save that does not name readers never opens such a list to
+-- every account. A share-with-everyone row wins over it.
+CREATE TABLE IF NOT EXISTS ovl_list_limited (
+ list_id INTEGER PRIMARY KEY REFERENCES ovl_lists(id) ON DELETE CASCADE
+);

@@ -33,6 +33,11 @@ accounts, keys, paths) out of this public file.
    The web UI warns before sharing. Decide whether that is acceptable for your
    household, or whether accounts should get a separate display name (not
    built). Nothing is blocked meanwhile.
+   Related: sharing a list with chosen accounts takes their sign-in names,
+   and an unknown name is refused. So any signed-in account can check
+   whether a name exists, with no rate limit. Decide whether that is
+   acceptable, or whether sharing should pick from a list of display names,
+   or be rate-limited (neither built).
 6. **Notifications and scheduled reports.** Choose a delivery channel, if
    any: email (an SMTP relay and sender address), webhooks (a URL you
    control), or push through a provider. Each sends data off the server, so

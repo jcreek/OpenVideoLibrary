@@ -13685,5 +13685,108 @@ async fn lists_can_be_shared_with_chosen_accounts_only() {
         .await
         .unwrap();
     assert_eq!(open(owner).await.1["shared_with"], json!(["other"]));
+    let revision = || async { open(owner).await.1["revision"].as_i64().unwrap() };
+    // Its sole reader gone, a save that names no readers (a stale page's
+    // reorder) keeps the list from every account.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"third","Password":"test-password-123","Libraries":[films]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let third = account(&router, "third").await;
+    app.db
+        .call(|c| {
+            c.execute("DELETE FROM users WHERE name='other'", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(open(owner).await.1["shared"], json!(false));
+    let r = revision().await;
+    assert_eq!(
+        save(
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true})
+        )
+        .await
+        .0,
+        200
+    );
+    assert!(
+        names(&third).await.is_empty(),
+        "a limited list was opened to every account"
+    );
+    assert_eq!(open(&third).await.0, 404);
+    // Names that are not exact, and a limited list made a queue, are refused.
+    let r = revision().await;
+    assert_eq!(save(json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true,"SharedWith":["third"]})).await.0, 200);
+    let r = revision().await;
+    for body in [
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true,"SharedWith":["third "]}),
+        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true,"SharedWith":["thi\u{7}rd"]}),
+        json!({"Kind":"queue","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true}),
+    ] {
+        assert_eq!(save(body.clone()).await.0, 400, "{body}");
+    }
+    // Both kinds of share at once (an older build sharing a limited list
+    // with everyone): everyone wins, and the owner is told so.
+    app.db
+        .call(move |c| {
+            c.execute("INSERT INTO ovl_list_shares(list_id) VALUES(?)", [list])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(open(owner).await.1["shared_with"], json!([]));
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"fourth","Password":"test-password-123","Libraries":[films]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let fourth = account(&router, "fourth").await;
+    assert_eq!(names(&fourth).await, ["Picks"]);
+    let r = revision().await;
+    assert_eq!(
+        save(
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":r,"Shared":true})
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        names(&fourth).await,
+        ["Picks"],
+        "a save without names keeps it shared with everyone"
+    );
+    // A smart collection limited to one account keeps its filters from it.
+    let (status, v) = request(&router, "POST", "/api/v1/lists", Some(owner), Some(json!({"Kind":"collection","Name":"Smart","ItemIDs":[],"Shared":true,"SharedWith":["third"],"Rule":{"Query":"Alpha","Library":films}}))).await;
+    assert_eq!(status, 201, "{v}");
+    let (status, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{}", v["id"]),
+        Some(&third),
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        (
+            v["smart"].clone(),
+            v["rule"].clone(),
+            v["shared_with"].clone()
+        ),
+        (json!(true), Value::Null, json!([]))
+    );
+    assert_eq!(v["entries"].as_array().unwrap().len(), 1);
+    assert!(!names(&fourth).await.contains(&"Smart".to_owned()));
     app.shutdown().await;
 }

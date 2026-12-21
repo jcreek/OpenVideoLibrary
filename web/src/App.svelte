@@ -448,8 +448,8 @@ async function saveSmart(){
 // Shares or unshares a list without changing its titles.
 async function toggleShare(list:MediaList){
  if(!list.smart&&list.entries.length!==list.entry_count)throw Error('Some saved titles are unavailable. Restore access before changing this list.');
- const result=await api('lists/'+list.id,'PUT',{Kind:list.kind,Name:list.name,ItemIDs:list.smart?[]:list.entries.map(e=>e.item.id),Revision:list.revision,Cursor:list.cursor,Shared:!list.shared,...(list.rule?{Rule:list.rule}:{})});
- if(activeList?.id===list.id)activeList={...list,revision:result.revision,shared:!list.shared};await loadLists();
+ const result=await api('lists/'+list.id,'PUT',{Kind:list.kind,Name:list.name,ItemIDs:list.smart?[]:list.entries.map(e=>e.item.id),Revision:list.revision,Cursor:list.cursor,Shared:!list.shared,SharedWith:[],...(list.rule?{Rule:list.rule}:{})});
+ if(activeList?.id===list.id)activeList={...list,revision:result.revision,shared:!list.shared,shared_with:[]};await loadLists();
 }
 // Limits a list to the named accounts (comma-separated), or with no names
 // shares it with every account if it was shared.
@@ -459,7 +459,7 @@ async function shareWith(list:MediaList,text:string){
  const shared=names.length>0||list.shared;
  const result=await api('lists/'+list.id,'PUT',{Kind:list.kind,Name:list.name,ItemIDs:list.smart?[]:list.entries.map(e=>e.item.id),Revision:list.revision,Cursor:list.cursor,Shared:shared,SharedWith:names,...(list.rule?{Rule:list.rule}:{})});
  if(activeList?.id===list.id)activeList={...list,revision:result.revision,shared,shared_with:[...names].sort()};await loadLists();
- notice=names.length?'Shared with '+names.join(', ')+' only.':shared?'Shared with every account.':'Not shared.';
+ notice=names.length?'Shared with '+[...names].sort().join(', ')+' only.':shared?'Shared with every account.':'Not shared.';
 }
 async function addToList(){
  const item=selected,listID=targetListID;

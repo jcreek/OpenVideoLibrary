@@ -4954,6 +4954,13 @@ How it is stored and written:
 - An empty `SharedWith` shares with every account.
 - Leaving `SharedWith` out keeps who the list is shared with, so older
   clients that save the whole list (to reorder it, say) do not widen it.
+  A limited list is marked in `ovl_list_limited`, so it stays limited even
+  once every named account is gone.
+- A share-with-everyone row wins over named readers. An older build can
+  leave both, by sharing a limited list (which it shows as private) with
+  everyone. The owner is then shown it as shared with every account.
+- Names must match exactly, as at sign-in (case-sensitive). Names with
+  spaces at either end, or with control characters, are refused.
 - Unsharing clears the readers. Removing an account removes it from every
   list (foreign key cascade).
 - Refused (400), changing nothing: an unknown account, the owner, a
@@ -4990,3 +4997,27 @@ Tests:
   - the field kept after a reload;
   - clearing it shares with every account;
   - an unknown account is refused and nothing changes.
+
+Review: no blocking findings. Fixed:
+- Important: when a list's only named reader was deleted, a save that
+  named no readers, with `Shared` true (a stale page's reorder), opened the
+  list to every account. The `ovl_list_limited` marker now keeps it
+  limited. The API test deletes the sole reader, saves that way, and checks
+  that a third account cannot see the list. That test fails with the old
+  check, which was confirmed by reverting it.
+- Important: "Stop sharing" then "Share with everyone" left the page
+  naming the old reader, and refilled the field with it. The toggle now
+  sends an empty `SharedWith` and clears the names. This sequence is added
+  to the browser test.
+- The mixed state an older build can leave is now shown as shared with
+  everyone, and a later save keeps it that way (API test inserts both).
+- Names are checked on the server too (no spaces at either end, no control
+  characters).
+- The notice now orders names as the hint does.
+- Added API tests:
+  - a limited list made a queue is refused;
+  - a smart collection limited to one account keeps its filters from that
+    reader and is hidden from others.
+
+Recorded, not fixed: the account-name disclosure is listed as a decision in
+OWNER-ACTIONS.
