@@ -1051,34 +1051,56 @@ fn picture_format(path: &FsPath) -> Option<&'static str> {
     }
 }
 
+/// Opens a picture and reads its identity (size and modification time) on
+/// the tracked blocking pool, bounded like any media open.
+async fn open_picture(app: &App, path: &FsPath) -> Result<(std::fs::File, u64, u128)> {
+    let path = path.to_owned();
+    bounded_blocking(
+        &app.tasks,
+        OPEN_TIMEOUT,
+        ("media open timed out", "media worker failed"),
+        move || {
+            let file = open_registered_file(&path)?;
+            let metadata = file.metadata()?;
+            if !metadata.is_file() {
+                return Err(std::io::Error::other("not a regular file"));
+            }
+            let modified = metadata
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos());
+            Ok((file, metadata.len(), modified))
+        },
+    )
+    .await?
+    .map_err(|_| Error::new(404, "media unavailable"))
+}
+
+/// A kept thumbnail, if whole: a regular file, within bounds, from a JPEG's
+/// start marker to its end marker.
+async fn cached_thumbnail(path: PathBuf) -> Option<Vec<u8>> {
+    let meta = tokio::fs::symlink_metadata(&path).await.ok()?;
+    if !meta.is_file() || meta.len() > 2 << 20 {
+        return None;
+    }
+    let jpeg = tokio::fs::read(&path).await.ok()?;
+    (jpeg.starts_with(&[0xff, 0xd8]) && jpeg.ends_with(&[0xff, 0xd9])).then_some(jpeg)
+}
+
 /// A picture's thumbnail: a JPEG at most [`THUMBNAIL_SIZE`] on its longer
-/// side, made once per version of the file and kept in a bounded cache.
+/// side, made once per version of the file and kept in a bounded cache,
+/// one folder per item.
 async fn photo_thumbnail(app: &Arc<App>, id: i64, path: PathBuf) -> Result<Response> {
     let format = picture_format(&path).ok_or_else(|| Error::new(404, "no local artwork"))?;
-    let (file, _) = open_media(app, &path).await?;
-    let metadata = file.metadata()?;
-    if metadata.len() > THUMBNAIL_SOURCE_BYTES {
-        return Err(Error::new(404, "picture too large for a thumbnail"));
-    }
-    let modified = metadata
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |d| d.as_nanos());
-    let folder = app.config.data.join("thumbnails");
-    let name = format!("{id}-{modified}-{}.jpg", metadata.len());
-    let cached = folder.join(&name);
-    let read = |cached: PathBuf| async move {
-        let meta = tokio::fs::symlink_metadata(&cached).await.ok()?;
-        if !meta.is_file() || meta.len() > 2 << 20 {
-            return None;
-        }
-        tokio::fs::read(&cached).await.ok()
-    };
-    if let Some(jpeg) = read(cached.clone()).await {
+    let folder = app.config.data.join("thumbnails").join(id.to_string());
+    let (_, len, modified) = open_picture(app, &path).await?;
+    let name = |len: u64, modified: u128| format!("{modified}-{len}.jpg");
+    if let Some(jpeg) = cached_thumbnail(folder.join(name(len, modified))).await {
         return Ok(([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response());
     }
-    // Wait a while for a slot: a page of new pictures asks for many at once.
+    // Wait a while for a slot, holding no file: a page of new pictures asks
+    // for many at once.
     let slot = tokio::time::timeout(
         Duration::from_secs(30),
         app.thumbnails.clone().acquire_owned(),
@@ -1086,8 +1108,14 @@ async fn photo_thumbnail(app: &Arc<App>, id: i64, path: PathBuf) -> Result<Respo
     .await
     .map_err(|_| Error::new(503, "thumbnails busy"))?
     .map_err(|_| Error::new(503, "thumbnails unavailable"))?;
-    // Another request may have made it while this one waited.
-    if let Some(jpeg) = read(cached.clone()).await {
+    // Open again: the picture may have changed, or another request may have
+    // made its thumbnail, while this one waited.
+    let (file, len, modified) = open_picture(app, &path).await?;
+    if len > THUMBNAIL_SOURCE_BYTES {
+        return Err(Error::new(404, "picture too large for a thumbnail"));
+    }
+    let name = name(len, modified);
+    if let Some(jpeg) = cached_thumbnail(folder.join(&name)).await {
         return Ok(([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response());
     }
     let mut args: Vec<String> = ["-nostdin", "-v", "error"]
@@ -1152,50 +1180,60 @@ async fn photo_thumbnail(app: &Arc<App>, id: i64, path: PathBuf) -> Result<Respo
             e
         }
     })?;
-    if !jpeg.starts_with(b"\xff\xd8") {
+    if !jpeg.starts_with(&[0xff, 0xd8]) || !jpeg.ends_with(&[0xff, 0xd9]) {
         return Err(Error::new(404, "picture could not be read"));
     }
-    store_thumbnail(app, folder, name, id, jpeg.clone()).await;
+    store_thumbnail(app, folder, name, jpeg.clone()).await;
     Ok(([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response())
 }
 
-/// Keeps a thumbnail, best effort: it replaces older versions of the same
-/// picture's, and the oldest thumbnails go once the cache is over its bound.
-/// Nothing is kept when the data disk is short of its reserve.
-async fn store_thumbnail(app: &Arc<App>, folder: PathBuf, name: String, id: i64, jpeg: Vec<u8>) {
+/// Distinguishes the temporary files of thumbnails written at once.
+static THUMBNAIL_WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Keeps a thumbnail in its item's folder, best effort: it replaces older
+/// versions of the same picture's, and the oldest thumbnails go once the
+/// cache is over its bound. Nothing is kept when the data disk is short of
+/// its reserve.
+async fn store_thumbnail(app: &Arc<App>, folder: PathBuf, name: String, jpeg: Vec<u8>) {
     let reserve = app.config.min_free_bytes;
     let app2 = app.clone();
     let work = app.tasks.spawn_blocking(move || -> std::io::Result<()> {
+        let cache = folder.parent().map(FsPath::to_owned).unwrap_or_default();
         std::fs::create_dir_all(&folder)?;
         if fs2::available_space(&folder)? < reserve.saturating_add(jpeg.len() as u64) {
             return Ok(());
         }
-        let prefix = format!("{id}-");
+        // Each write has its own temporary file, so two requests making the
+        // same thumbnail never write into one file.
+        let n = THUMBNAIL_WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let partial = folder.join(format!(".{}-{n}.partial", std::process::id()));
+        std::fs::write(&partial, &jpeg)?;
+        if let Err(error) = std::fs::rename(&partial, folder.join(&name)) {
+            let _ = std::fs::remove_file(&partial);
+            return Err(error);
+        }
         let mut freed = 0u64;
-        for entry in std::fs::read_dir(&folder)? {
-            let entry = entry?;
+        for entry in std::fs::read_dir(&folder)?.flatten() {
             let file = entry.file_name().to_string_lossy().into_owned();
-            if file.starts_with(&prefix) && file != name {
-                let len = entry.metadata().map_or(0, |m| m.len());
-                if std::fs::remove_file(entry.path()).is_ok() {
-                    freed += len;
-                }
+            if file != name
+                && !file.starts_with('.')
+                && let Ok(meta) = entry.metadata()
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                freed += meta.len();
             }
         }
-        let partial = folder.join(format!(".{name}.partial"));
-        std::fs::write(&partial, &jpeg)?;
-        std::fs::rename(&partial, folder.join(&name))?;
         let total = {
             let mut bytes = app2.thumbnail_bytes.lock().unwrap();
             let total = match *bytes {
                 Some(t) => t.saturating_sub(freed).saturating_add(jpeg.len() as u64),
-                None => cache_size(&folder)?,
+                None => cache_size(&cache),
             };
             *bytes = Some(total);
             total
         };
         if total > THUMBNAIL_CACHE_BYTES {
-            let left = evict_thumbnails(&folder, THUMBNAIL_CACHE_BYTES / 10 * 9)?;
+            let left = evict_thumbnails(&cache, THUMBNAIL_CACHE_BYTES / 10 * 9);
             *app2.thumbnail_bytes.lock().unwrap() = Some(left);
         }
         Ok(())
@@ -1205,39 +1243,63 @@ async fn store_thumbnail(app: &Arc<App>, folder: PathBuf, name: String, id: i64,
     }
 }
 
-fn cache_size(folder: &FsPath) -> std::io::Result<u64> {
-    let mut total = 0;
-    for entry in std::fs::read_dir(folder)? {
-        let meta = entry?.metadata()?;
-        if meta.is_file() {
-            total += meta.len();
+/// Every file in the cache's item folders: modification time, length, path.
+/// Files removed meanwhile are skipped.
+fn thumbnail_files(cache: &FsPath) -> Vec<(std::time::SystemTime, u64, PathBuf)> {
+    let mut files = Vec::new();
+    let Ok(folders) = std::fs::read_dir(cache) else {
+        return files;
+    };
+    for folder in folders.flatten() {
+        let Ok(entries) = std::fs::read_dir(folder.path()) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if let Ok(meta) = entry.metadata()
+                && meta.is_file()
+            {
+                files.push((
+                    meta.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    meta.len(),
+                    entry.path(),
+                ));
+            }
         }
     }
-    Ok(total)
+    files
+}
+
+fn cache_size(cache: &FsPath) -> u64 {
+    thumbnail_files(cache).iter().map(|f| f.1).sum()
 }
 
 /// Removes the least recently written thumbnails until at most `keep`
-/// bytes remain; returns the bytes left.
-pub fn evict_thumbnails(folder: &FsPath, keep: u64) -> std::io::Result<u64> {
-    let mut files = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
-        let entry = entry?;
-        let meta = entry.metadata()?;
-        if meta.is_file() {
-            files.push((meta.modified()?, meta.len(), entry.path()));
-        }
-    }
+/// bytes remain, and the item folders left empty; returns the bytes left.
+/// A temporary file written in the last minute is left alone.
+pub fn evict_thumbnails(cache: &FsPath, keep: u64) -> u64 {
+    let mut files = thumbnail_files(cache);
     files.sort();
     let mut total: u64 = files.iter().map(|f| f.1).sum();
-    for (_, len, path) in files {
+    let recent = std::time::SystemTime::now() - Duration::from_secs(60);
+    for (modified, len, path) in files {
         if total <= keep {
             break;
         }
+        let partial = path
+            .file_name()
+            .is_some_and(|n| n.to_string_lossy().starts_with('.'));
+        if partial && modified > recent {
+            continue;
+        }
         if std::fs::remove_file(&path).is_ok() {
-            total -= len;
+            total = total.saturating_sub(len);
+            if let Some(folder) = path.parent() {
+                // Only succeeds once the folder is empty.
+                let _ = std::fs::remove_dir(folder);
+            }
         }
     }
-    Ok(total)
+    total
 }
 
 pub async fn artwork(
@@ -1691,22 +1753,42 @@ mod tests {
     fn thumbnail_eviction_removes_the_oldest_until_under_the_bound() {
         let dir = tempfile::TempDir::new().unwrap();
         let now = std::time::SystemTime::now();
-        for (n, age) in [(1, 300), (2, 200), (3, 100), (4, 0)] {
-            let path = dir.path().join(format!("{n}-0-0.jpg"));
+        // Item folders, oldest first; a fresh temporary file in the oldest
+        // folder, which stays however old the folder's other files are.
+        for (item, name, age) in [
+            (1, "0-100.jpg", 400),
+            (1, ".9-1.partial", 0),
+            (2, "0-100.jpg", 300),
+            (3, "0-100.jpg", 200),
+            (4, "0-100.jpg", 100),
+        ] {
+            let folder = dir.path().join(item.to_string());
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join(name);
             std::fs::write(&path, [0u8; 100]).unwrap();
             let file = std::fs::File::options().write(true).open(&path).unwrap();
             file.set_modified(now - std::time::Duration::from_secs(age))
                 .unwrap();
         }
-        assert_eq!(super::evict_thumbnails(dir.path(), 250).unwrap(), 200);
-        let mut left: Vec<String> = std::fs::read_dir(dir.path())
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
+        assert_eq!(super::cache_size(dir.path()), 500);
+        assert_eq!(super::evict_thumbnails(dir.path(), 250), 200);
+        let mut left: Vec<String> = Vec::new();
+        for folder in std::fs::read_dir(dir.path()).unwrap() {
+            let folder = folder.unwrap();
+            for file in std::fs::read_dir(folder.path()).unwrap() {
+                left.push(format!(
+                    "{}/{}",
+                    folder.file_name().to_string_lossy(),
+                    file.unwrap().file_name().to_string_lossy()
+                ));
+            }
+        }
         left.sort();
-        assert_eq!(left, ["3-0-0.jpg", "4-0-0.jpg"]);
+        assert_eq!(left, ["1/.9-1.partial", "4/0-100.jpg"]);
+        // Emptied item folders go too.
+        assert!(!dir.path().join("2").exists());
         // Under the bound, nothing goes.
-        assert_eq!(super::evict_thumbnails(dir.path(), 1000).unwrap(), 200);
+        assert_eq!(super::evict_thumbnails(dir.path(), 1000), 200);
     }
 
     #[test]

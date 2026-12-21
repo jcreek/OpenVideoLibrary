@@ -14049,6 +14049,9 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
     );
     let (status, _, _) = fetch(&viewer, format!("/api/v1/items/{}/file", id("Private"))).await;
     assert_eq!(status, 404);
+    // Nor its thumbnail: access is checked before anything is made.
+    let (status, _, _) = fetch(&viewer, format!("/api/v1/items/{}/artwork", id("Private"))).await;
+    assert_eq!(status, 404);
     let (status, _, body) = fetch(&viewer, format!("/api/v1/items/{}/file", id("Beach"))).await;
     assert_eq!(status, 200);
     assert_eq!(body, b"beach");
@@ -14160,10 +14163,9 @@ async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
     assert_eq!(artwork(id("Broken")).await.0, 404);
     let cache = app.config.data.join("thumbnails");
     let kept = |id: i64| -> Vec<String> {
-        std::fs::read_dir(&cache)
+        std::fs::read_dir(cache.join(id.to_string()))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .filter(|n| n.starts_with(&format!("{id}-")))
             .collect()
     };
     let wide = id("Wide");
@@ -14172,12 +14174,20 @@ async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
     // Served again from the cache: a marked copy of the kept file comes back.
     let (_, _, again) = artwork(wide).await;
     let marked = {
-        let mut b = again.clone();
-        b.extend_from_slice(b"cached");
+        // Marked before the end marker, so it is still a whole JPEG.
+        let mut b = again[..again.len() - 2].to_vec();
+        b.extend_from_slice(b"cached\xff\xd9");
         b
     };
-    std::fs::write(cache.join(&first[0]), &marked).unwrap();
+    std::fs::write(cache.join(wide.to_string()).join(&first[0]), &marked).unwrap();
     assert_eq!(artwork(wide).await.2, marked);
+    // A truncated thumbnail (no end marker) is made again, never served.
+    std::fs::write(
+        cache.join(wide.to_string()).join(&first[0]),
+        &again[..again.len() / 2],
+    )
+    .unwrap();
+    assert_eq!(artwork(wide).await.2, again);
     // A changed picture gets a new thumbnail, which replaces the old.
     std::thread::sleep(std::time::Duration::from_millis(20));
     make("testsrc2=size=900x300", "Wide.jpg");
@@ -14202,5 +14212,13 @@ async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
     for (i, (status, _, _)) in ids.iter().zip(all) {
         assert_eq!(status, 200, "{i}");
     }
+    // Two requests making the same new thumbnail both succeed, and leave
+    // one thumbnail and no temporary file.
+    std::fs::remove_dir_all(&cache).unwrap();
+    let tall = id("Tall");
+    let pair = futures_util::future::join_all([artwork(tall), artwork(tall)]).await;
+    assert!(pair.iter().all(|(status, _, _)| *status == 200));
+    assert_eq!(pair[0].2, pair[1].2);
+    assert_eq!(kept(tall).len(), 1, "{:?}", kept(tall));
     app.shutdown().await;
 }

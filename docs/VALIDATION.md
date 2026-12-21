@@ -5248,7 +5248,7 @@ Runs on dcb3a7b:
   - at most two are made at once, and a request waits up to 30 seconds for
     a slot (503 after that) instead of being refused.
 - The cache:
-  - each thumbnail is kept in `data/thumbnails`, named by item, file
+  - each thumbnail is kept in `data/thumbnails/<item>/`, named by file
     modification time and size, so a changed picture gets a new one that
     replaces the old;
   - the cache is bounded at 512 MiB, removing the least recently written
@@ -5284,10 +5284,55 @@ Runs on dcb3a7b:
 
   - Clean test patterns, without noise, took 0.03–0.05 s, so real photos
     will vary with their content.
-  - With two slots, the worst case is about 340 MiB at once.
+  - These are camera-like JPEGs, not the worst case. The memory bound is the
+    64 Mi pixel cap, not the file size. An 8000×8000 16-bit RGBA PNG of only
+    772 KB peaked at 510–515 MiB in one process (3 runs; 0.37–0.39 s; the
+    reviewer saw 536 MB). So the bound is about 0.5 GiB per process and
+    about 1 GiB with both slots.
   - Not measured on the N100, where it will be slower. Not measured either:
     a whole page of new pictures end to end, or the browser's decoding.
 - Still open:
   - Responses stay `no-store`, so each grid view fetches the thumbnails
     again (about 4 KB each), served from the cache.
-  - Thumbnails ignore EXIF orientation.
+  - EXIF orientation is FFmpeg's to apply: the reviewer saw FFmpeg 6.0
+    rotate an Orientation=6 JPEG. It is not tested here.
+- Independent review of 298bf92/161abf5: no blocking findings.
+  - IMPORTANT, fixed:
+    - The memory claim was wrong (corrected above, and reproduced here).
+    - The picture's file status was read on the async executor. It is now
+      read in the bounded blocking open (`open_picture`).
+    - Every new thumbnail read the whole cache folder. Thumbnails are now
+      kept per item, so replacing one reads only its item's folder. Eviction
+      and the first count walk the cache, rarely.
+    - Two requests for the same new picture shared one temporary file, and
+      a reader could get a truncated JPEG. Each write now has its own
+      temporary file, and a kept thumbnail is served only if it runs from
+      the JPEG start marker to the end marker.
+  - MINOR, fixed:
+    - A request waiting for a slot no longer holds the picture open. It
+      opens the picture again after waiting, and uses the newer identity.
+    - Eviction skips files removed meanwhile instead of stopping, leaves
+      temporary files from the last minute alone, and removes emptied item
+      folders.
+    - OpenAPI documents the thumbnail timeout under 504, and adds 500.
+    - The plain test again checks that `/artwork` answers 404 for a picture
+      in a library the viewer cannot see.
+  - New tests:
+    - a truncated kept thumbnail is made again, not served; this fails
+      without the end-marker check;
+    - two concurrent requests for one new picture both succeed and leave
+      one thumbnail and no temporary file. This does not reliably reproduce
+      the old interleaving; the fix is by construction.
+    - The eviction unit test now covers item folders, a fresh temporary
+      file and emptied folders.
+  - Recorded, not fixed:
+    - Item ids can be reused, and thumbnails are not removed with their
+      item. A new picture with a reused id is served the old thumbnail
+      only if its nanosecond modification time and size match exactly. A
+      removed library's thumbnails stay until evicted.
+    - Failures are not cached: a broken or slow picture runs FFmpeg on
+      each view, for up to 20 seconds and holding a slot.
+    - At most two thumbnails at once is not asserted by a test.
+    - Not tested: the 256 MiB source bound, the free-space skip, eviction
+      through the API, and a client leaving mid-wait (code review found the
+      wait dropped and the child killed and reaped).

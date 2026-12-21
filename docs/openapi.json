@@ -1410,7 +1410,17 @@
             }
           },
           "504": {
-            "description": "Opening the media timed out",
+            "description": "Opening the media, or making a thumbnail (20 seconds), timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The media or the thumbnail cache could not be read",
             "content": {
               "application/json": {
                 "schema": {
