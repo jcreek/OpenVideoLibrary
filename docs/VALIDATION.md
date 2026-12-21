@@ -4515,3 +4515,60 @@ Verification of enhanced LRC lyrics:
   `docs/validation-n100-lyrics.json`.
 - Runs on b2bcfed were stopped before they finished, once the follow-up
   review found the stamp-limit fault. They are not counted.
+
+## Studios — 2026-12-21
+
+The scan reads `<studio>` elements directly under an NFO's root, as it reads
+`<genre>`:
+- Names are split at ` / ` (spaced), `|` or `;`, but not at a bare slash,
+  since names such as `AC/DC Films` hold one.
+- Spaces are collapsed. At most 64 characters each and 20 per title, with no
+  hidden characters and no repeats (ignoring ASCII case).
+- An element with markup inside, or below the root's children, is ignored.
+  Broken XML keeps what is stored.
+- A removed NFO clears the title's studios.
+
+They are kept in `ovl_item_studios`, which has the same shape and index as
+`ovl_item_genres`. The table is additive, so older builds ignore it.
+
+Episodes:
+- An episode whose NFO names no studio takes its series' `tvshow.nfo`
+  studios, as with genres. Each list is taken on its own: an episode with
+  its own genre still takes the series' studio, and the other way round.
+- Under an unreadable `tvshow.nfo`, each list the episode would take keeps
+  what is stored. The episode's own lists, and its year, still apply. (The
+  internal `Details::Year` case became `Set` with kept lists.)
+
+The API:
+- `GET /api/v1/items?studio=` filters by studio, matched ignoring ASCII
+  case, with the same checks and bounded plans as `genre`.
+- `GET /api/v1/studios?library=` lists studios with the same two plans as
+  `/genres`. The SQL is the genre SQL with the table and column renamed.
+- Smart collections keep `Studio`.
+
+The web library view has a Studio choice, shown when any studio exists. It
+is loaded with the genres for the chosen library, and a studio the new list
+lacks is dropped.
+
+Performance: the studio plans were not timed separately. They are the
+measured genre plans, with the same text over a table and index of the same
+shape, so their cost follows the genre figures above for the same number of
+rows.
+
+Tests:
+- Unit `nfo_studios_split_only_at_spaced_slashes_and_are_bounded`.
+- API `studios_come_from_nfos_follow_access_and_series` covers:
+  - the filter ignoring case, and a split name;
+  - episodes taking their series' studio and genre each on its own;
+  - the list for all libraries and for one;
+  - 400 for overlong names, control characters and a bad library;
+  - a reader limited to one library and to age 13, who sees neither the
+    other library's studio nor the hidden title through the filter;
+  - a smart collection rule, and refusing an overlong one;
+  - an unreadable `tvshow.nfo` keeping the studio while the episode's own
+    genre change applies;
+  - a removed NFO clearing studios.
+- The existing genre, watcher and API tests all pass with the change.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "library filters find
+  unwatched, starred and newest titles and save them", adds the fixture's
+  studio to the filter and to the saved smart collection's rule and name.

@@ -624,6 +624,15 @@
             }
           },
           {
+            "name": "studio",
+            "in": "query",
+            "description": "Only titles from this studio (from their NFO <studio> elements, or for an episode naming none, its series' tvshow.nfo), matched ignoring ASCII case; surrounding spaces are ignored and only spaces is no filter. At most 64 characters, without control characters; others are refused (400).",
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
             "name": "year_from",
             "in": "query",
             "description": "Only titles whose year (the NFO's <year>, else the year of its <premiered>, else a \"(YYYY)\" in the file name) is at least this. Titles with no year are left out. 1800 to 2200 and not after year_to; others are refused (400).",
@@ -1573,6 +1582,55 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/studios": {
+      "get": {
+        "summary": "List the studios of accessible titles",
+        "description": "Each studio (from NFO <studio>, an episode naming none taking its series'; names equal ignoring ASCII case are one) that at least one title the caller may see has, under library grants and parental limits; at most 500, alphabetically, from at most 20,000 names in the index.",
+        "operationId": "get__studios",
+        "parameters": [
+          {
+            "name": "library",
+            "in": "query",
+            "description": "Only titles in this library.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Studio"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid library",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
           }
         }
       }
@@ -4003,6 +4061,19 @@
         ],
         "additionalProperties": false
       },
+      "Studio": {
+        "type": "object",
+        "properties": {
+          "studio": {
+            "type": "string",
+            "description": "The studio as one title the caller may see spells it."
+          }
+        },
+        "required": [
+          "studio"
+        ],
+        "additionalProperties": false
+      },
       "Library": {
         "type": "object",
         "properties": {
@@ -5395,6 +5466,11 @@
                 "maxLength": 64,
                 "description": "Only titles with this genre, matched ignoring ASCII case."
               },
+              "Studio": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "Only titles from this studio, matched ignoring ASCII case."
+              },
               "YearFrom": {
                 "type": "integer",
                 "minimum": 1800,
@@ -5530,6 +5606,11 @@
                 "type": "string",
                 "maxLength": 64,
                 "description": "Only titles with this genre, matched ignoring ASCII case."
+              },
+              "Studio": {
+                "type": "string",
+                "maxLength": 64,
+                "description": "Only titles from this studio, matched ignoring ASCII case."
               },
               "YearFrom": {
                 "type": "integer",

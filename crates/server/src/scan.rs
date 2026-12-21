@@ -23,7 +23,8 @@ struct Found {
     rating: NfoRating,
     details: Details,
 }
-/// Most genres kept for a title, and the longest genre name.
+/// Most genres (and, the same, studios) kept for a title, and the longest
+/// genre or studio name.
 pub(crate) const MAX_GENRES: usize = 20;
 pub(crate) const GENRE_CHARS: usize = 64;
 /// A title's year and genres as the scan found them.
@@ -32,14 +33,38 @@ enum Details {
     /// The NFO could not be read or parsed: what is stored stays, but a new
     /// title still gets the file name's year.
     Keep(Option<i64>),
-    /// From the NFO (or the file name, for the year); empty clears.
+    /// From the NFO (or the file name, for the year): an empty list clears,
+    /// and `None` keeps what is stored (an episode that would take the
+    /// list from its series' `tvshow.nfo`, when that cannot be read).
     Set {
         year: Option<i64>,
-        genres: Vec<String>,
+        genres: Option<Vec<String>>,
+        studios: Option<Vec<String>>,
     },
-    /// The year as for `Set`, with the stored genres kept: an episode whose
-    /// series' `tvshow.nfo` cannot be read.
-    Year(Option<i64>),
+}
+/// Adds names from one NFO element's text: split at `/`, `|` or `;` (a
+/// studio only at ` / `, as names such as `AC/DC` hold a slash), spaces
+/// collapsed, at most [`GENRE_CHARS`] each and [`MAX_GENRES`] in all, with
+/// no hidden characters and no repeats (ignoring ASCII case).
+fn add_names(names: &mut Vec<String>, text: &str, slash: bool) {
+    let parts: Vec<&str> = if slash {
+        text.split(['/', '|', ';']).collect()
+    } else {
+        text.split(['|', ';'])
+            .flat_map(|p| p.split(" / "))
+            .collect()
+    };
+    for name in parts {
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !name.is_empty()
+            && name.chars().count() <= GENRE_CHARS
+            && !name.chars().any(hidden)
+            && names.len() < MAX_GENRES
+            && !names.iter().any(|g| g.eq_ignore_ascii_case(&name))
+        {
+            names.push(name);
+        }
+    }
 }
 /// A year a title may have.
 fn plausible_year(year: i64) -> Option<i64> {
@@ -76,13 +101,19 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
     let mut depth = 0usize;
     // The child of the root being read, and its text so far.
     let mut field: Option<(Vec<u8>, String)> = None;
-    let (mut year, mut premiered, mut genres) = (None, None, Vec::<String>::new());
+    let (mut year, mut premiered) = (None, None);
+    let (mut genres, mut studios) = (Vec::<String>::new(), Vec::<String>::new());
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
                 depth += 1;
                 let name = e.name().as_ref().to_vec();
-                if depth == 2 && matches!(name.as_slice(), b"year" | b"premiered" | b"genre") {
+                if depth == 2
+                    && matches!(
+                        name.as_slice(),
+                        b"year" | b"premiered" | b"genre" | b"studio"
+                    )
+                {
                     field = Some((name, String::new()));
                 } else if depth > 2 && field.is_some() {
                     // Markup inside a field: not a plain value.
@@ -140,19 +171,8 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                                 .and_then(|y| y.parse().ok())
                                 .and_then(plausible_year);
                         }
-                        b"genre" => {
-                            for genre in text.split(['/', '|', ';']) {
-                                let genre = genre.split_whitespace().collect::<Vec<_>>().join(" ");
-                                if !genre.is_empty()
-                                    && genre.chars().count() <= GENRE_CHARS
-                                    && !genre.chars().any(hidden)
-                                    && genres.len() < MAX_GENRES
-                                    && !genres.iter().any(|g| g.eq_ignore_ascii_case(&genre))
-                                {
-                                    genres.push(genre);
-                                }
-                            }
-                        }
+                        b"genre" => add_names(&mut genres, text, true),
+                        b"studio" => add_names(&mut studios, text, false),
                         _ => {}
                     }
                 }
@@ -166,7 +186,8 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
     }
     Details::Set {
         year: year.or(premiered).or(name_year),
-        genres,
+        genres: Some(genres),
+        studios: Some(studios),
     }
 }
 /// Video file extensions a library indexes.
@@ -260,17 +281,20 @@ struct Nfo {
     title: String,
     plot: String,
 }
-/// What a series folder's `tvshow.nfo` says about genres.
+/// What a series folder's `tvshow.nfo` says about genres and studios.
 #[derive(Clone)]
 enum Show {
-    Genres(Vec<String>),
+    Lists {
+        genres: Vec<String>,
+        studios: Vec<String>,
+    },
     Missing,
     /// Unreadable or broken: what is stored stays.
     Unreadable,
 }
-/// The genres of the nearest `tvshow.nfo` among an episode's folder and its
+/// The genres and studios of the nearest `tvshow.nfo` among an episode's folder and its
 /// two parents (a season folder, the series folder), inside the root.
-fn show_genres(
+fn show_lists(
     root: &Path,
     episode: &Path,
     shows: &mut std::collections::HashMap<PathBuf, Show>,
@@ -286,7 +310,11 @@ fn show_genres(
                 let nfo = folder.join("tvshow.nfo");
                 match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
                     Ok(data) => match nfo_details(&data, None) {
-                        Details::Set { genres, .. } => Show::Genres(genres),
+                        Details::Set {
+                            genres: Some(genres),
+                            studios: Some(studios),
+                            ..
+                        } => Show::Lists { genres, studios },
                         _ => Show::Unreadable,
                     },
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Show::Missing,
@@ -467,19 +495,34 @@ fn discover(
                 NfoRating::Absent,
                 Details::Set {
                     year: name_year,
-                    genres: Vec::new(),
+                    genres: Some(Vec::new()),
+                    studios: Some(Vec::new()),
                 },
             ),
             // Unreadable, a symlink, oversized or not a regular file.
             Err(_) => (NfoRating::Unknown, Details::Keep(name_year)),
         };
-        // An episode whose own NFO names no genres takes its series'.
+        // An episode whose own NFO names no genres, or no studios, takes
+        // its series' for each; under an unreadable `tvshow.nfo`, each such
+        // list keeps what is stored.
         let details = match details {
-            Details::Set { year, genres } if genres.is_empty() && !series.is_empty() => {
-                match show_genres(root, p, &mut shows) {
-                    Show::Genres(genres) => Details::Set { year, genres },
-                    Show::Missing => Details::Set { year, genres },
-                    Show::Unreadable => Details::Year(year),
+            Details::Set {
+                year,
+                genres: Some(genres),
+                studios: Some(studios),
+            } if (genres.is_empty() || studios.is_empty()) && !series.is_empty() => {
+                let (from_genres, from_studios) = match show_lists(root, p, &mut shows) {
+                    Show::Lists { genres, studios } => (Some(genres), Some(studios)),
+                    Show::Missing => (Some(Vec::new()), Some(Vec::new())),
+                    Show::Unreadable => (None, None),
+                };
+                let take = |own: Vec<String>, show: Option<Vec<String>>| {
+                    if own.is_empty() { show } else { Some(own) }
+                };
+                Details::Set {
+                    year,
+                    genres: take(genres, from_genres),
+                    studios: take(studios, from_studios),
                 }
             }
             other => other,
@@ -584,7 +627,7 @@ pub(crate) async fn library(
                 // Year and genres follow the NFO (or the file name), written
                 // only when they change: genres are compared as exact sets,
                 // since the stored order folds only ASCII case.
-                let year=match &f.details { Details::Set { year, .. } | Details::Year(year) => Some(*year), Details::Keep(_) => None };
+                let year=match &f.details { Details::Set { year, .. } => Some(*year), Details::Keep(_) => None };
                 if let Some(year)=year {
                     match year {
                         Some(year) => tx.execute("INSERT INTO ovl_item_details(item_id,year) VALUES(?,?) ON CONFLICT(item_id) DO UPDATE SET year=excluded.year WHERE year IS NOT excluded.year",params![item,year])?,
@@ -592,13 +635,18 @@ pub(crate) async fn library(
                     };
                 }
                 match &f.details {
-                    Details::Year(_) => {}
-                    Details::Set { genres, .. } => {
-                        let stored:std::collections::BTreeSet<String>=tx.prepare_cached("SELECT genre FROM ovl_item_genres WHERE item_id=?")?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
-                        let wanted:std::collections::BTreeSet<String>=genres.iter().cloned().collect();
-                        if stored!=wanted {
-                            tx.execute("DELETE FROM ovl_item_genres WHERE item_id=?",[item])?;
-                            for genre in genres { tx.execute("INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)",params![item,genre])?; }
+                    Details::Set { genres, studios, .. } => {
+                        for (names, select, delete, insert) in [
+                            (genres, "SELECT genre FROM ovl_item_genres WHERE item_id=?", "DELETE FROM ovl_item_genres WHERE item_id=?", "INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)"),
+                            (studios, "SELECT studio FROM ovl_item_studios WHERE item_id=?", "DELETE FROM ovl_item_studios WHERE item_id=?", "INSERT OR IGNORE INTO ovl_item_studios(item_id,studio) VALUES(?,?)"),
+                        ] {
+                            let Some(names) = names else { continue };
+                            let stored:std::collections::BTreeSet<String>=tx.prepare_cached(select)?.query_map([item],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+                            let wanted:std::collections::BTreeSet<String>=names.iter().cloned().collect();
+                            if stored!=wanted {
+                                tx.execute(delete,[item])?;
+                                for name in names { tx.execute(insert,params![item,name])?; }
+                            }
                         }
                     }
                     // A title with no stored year and an unreadable NFO still
@@ -723,10 +771,53 @@ mod tests {
     use super::{Details, NfoRating, file_year, nfo_details, nfo_rating};
 
     #[test]
+    fn nfo_studios_split_only_at_spaced_slashes_and_are_bounded() {
+        let studios = |nfo: &str| match nfo_details(nfo, None) {
+            Details::Set {
+                studios: Some(studios),
+                ..
+            } => studios,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            studios(
+                "<movie><studio>Studio A / Studio B</studio><studio>AC/DC Films|Other;studio a</studio></movie>"
+            ),
+            ["Studio A", "Studio B", "AC/DC Films", "Other"]
+        );
+        // Only direct children of the root; no markup, hidden characters or
+        // overlong names; at most twenty.
+        assert!(studios("<movie><set><studio>Nope</studio></set></movie>").is_empty());
+        assert!(studios("<movie><studio>A<b/>B</studio></movie>").is_empty());
+        assert!(studios("<movie><studio>A\u{200b}B</studio></movie>").is_empty());
+        assert!(
+            studios(&format!(
+                "<movie><studio>{}</studio></movie>",
+                "x".repeat(65)
+            ))
+            .is_empty()
+        );
+        let many: String = (0..30).map(|i| format!("<studio>S{i}</studio>")).collect();
+        assert_eq!(
+            studios(&format!("<movie>{many}</movie>")).len(),
+            super::MAX_GENRES
+        );
+        // Genres still split at any slash.
+        match nfo_details("<movie><genre>Sci/Fi</genre></movie>", None) {
+            Details::Set {
+                genres: Some(genres),
+                ..
+            } => assert_eq!(genres, ["Sci", "Fi"]),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
     fn nfo_years_and_genres_are_bounded_and_fail_closed() {
         let set = |year: Option<i64>, genres: &[&str]| Details::Set {
             year,
-            genres: genres.iter().map(|g| (*g).to_owned()).collect(),
+            genres: Some(genres.iter().map(|g| (*g).to_owned()).collect()),
+            studios: Some(Vec::new()),
         };
         assert_eq!(
             nfo_details(
@@ -773,7 +864,10 @@ mod tests {
         assert_eq!(nfo_details(&long, None), set(None, &[]));
         let many: String = (0..30).map(|i| format!("<genre>G{i}</genre>")).collect();
         match nfo_details(&format!("<movie>{many}</movie>"), None) {
-            Details::Set { genres, .. } => assert_eq!(genres.len(), super::MAX_GENRES),
+            Details::Set {
+                genres: Some(genres),
+                ..
+            } => assert_eq!(genres.len(), super::MAX_GENRES),
             other => panic!("{other:?}"),
         }
         // Broken or cut-short XML keeps what is stored.

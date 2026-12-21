@@ -180,3 +180,10 @@ CREATE TABLE IF NOT EXISTS ovl_item_genres (
  PRIMARY KEY(item_id,genre)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_item_genres_genre ON ovl_item_genres(genre,item_id);
+-- A title's studios from its NFO's <studio>, kept like its genres.
+CREATE TABLE IF NOT EXISTS ovl_item_studios (
+ item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ studio TEXT NOT NULL COLLATE NOCASE CHECK(length(studio) BETWEEN 1 AND 64),
+ PRIMARY KEY(item_id,studio)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ovl_item_studios_studio ON ovl_item_studios(studio,item_id);

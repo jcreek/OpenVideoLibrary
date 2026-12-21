@@ -12573,3 +12573,246 @@ async fn artist_images_come_from_the_artists_own_folder_under_access() {
     );
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn studios_come_from_nfos_follow_access_and_series() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let films = root.path().join("films");
+    let hidden = root.path().join("hidden");
+    std::fs::create_dir_all(&films).unwrap();
+    std::fs::create_dir_all(&hidden).unwrap();
+    for (dir, name, nfo) in [
+        (
+            &films,
+            "Alpha",
+            "<movie><title>Alpha</title><studio>Acme Pictures / Bright</studio></movie>",
+        ),
+        (
+            &films,
+            "Beta",
+            "<movie><title>Beta</title><studio>acme pictures</studio><mpaa>R</mpaa></movie>",
+        ),
+        (&films, "Gamma", "<movie><title>Gamma</title></movie>"),
+        (
+            &hidden,
+            "Delta",
+            "<movie><title>Delta</title><studio>Secret Studio</studio></movie>",
+        ),
+    ] {
+        std::fs::write(dir.join(format!("{name}.mkv")), b"film").unwrap();
+        std::fs::write(dir.join(format!("{name}.nfo")), nfo).unwrap();
+    }
+    // A series: the show names a studio; one episode its own genre only,
+    // another its own studio.
+    let tv = root.path().join("tv");
+    let season = tv.join("Show").join("Season 1");
+    std::fs::create_dir_all(&season).unwrap();
+    std::fs::write(
+        tv.join("Show").join("tvshow.nfo"),
+        "<tvshow><studio>Network</studio><genre>Drama</genre></tvshow>",
+    )
+    .unwrap();
+    std::fs::write(season.join("Show.S01E01.mkv"), b"film").unwrap();
+    std::fs::write(
+        season.join("Show.S01E01.nfo"),
+        "<episodedetails><genre>Pilot</genre></episodedetails>",
+    )
+    .unwrap();
+    std::fs::write(season.join("Show.S01E02.mkv"), b"film").unwrap();
+    std::fs::write(
+        season.join("Show.S01E02.nfo"),
+        "<episodedetails><studio>Guest Co</studio></episodedetails>",
+    )
+    .unwrap();
+    let mut ids = Vec::new();
+    for (name, path, kind) in [
+        ("Films", &films, "movie"),
+        ("Hidden", &hidden, "movie"),
+        ("TV", &tv, "tv"),
+    ] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":kind})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let names = async |token: &str, query: &str| -> Vec<String> {
+        let (status, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{query}"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        let mut t: Vec<String> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| match i["series"].as_str().unwrap() {
+                "" => i["title"].as_str().unwrap().to_owned(),
+                series => format!("{series} {}", i["episode"]),
+            })
+            .collect();
+        t.sort();
+        t
+    };
+    let studios = async |token: &str, query: &str| -> Vec<String> {
+        let (status, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/studios{query}"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["studio"].as_str().unwrap().to_lowercase())
+            .collect()
+    };
+    assert_eq!(
+        names(&admin, "studio=ACME%20pictures").await,
+        ["Alpha", "Beta"]
+    );
+    assert_eq!(names(&admin, "studio=Bright").await, ["Alpha"]);
+    // Episodes take the series' studio unless they name their own, and
+    // take its genre the same way, each list on its own.
+    assert_eq!(names(&admin, "studio=Network").await, ["Show 1"]);
+    assert_eq!(names(&admin, "studio=Guest%20Co").await, ["Show 2"]);
+    assert_eq!(names(&admin, "genre=Pilot").await, ["Show 1"]);
+    assert_eq!(names(&admin, "genre=Drama").await, ["Show 2"]);
+    assert_eq!(
+        studios(&admin, "").await,
+        [
+            "acme pictures",
+            "bright",
+            "guest co",
+            "network",
+            "secret studio"
+        ]
+    );
+    assert_eq!(
+        studios(&admin, &format!("?library={}", ids[0])).await,
+        ["acme pictures", "bright"]
+    );
+    for bad in [
+        "studio=".to_owned() + &"x".repeat(65),
+        "studio=a%07".to_owned(),
+    ] {
+        let (status, _) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{bad}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        assert_eq!(status, 400, "{bad}");
+    }
+    let (status, _) = request(
+        &router,
+        "GET",
+        "/api/v1/studios?library=x",
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
+    // A reader with the films library only, under a parental limit that
+    // hides Beta: Acme stays (Alpha), the hidden library's studio does not.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let id = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{id}/parental"),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    assert_eq!(studios(&viewer, "").await, ["acme pictures", "bright"]);
+    assert_eq!(names(&viewer, "studio=acme%20pictures").await, ["Alpha"]);
+    assert!(names(&viewer, "studio=Secret%20Studio").await.is_empty());
+    assert!(
+        studios(&viewer, &format!("?library={}", ids[1]))
+            .await
+            .is_empty()
+    );
+    // A smart collection keeps the studio.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&admin),
+        Some(json!({"Kind":"collection","Name":"Acme","ItemIDs":[],"Rule":{"Studio":"acme pictures"}})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let (_, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{}", v["id"]),
+        Some(&admin),
+        None,
+    )
+    .await;
+    let entries: Vec<&str> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["item"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(entries, ["Alpha", "Beta"], "{v}");
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/lists",
+        Some(&admin),
+        Some(
+            json!({"Kind":"collection","Name":"Bad","ItemIDs":[],"Rule":{"Studio":"x".repeat(65)}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, 400);
+    // An unreadable tvshow.nfo keeps the studio episode 1 took from it,
+    // while its own NFO's genre change still applies.
+    std::fs::write(tv.join("Show").join("tvshow.nfo"), "<tvshow><studio>Broken").unwrap();
+    std::fs::write(
+        season.join("Show.S01E01.nfo"),
+        "<episodedetails><genre>Finale</genre></episodedetails>",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(names(&admin, "studio=Network").await, ["Show 1"]);
+    assert_eq!(names(&admin, "genre=Finale").await, ["Show 1"]);
+    // A removed NFO clears the film's studios.
+    std::fs::remove_file(films.join("Alpha.nfo")).unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(names(&admin, "studio=Bright").await, Vec::<String>::new());
+    app.shutdown().await;
+}

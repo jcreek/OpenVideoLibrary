@@ -122,7 +122,7 @@ VALIDATION.md.
   separate configured folder are implemented (see VALIDATION); tuner
   discovery and hardware live transcoding are not.
 - Library filters cover watched state, the reader's stars, newest first,
-  and genre and year read from NFOs (episodes also from their series'
+  and genre, studio and year read from NFOs (episodes also from their series'
   `tvshow.nfo`, and a year in brackets in the file name), in the library
   view and smart collections.
 - Other media types, further discovery (people, studios, automated

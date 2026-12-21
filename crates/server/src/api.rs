@@ -90,6 +90,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/items", get(items))
         .route("/series", get(series))
         .route("/genres", get(genres))
+        .route("/studios", get(studios))
         .route("/music/albums", get(crate::music::albums))
         .route("/music/artists", get(crate::music::artists))
         .route("/music/artists/image", get(crate::music::artist_image))
@@ -583,6 +584,16 @@ pub fn item_query(
         }
         Some(_) => return Err(Error::new(400, "genre must be at most 64 characters")),
     };
+    let studio = match q.get("studio").map(|g| g.trim()) {
+        None | Some("") => None,
+        Some(g)
+            if g.chars().count() <= crate::scan::GENRE_CHARS
+                && !g.chars().any(char::is_control) =>
+        {
+            Some(g.to_owned())
+        }
+        Some(_) => return Err(Error::new(400, "studio must be at most 64 characters")),
+    };
     let year = |key: &str| -> Result<Option<i64>> {
         match q.get(key).map(String::as_str) {
             None | Some("") => Ok(None),
@@ -643,6 +654,14 @@ pub fn item_query(
             )?,
             None => false,
         };
+    let studio_few = !searching
+        && match &studio {
+            Some(studio) => few(
+                "SELECT 1 FROM ovl_item_studios WHERE studio=?",
+                vec![studio.clone().into()],
+            )?,
+            None => false,
+        };
     let years_few = !searching
         && match years {
             Some((from, to)) => few(
@@ -651,7 +670,7 @@ pub fn item_query(
             )?,
             None => false,
         };
-    let selective = watched_few || stars_few || genre_few || years_few;
+    let selective = watched_few || stars_few || genre_few || studio_few || years_few;
     // Newest first has its own order.
     if !continuing
         && !favorites
@@ -678,6 +697,10 @@ pub fn item_query(
         if let Some(genre) = &genre {
             discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_genres g WHERE g.item_id=b.item_id AND g.genre=?)");
             discovery_args.push(genre.clone().into());
+        }
+        if let Some(studio) = &studio {
+            discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_studios s WHERE s.item_id=b.item_id AND s.studio=?)");
+            discovery_args.push(studio.clone().into());
         }
         if let Some((from, to)) = years {
             discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_details d WHERE d.item_id=b.item_id AND d.year BETWEEN ? AND ?)");
@@ -760,6 +783,14 @@ pub fn item_query(
             " AND EXISTS(SELECT 1 FROM ovl_item_genres g WHERE g.item_id=i.id AND g.genre=?)"
         });
         args.push(genre.clone().into());
+    }
+    if let Some(studio) = &studio {
+        sql.push_str(if studio_few {
+            " AND i.id IN(SELECT item_id FROM ovl_item_studios WHERE studio=?)"
+        } else {
+            " AND EXISTS(SELECT 1 FROM ovl_item_studios s WHERE s.item_id=i.id AND s.studio=?)"
+        });
+        args.push(studio.clone().into());
     }
     if let Some((from, to)) = years {
         sql.push_str(if years_few {
@@ -879,20 +910,47 @@ pub const GENRES_BY_TITLE_SQL: &str = "SELECT g.genre FROM media_files f JOIN ov
 /// genres per title and a parental limit hiding few titles, either reads
 /// about half of all genre rows at most; the parental limit is not counted,
 /// so a reach it mostly hides can read up to every genre row.
+/// Names a title can be listed under, each kept in its own table with the
+/// same shape and read with the same plans.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Facet {
+    Genre,
+    Studio,
+}
+/// [`GENRES_SQL`] and [`GENRES_BY_TITLE_SQL`] over the studios table.
+static STUDIO_PLANS: std::sync::LazyLock<(String, String)> = std::sync::LazyLock::new(|| {
+    let studios = |sql: &str| {
+        sql.replace("ovl_item_genres", "ovl_item_studios")
+            .replace("genre", "studio")
+    };
+    (studios(GENRES_SQL), studios(GENRES_BY_TITLE_SQL))
+});
 pub fn genre_names(
     c: &rusqlite::Connection,
     u: User,
     library: Option<i64>,
 ) -> rusqlite::Result<(Vec<String>, &'static str)> {
+    facet_names(c, u, library, Facet::Genre)
+}
+/// As [`genre_names`], for any [`Facet`].
+pub fn facet_names(
+    c: &rusqlite::Connection,
+    u: User,
+    library: Option<i64>,
+    facet: Facet,
+) -> rusqlite::Result<(Vec<String>, &'static str)> {
     let (reach, files): (i64, i64) =
         c.query_row(GENRE_CENSUS_SQL, params![library, u.admin, u.id], |r| {
             Ok((r.get(0)?, r.get(1)?))
         })?;
-    let (sql, plan) = if reach * 2 <= files {
-        (GENRES_BY_TITLE_SQL, "titles")
-    } else {
-        (GENRES_SQL, "names")
+    let by_title = reach * 2 <= files;
+    let sql: &str = match (facet, by_title) {
+        (Facet::Genre, true) => GENRES_BY_TITLE_SQL,
+        (Facet::Genre, false) => GENRES_SQL,
+        (Facet::Studio, true) => &STUDIO_PLANS.1,
+        (Facet::Studio, false) => &STUDIO_PLANS.0,
     };
+    let plan = if by_title { "titles" } else { "names" };
     let [limit, unknown, unrated, _] = u.rating_args();
     let names = c
         .prepare_cached(sql)?
@@ -910,6 +968,22 @@ async fn genres(
     Extension(u): Extension<User>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
+    facet_list(app, u, q, Facet::Genre).await
+}
+/// `GET /studios`: as `/genres`, for the titles' studios.
+async fn studios(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>> {
+    facet_list(app, u, q, Facet::Studio).await
+}
+async fn facet_list(
+    app: Arc<App>,
+    u: User,
+    q: HashMap<String, String>,
+    facet: Facet,
+) -> Result<Json<Value>> {
     let library = match q.get("library").map(String::as_str) {
         None | Some("") => None,
         Some(v) => Some(
@@ -920,9 +994,13 @@ async fn genres(
     Ok(Json(
         app.db
             .call(move |c| {
-                let (names, _) = genre_names(c, u, library)?;
+                let (names, _) = facet_names(c, u, library, facet)?;
+                let key = match facet {
+                    Facet::Genre => "genre",
+                    Facet::Studio => "studio",
+                };
                 Ok(Value::Array(
-                    names.into_iter().map(|g| json!({ "genre": g })).collect(),
+                    names.into_iter().map(|g| json!({ key: g })).collect(),
                 ))
             })
             .await?,
