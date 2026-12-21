@@ -5740,3 +5740,14 @@ Runs on dcb3a7b:
     - a directory swapped for a symlink between the walk and the read could
       reveal a year, at most, from a file outside the library.
 - On f76a79d (account groups, pushed), the N100 passed 8/8.
+- Follow-up review of 8dc3087: no blocking or important findings.
+  - MINOR, recorded: a database opened by bcab586 has `ovl_photo_exif`
+    without the year column, and photo scans would fail on it. No lasting
+    database ran bcab586: it was never pushed, it did not run on the N100,
+    and tests use temporary databases.
+- On 8dc3087, all local checks passed (r48):
+  - fmt, clippy and workspace tests;
+  - Python;
+  - ignored generated-media (27, including the EXIF orientation thumbnail);
+  - web check and build;
+  - Playwright: 140 passed, 1 skipped.
