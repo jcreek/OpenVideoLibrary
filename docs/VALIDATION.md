@@ -4929,3 +4929,8 @@ Runs on 72755c7:
     fails if a failed scan loses the mark. It passed 5 runs in a row
     locally.
   - The N100 rerun is below.
+- Review of the test fix: no blocking findings. It confirmed the wait
+  fails if a failed scan loses the mark. Also taken from it: the two
+  "B was not scanned" checks now wait for the scan to finish first, so a
+  wrong scan of B in that pass is caught rather than missed (passed 3 runs
+  locally).

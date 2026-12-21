@@ -405,6 +405,11 @@ async fn interval_scans_skip_unscheduled_libraries_unless_owed_a_scan() {
         indexed(&app, &a.join("Gamma.mkv")).await
     })
     .await;
+    // Let the pass that found A's file reach B, then look.
+    wait_for("that scan to finish", async || {
+        app.scans.available_permits() == 1
+    })
+    .await;
     assert!(
         !indexed(&app, &b.join("Beta.mkv")).await,
         "an unscheduled library was scanned"
@@ -424,6 +429,11 @@ async fn interval_scans_skip_unscheduled_libraries_unless_owed_a_scan() {
     std::fs::write(a.join("Epsilon.mkv"), b"film").unwrap();
     wait_for("another scan of A", async || {
         indexed(&app, &a.join("Epsilon.mkv")).await
+    })
+    .await;
+    // Let the pass that found A's file reach B, then look.
+    wait_for("that scan to finish", async || {
+        app.scans.available_permits() == 1
     })
     .await;
     assert!(
