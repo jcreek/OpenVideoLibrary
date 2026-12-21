@@ -14641,6 +14641,8 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
         json!({"Name":"Family","Members":["nobody"]}),
         json!({"Name":"Family","Members":["friend","friend"]}),
         json!({"Name":"Family","Members":[],"Extra":1}),
+        json!({"Name":"Fam\u{200B}ily","Members":[]}),
+        json!({"Name":"Family\u{202E}","Members":[]}),
     ] {
         assert_eq!(
             call("POST", "/api/v1/groups", &admin, Some(bad.clone()))
@@ -14756,9 +14758,14 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     assert_eq!(names(friend).await, ["Picks"]);
     // An account names only groups it is in, and a group it is not in
     // answers as an unknown one.
+    let unknown = save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Nobody"]})).await;
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Others"]})).await,
+        unknown,
+        "a group the owner is not in answers exactly as an unknown one"
+    );
+    assert_eq!(unknown.0, 400);
     for body in [
-        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Others"]}),
-        json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Nobody"]}),
         json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":false,"SharedWithGroups":["Family"]}),
         json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":["Family","Family"]}),
         json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":2,"Shared":true,"SharedWithGroups":vec!["x"; 21]}),
@@ -14775,16 +14782,43 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     );
     assert_eq!(names(friend).await, ["Picks"]);
     assert_eq!(names(other).await, ["Picks"]);
-    // Naming only accounts replaces the groups too.
+    // Naming only accounts keeps the groups, so a client that knows nothing
+    // of groups cannot open the list to every account with `SharedWith: []`.
     assert_eq!(
-        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":3,"Shared":true,"SharedWith":["other"]})).await.0,
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":3,"Shared":true,"SharedWith":[]})).await.0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    assert!(names(other).await.is_empty());
+    assert_eq!(everyone().await, 0);
+    let (_, v) = open(owner).await;
+    assert_eq!(
+        (v["shared_with"].clone(), v["shared_with_groups"].clone()),
+        (json!([]), json!(["Family"]))
+    );
+    // And naming only groups keeps the accounts.
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":4,"Shared":true,"SharedWith":["other"],"SharedWithGroups":[]})).await.0,
         200
     );
     assert!(names(friend).await.is_empty());
     assert_eq!(
-        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":4,"Shared":true,"SharedWith":[],"SharedWithGroups":["Family"]})).await.0,
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":5,"Shared":true,"SharedWithGroups":["Family"]})).await.0,
         200
     );
+    assert_eq!(names(friend).await, ["Picks"]);
+    assert_eq!(names(other).await, ["Picks"]);
+    // Both given and empty: shared with every account.
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":6,"Shared":true,"SharedWith":[],"SharedWithGroups":[]})).await.0,
+        200
+    );
+    assert_eq!(everyone().await, 1);
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":7,"Shared":true,"SharedWith":[],"SharedWithGroups":["Family"]})).await.0,
+        200
+    );
+    assert_eq!(everyone().await, 0);
     assert_eq!(names(friend).await, ["Picks"]);
     assert!(names(other).await.is_empty());
     // Leaving the group ends access at once.
@@ -14819,6 +14853,63 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
         )
         .await
         .0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    // The owner, out of the group, may still save the list with it.
+    assert_eq!(
+        call(
+            "PUT",
+            &format!("/api/v1/groups/{group}"),
+            &admin,
+            Some(json!({"Name":"Family","Members":["friend"]}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":8,"Shared":true,"SharedWith":[],"SharedWithGroups":["Family"]})).await.0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
+    // An older build that stops sharing deletes the share, reader and
+    // limited rows, knowing nothing of groups. The group rows go with the
+    // limited mark, so the newer build does not share the list again.
+    app.db
+        .call(move |c| {
+            c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [list])?;
+            c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [list])?;
+            c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [list])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(names(friend).await.is_empty());
+    let (_, v) = open(owner).await;
+    assert_eq!(
+        (v["shared"].clone(), v["shared_with_groups"].clone()),
+        (json!(false), json!([]))
+    );
+    // Shared with the group again, now that the owner is out of it, only
+    // an administrator may do so: as an unknown group.
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":9,"Shared":true,"SharedWithGroups":["Family"]})).await,
+        unknown
+    );
+    assert_eq!(
+        call(
+            "PUT",
+            &format!("/api/v1/groups/{group}"),
+            &admin,
+            Some(json!({"Name":"Family","Members":["owner","friend"]}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":9,"Shared":true,"SharedWithGroups":["Family"]})).await.0,
         200
     );
     assert_eq!(names(friend).await, ["Picks"]);
@@ -14869,7 +14960,7 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     assert_eq!(
         save(
             owner,
-            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":5,"Shared":true})
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":10,"Shared":true})
         )
         .await
         .0,
@@ -14877,6 +14968,15 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     );
     assert!(names(friend).await.is_empty());
     assert!(names(other).await.is_empty());
+    // Group ids are not reused.
+    let (_, v) = call(
+        "POST",
+        "/api/v1/groups",
+        &admin,
+        Some(json!({"Name":"Family","Members":[]})),
+    )
+    .await;
+    assert!(v["id"].as_i64().unwrap() > group, "{v}");
     assert_eq!(everyone().await, 0);
     app.shutdown().await;
 }

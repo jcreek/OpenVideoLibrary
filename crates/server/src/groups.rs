@@ -30,10 +30,16 @@ struct Write {
     members: Vec<String>,
 }
 
-/// A group name: trimmed, 1 to 64 characters, no control characters.
+/// A group name: trimmed, 1 to 64 characters, with no control characters
+/// and none of the invisible ones that make two names look alike.
 pub fn valid_name(name: &str) -> bool {
     let n = name.chars().count();
-    (1..=64).contains(&n) && name.trim() == name && !name.chars().any(char::is_control)
+    (1..=64).contains(&n)
+        && name.trim() == name
+        && !name.chars().any(|c| {
+            c.is_control()
+                || matches!(c, '\u{00AD}' | '\u{061C}' | '\u{180E}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+        })
 }
 
 fn check(b: &Write) -> Result<()> {

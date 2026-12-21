@@ -5565,10 +5565,18 @@ Runs on dcb3a7b:
   - Limits: 100 groups and 500 members each. Unknown or repeated members
     are refused (400), and a name in use answers 409.
 - Lists take `SharedWithGroups`, up to 20 names.
-  - Either `SharedWith` or `SharedWithGroups` given replaces both; both
-    left out keep who the list is shared with.
-  - Anyone but an administrator names only groups they belong to. Others
-    are refused like unknown ones.
+  - Each of `SharedWith` and `SharedWithGroups` replaces its own kind when
+    given and is kept when left out. A client that knows nothing of groups
+    therefore cannot open a group-limited list to everyone with
+    `SharedWith: []`. With no account and no group left, the list is shared
+    with every account.
+  - Anyone but an administrator names only groups they belong to, or that
+    the list is already shared with. Any other name is refused exactly like
+    an unknown one.
+  - Group rows hang from the list's `ovl_list_limited` mark by a cascading
+    foreign key. An older build that stops sharing, or shares with
+    everyone, deletes the mark and with it the group rows. A newer build
+    then never shares the list with the group again.
   - Membership is read on every list read, so leaving a group ends access
     at once.
   - A removed group's lists stay limited to their other readers, and a
@@ -5603,3 +5611,24 @@ Runs on dcb3a7b:
 - Account names stay visible to administrators only. A group member sees
   the group's name, not its other members. Item 5 of OWNER-ACTIONS (account
   name disclosure) still stands for sharing by account name.
+- Independent review of 3bcb211: no access leak or blocking finding.
+  - IMPORTANT, fixed:
+    - An older build that stopped sharing left the group rows, so the next
+      newer build shared the list with the group again. The rows now cascade
+      from the limited mark that older builds delete. Test: the older
+      build's three deletes, after which the group's members no longer read
+      the list. Referencing the list instead of the mark fails the test.
+    - "Either given replaces both" let a client sending `SharedWith: []`
+      (an open tab with the older page, or an older API client) open a
+      group-only list to every account. Each kind is now kept when left
+      out. Replacing the groups too fails the test.
+  - MINOR, fixed:
+    - An owner removed from a group could not save the list while the group
+      stayed in its sharing. Groups the list already has are now accepted.
+    - The open list's sharing is read again after a group changes.
+    - The new group's form is cleared on sign-out.
+    - Invisible formatting characters are refused in group names.
+    - Group ids are not reused (AUTOINCREMENT).
+    - The test compares a group the owner is not in with an unknown one,
+      response for response.
+  - Recorded: the 100-group and 500-member limits are not tested.

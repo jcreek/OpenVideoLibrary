@@ -359,7 +359,6 @@ pub async fn delete(
 fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Result<()> {
     let everyone = |c: &rusqlite::Connection| -> Result<()> {
         c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
-        c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
         c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
         c.execute(
             "INSERT OR IGNORE INTO ovl_list_shares(list_id) VALUES(?)",
@@ -367,28 +366,20 @@ fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Re
         )?;
         Ok(())
     };
-    let named = match (&b.shared_with, &b.shared_with_groups) {
-        (None, None) => None,
-        (names, groups) => Some((
-            names.clone().unwrap_or_default(),
-            groups.clone().unwrap_or_default(),
-        )),
-    };
-    match (named, b.shared) {
-        (_, false) => {
+    match (b.shared, &b.shared_with, &b.shared_with_groups) {
+        (false, _, _) => {
             c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
             c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
-            c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
+            // Its group rows go with the limited mark (a cascade).
             c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
         }
         // An update that does not say keeps who the list is shared with: a
         // limited list stays limited, even once its readers are gone, unless
         // it is also shared with everyone (as an older build may leave it).
-        (None, true) => {
+        (true, None, None) => {
             let limited: bool = c.query_row(
                 "SELECT (EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)
-                         OR EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?1)
-                         OR EXISTS(SELECT 1 FROM ovl_list_groups WHERE list_id=?1))
+                         OR EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?1))
                  AND NOT EXISTS(SELECT 1 FROM ovl_list_shares WHERE list_id=?1)",
                 [id],
                 |r| r.get(0),
@@ -397,42 +388,102 @@ fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Re
                 everyone(c)?;
             }
         }
-        (Some((names, groups)), true) if names.is_empty() && groups.is_empty() => everyone(c)?,
-        (Some((names, groups)), true) => {
-            c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
-            c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
-            c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
-            c.execute(
-                "INSERT OR IGNORE INTO ovl_list_limited(list_id) VALUES(?)",
-                [id],
-            )?;
-            for group in &groups {
-                // Anyone but an administrator names only groups they are
-                // in; others answer as if they did not exist.
-                let found: Option<i64> = c
-                    .query_row(
-                        "SELECT g.id FROM ovl_groups g WHERE g.name=?1
-                         AND (?2 OR EXISTS(SELECT 1 FROM ovl_group_members m WHERE m.group_id=g.id AND m.user_id=?3))",
-                        params![group, writer.admin, writer.id],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let found = found.ok_or_else(|| Error::new(400, "unknown group"))?;
-                c.execute(
-                    "INSERT OR IGNORE INTO ovl_list_groups(list_id,group_id) VALUES(?,?)",
-                    params![id, found],
-                )?;
-            }
-            for name in &names {
-                let reader: Option<i64> = c
-                    .query_row("SELECT id FROM users WHERE name=?", [name], |r| r.get(0))
-                    .optional()?;
-                match reader {
-                    None => return Err(Error::new(400, "unknown account")),
-                    Some(reader) if reader == writer.id => {
-                        return Err(Error::new(400, "a list cannot be shared with its owner"));
+        // Accounts, groups or both named. What is left out is kept, so a
+        // client that knows nothing of groups (sending `SharedWith` only)
+        // never opens a list limited to groups to every account. With no
+        // accounts and no groups left, the list is shared with everyone.
+        (true, names, groups) => {
+            // Groups first, checked before anything changes. Anyone but an
+            // administrator names only groups they are in, or that the list
+            // is already shared with; any other answers as an unknown one.
+            let groups = match groups {
+                None => None,
+                Some(groups) => {
+                    let mut ids = Vec::with_capacity(groups.len());
+                    for group in groups {
+                        let found: Option<i64> = c
+                            .query_row(
+                                "SELECT g.id FROM ovl_groups g WHERE g.name=?1
+                                 AND (?2 OR EXISTS(SELECT 1 FROM ovl_group_members m WHERE m.group_id=g.id AND m.user_id=?3)
+                                  OR EXISTS(SELECT 1 FROM ovl_list_groups lg JOIN ovl_list_limited l ON l.list_id=lg.list_id
+                                            WHERE lg.list_id=?4 AND lg.group_id=g.id
+                                            AND NOT EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=?4)))",
+                                params![group, writer.admin, writer.id, id],
+                                |r| r.get(0),
+                            )
+                            .optional()?;
+                        ids.push(found.ok_or_else(|| Error::new(400, "unknown group"))?);
                     }
-                    Some(reader) => {
+                    Some(ids)
+                }
+            };
+            let mut readers = None;
+            if let Some(names) = names {
+                let mut ids = Vec::with_capacity(names.len());
+                for name in names {
+                    let reader: Option<i64> = c
+                        .query_row("SELECT id FROM users WHERE name=?", [name], |r| r.get(0))
+                        .optional()?;
+                    match reader {
+                        None => return Err(Error::new(400, "unknown account")),
+                        Some(reader) if reader == writer.id => {
+                            return Err(Error::new(400, "a list cannot be shared with its owner"));
+                        }
+                        Some(reader) => ids.push(reader),
+                    }
+                }
+                readers = Some(ids);
+            }
+            // Whether any account or group would be left.
+            let limited = c.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM ovl_list_shares WHERE list_id=?1) AND EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )?;
+            let kept_readers = limited
+                && readers.is_none()
+                && c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )?;
+            let kept_groups = limited
+                && groups.is_none()
+                && c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ovl_list_groups WHERE list_id=?)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )?;
+            let any = kept_readers
+                || kept_groups
+                || readers.as_ref().is_some_and(|r| !r.is_empty())
+                || groups.as_ref().is_some_and(|g| !g.is_empty());
+            if !any {
+                everyone(c)?;
+            } else {
+                if !limited {
+                    // From shared with everyone, or an older build's mix:
+                    // only what was named now.
+                    c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+                    c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
+                }
+                c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
+                c.execute(
+                    "INSERT OR IGNORE INTO ovl_list_limited(list_id) VALUES(?)",
+                    [id],
+                )?;
+                if let Some(groups) = groups {
+                    c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
+                    for group in groups {
+                        c.execute(
+                            "INSERT OR IGNORE INTO ovl_list_groups(list_id,group_id) VALUES(?,?)",
+                            params![id, group],
+                        )?;
+                    }
+                }
+                if let Some(readers) = readers {
+                    c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+                    for reader in readers {
                         c.execute(
                             "INSERT INTO ovl_list_readers(list_id,user_id) VALUES(?,?)",
                             params![id, reader],

@@ -2270,7 +2270,7 @@
       },
       "post": {
         "summary": "Add an account group (administrators)",
-        "description": "At most 100 groups. Names are unique ignoring ASCII case.",
+        "description": "At most 100 groups. Names are unique ignoring ASCII case, and may not hold control or invisible formatting characters. A removed group's id is never given again.",
         "operationId": "post__groups",
         "requestBody": {
           "required": true,
@@ -6497,7 +6497,7 @@
               "minLength": 1,
               "maxLength": 64
             },
-            "description": "Group names to limit a shared list to, as well as SharedWith's accounts; with both empty a shared list is shared with every account. Needs Shared. Giving either replaces both; leaving both out keeps who the list is shared with. Anyone but an administrator names only groups they belong to; any other name is refused (400) like an unknown one."
+            "description": "Group names to limit a shared list to, as well as SharedWith's accounts. Needs Shared. Each of SharedWith and SharedWithGroups replaces its own kind when given and is kept when left out, so a client sending only SharedWith never drops the groups. When no account and no group is left, the list is shared with every account. Anyone but an administrator names only groups they belong to or that the list is already shared with; any other name is refused (400) exactly like an unknown one."
           },
           "SharedWith": {
             "type": "array",
@@ -6508,7 +6508,7 @@
               "minLength": 1,
               "maxLength": 200
             },
-            "description": "Account names to limit a shared list to; empty shares it with every account. Needs Shared. Left out, a write keeps who the list is shared with. An unknown name, or the owner's own, is refused (400)."
+            "description": "Account names to limit a shared list to. Empty, with no groups kept or given, shares it with every account. Needs Shared. Left out, a write keeps the accounts (and, with SharedWithGroups also left out, who the list is shared with). An unknown name, or the owner's own, is refused (400)."
           },
           "Rule": {
             "type": "object",

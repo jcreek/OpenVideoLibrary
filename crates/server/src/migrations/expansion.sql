@@ -237,11 +237,13 @@ CREATE TABLE IF NOT EXISTS ovl_item_artists (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_item_artists_name ON ovl_item_artists(name,item_id);
 -- Groups of accounts, kept by administrators, that a list can be shared
--- with. A list shared only with groups is marked in ovl_list_limited and has
--- no row in ovl_list_shares, so a build without these tables keeps it
--- private.
+-- with. A list shared with groups is marked in ovl_list_limited and has no
+-- row in ovl_list_shares, so a build without these tables keeps it private.
+-- Its group rows hang from that mark: an older build that stops sharing it,
+-- or shares it with everyone, deletes the mark and so the group rows, which
+-- cannot then come back with a newer build. Ids are never reused.
 CREATE TABLE IF NOT EXISTS ovl_groups (
- id INTEGER PRIMARY KEY,
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
  name TEXT NOT NULL UNIQUE COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 64)
 );
 CREATE TABLE IF NOT EXISTS ovl_group_members (
@@ -251,7 +253,7 @@ CREATE TABLE IF NOT EXISTS ovl_group_members (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_group_members_user ON ovl_group_members(user_id,group_id);
 CREATE TABLE IF NOT EXISTS ovl_list_groups (
- list_id INTEGER NOT NULL REFERENCES ovl_lists(id) ON DELETE CASCADE,
+ list_id INTEGER NOT NULL REFERENCES ovl_list_limited(list_id) ON DELETE CASCADE,
  group_id INTEGER NOT NULL REFERENCES ovl_groups(id) ON DELETE CASCADE,
  PRIMARY KEY(list_id,group_id)
 ) WITHOUT ROWID;
