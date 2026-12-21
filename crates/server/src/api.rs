@@ -107,6 +107,10 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/items/{id}/probe", get(media::probe))
         .route("/items/{id}/telemetry", post(telemetry))
         .route("/items/{id}/artwork", get(media::artwork))
+        .route(
+            "/items/{id}/people/{position}/image",
+            get(media::person_image),
+        )
         .route("/items/{id}/subtitles", post(media::subtitle))
         .route("/items/{id}/lyrics", get(crate::lyrics::get))
         .route("/items/{id}/match", post(media::metadata_match))

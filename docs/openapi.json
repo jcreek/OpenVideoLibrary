@@ -904,6 +904,82 @@
         ]
       }
     },
+    "/api/v1/items/{id}/people/{position}/image": {
+      "get": {
+        "operationId": "get__items_id_people_position_image",
+        "summary": "Serve a cast or crew member's local image",
+        "description": "From the .actors folder beside the title's file, named as the person with spaces as underscores (.jpg, .png or .webp). Under the title's own access and rating checks; symlinks are not followed.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "position",
+            "in": "path",
+            "required": true,
+            "description": "The person's index in /api/v1/items/{id}/people.",
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Title, person or image not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Lookup timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/people": {
       "get": {
         "summary": "List a title's cast and crew",

@@ -4842,3 +4842,44 @@ Final evidence, bc0f075 (all fixes above):
 - N100 over SSH: all 8 checks passed (environment, driver-override,
   format, clippy, integration, software-media, physical-sdr, physical-hdr).
   Recorded in `docs/validation-n100-schedules.json`.
+
+## Person images — 2026-12-21
+
+`GET /api/v1/items/{id}/people/{position}/image` serves the image of one of
+a title's cast and crew (the position in `/items/{id}/people`). It is
+looked for only in a `.actors` folder beside the title's file, named as
+the person with spaces as underscores, as `.jpg`, `.png` or `.webp`. This
+is Kodi's layout as recalled, not checked against its documentation.
+
+Bounds and checks:
+- It runs the title's own access and rating checks first, the same as its
+  artwork, so a title a reader cannot see has no images for them (404).
+- No symlink is followed: the image or the `.actors` folder being a link
+  gives 404.
+- A name that is hidden (leading dot), contains a slash, a backslash or a
+  control character has no file name, so it cannot leave the folder.
+- Images of 20 MiB or more are not served.
+- Eight lookups at most at once, each a bounded blocking task with the
+  media open's 5 s limit (504 past it), served by the existing artwork
+  path.
+
+The web Cast & crew list shows a round image beside each name that has
+one. A failed image is hidden and not fetched again while the title stays
+open.
+
+Not done: person pages, images from a series folder for its episodes, from
+providers or a person's other titles.
+
+Tests:
+- Unit `person_image_names_use_underscores_and_stay_in_the_folder`.
+- API `person_images_come_from_the_titles_actors_folder_under_access`
+  covers:
+  - an image by position, and one in another library;
+  - 404 for no image, a symlinked image, a name with a slash (which would
+    otherwise reach a real file), a position past the list, a symlinked
+    `.actors` folder and an unknown title;
+  - a reader with one library and an age-13 limit seeing only the visible
+    title's image.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "a title lists its cast
+  and filters the library by a person": the fixture actor's
+  `.actors/Fixture_Actor.png` loads beside the name, at its 32-pixel width.

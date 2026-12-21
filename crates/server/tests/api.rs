@@ -13345,3 +13345,161 @@ async fn libraries_can_leave_scheduled_scans_and_be_scanned_alone() {
     drop(permit);
     app.shutdown().await;
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn person_images_come_from_the_titles_actors_folder_under_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let films = root.path().join("films");
+    let other = root.path().join("other");
+    let linked = films.join("Linked");
+    for dir in [&films, &other, &linked] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let films = std::fs::canonicalize(&films).unwrap();
+    let other = std::fs::canonicalize(&other).unwrap();
+    let linked = films.join("Linked");
+    for (dir, name, nfo) in [
+        (
+            &films,
+            "Alpha",
+            "<movie><title>Alpha</title><actor><name>Ann Lee</name></actor><actor><name>Bo Kim</name></actor><actor><name>Cy Link</name></actor><actor><name>AC/DC</name></actor></movie>",
+        ),
+        (
+            &films,
+            "Beta",
+            "<movie><title>Beta</title><mpaa>R</mpaa><actor><name>Ann Lee</name></actor></movie>",
+        ),
+        (
+            &linked,
+            "Gamma",
+            "<movie><title>Gamma</title><actor><name>Ann Lee</name></actor></movie>",
+        ),
+        (
+            &other,
+            "Delta",
+            "<movie><title>Delta</title><actor><name>Ann Lee</name></actor></movie>",
+        ),
+    ] {
+        std::fs::write(dir.join(format!("{name}.mkv")), b"film").unwrap();
+        std::fs::write(dir.join(format!("{name}.nfo")), nfo).unwrap();
+    }
+    let actors = films.join(".actors");
+    std::fs::create_dir_all(&actors).unwrap();
+    std::fs::write(actors.join("Ann_Lee.jpg"), b"ann").unwrap();
+    // A symlinked image, and an image the slash name would reach.
+    let outside = root.path().join("outside.jpg");
+    std::fs::write(&outside, b"outside").unwrap();
+    std::os::unix::fs::symlink(&outside, actors.join("Cy_Link.jpg")).unwrap();
+    std::fs::create_dir_all(actors.join("AC")).unwrap();
+    std::fs::write(actors.join("AC").join("DC.jpg"), b"slash").unwrap();
+    // A whole `.actors` folder that is a symlink.
+    std::os::unix::fs::symlink(&actors, linked.join(".actors")).unwrap();
+    std::fs::create_dir_all(other.join(".actors")).unwrap();
+    std::fs::write(other.join(".actors").join("Ann_Lee.jpg"), b"other").unwrap();
+    let mut ids = Vec::new();
+    for (name, path) in [("Films", &films), ("Other", &other)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":"movie"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let id_of = async |title: &str| -> i64 {
+        let (_, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?q={title}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (alpha, beta, gamma, delta) = (
+        id_of("Alpha").await,
+        id_of("Beta").await,
+        id_of("Gamma").await,
+        id_of("Delta").await,
+    );
+    let image = async |token: &str, id: i64, position: i64| {
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/items/{id}/people/{position}/image"),
+            Some(token),
+            None,
+        )
+        .await
+    };
+    assert_eq!(
+        image(&admin, alpha, 0).await,
+        (StatusCode::OK, json!({"text":"ann"}))
+    );
+    // No image, a symlink, a name with a slash, a position past the list,
+    // and a symlinked folder are all not found.
+    for (id, position) in [
+        (alpha, 1),
+        (alpha, 2),
+        (alpha, 3),
+        (alpha, 4),
+        (gamma, 0),
+        (999_999, 0),
+    ] {
+        assert_eq!(image(&admin, id, position).await.0, 404, "{id}/{position}");
+    }
+    assert_eq!(
+        image(&admin, delta, 0).await,
+        (StatusCode::OK, json!({"text":"other"}))
+    );
+    // A reader with the films library, limited to age 13, sees Alpha's
+    // images only: not Beta's (R) or Delta's (another library).
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let me = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/users/{me}/parental"),
+            Some(&admin),
+            Some(json!({"MaxAge":13,"BlockUnrated":false}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(
+        image(&viewer, alpha, 0).await,
+        (StatusCode::OK, json!({"text":"ann"}))
+    );
+    assert_eq!(image(&admin, beta, 0).await.0, 200);
+    assert_eq!(image(&viewer, beta, 0).await.0, 404);
+    assert_eq!(image(&viewer, delta, 0).await.0, 404);
+    app.shutdown().await;
+}

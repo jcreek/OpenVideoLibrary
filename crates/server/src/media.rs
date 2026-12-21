@@ -1067,6 +1067,90 @@ pub async fn artwork(
     }
     Err(Error::new(404, "no local artwork"))
 }
+/// Person image lookups at once; each is a few file checks on the
+/// blocking pool.
+static PERSON_LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
+
+/// File names for a person's local image, as Kodi keeps them in a title's
+/// `.actors` folder: the name with spaces as underscores. A name that could
+/// leave the folder, or name a hidden file, has none.
+pub fn person_image_names(name: &str) -> Vec<String> {
+    if name.is_empty()
+        || name.starts_with('.')
+        || name.contains(['/', '\\', '\0'])
+        || name.chars().any(char::is_control)
+    {
+        return Vec::new();
+    }
+    let stem = name.replace(' ', "_");
+    ["jpg", "png", "webp"]
+        .iter()
+        .map(|ext| format!("{stem}.{ext}"))
+        .collect()
+}
+
+/// `GET /items/{id}/people/{position}/image`: the image of one of a title's
+/// cast and crew, from `.actors` beside the title's file, under the title's
+/// own access and rating checks.
+pub async fn person_image(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path((id, position)): Path<(i64, i64)>,
+    req: Request,
+) -> Result<Response> {
+    let (path, _, _) = item_with_kind(&app, u, id).await?;
+    let name: Option<String> = app
+        .db
+        .call(move |c| {
+            Ok(c.query_row(
+                "SELECT name FROM ovl_item_people WHERE item_id=? AND position=?",
+                params![id, position],
+                |r| r.get(0),
+            )
+            .optional()?)
+        })
+        .await?;
+    let name = name.ok_or_else(|| Error::new(404, "person not found"))?;
+    let folder = path
+        .parent()
+        .ok_or_else(|| Error::new(404, "no person image"))?
+        .join(".actors");
+    let names = person_image_names(&name);
+    let permit = tokio::time::timeout(OPEN_TIMEOUT, PERSON_LOOKUPS.acquire())
+        .await
+        .map_err(|_| Error::new(504, "person image lookup timed out"))?
+        .map_err(|_| Error::new(500, "person image worker failed"))?;
+    let found = bounded_blocking(
+        &app.tasks,
+        OPEN_TIMEOUT,
+        (
+            "person image lookup timed out",
+            "person image worker failed",
+        ),
+        move || {
+            let _permit = permit;
+            for name in names {
+                let path = folder.join(name);
+                if let Ok(real) = std::fs::canonicalize(&path)
+                    && real == path
+                    && let Ok(m) = std::fs::metadata(&real)
+                    && m.is_file()
+                    && m.len() < 20 << 20
+                {
+                    return Ok(Some(real));
+                }
+            }
+            Ok(None)
+        },
+    )
+    .await?
+    .map_err(|_| Error::new(404, "no person image"))?;
+    match found {
+        Some(real) => serve_artwork(&app, real, req).await,
+        None => Err(Error::new(404, "no person image")),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase", deny_unknown_fields)]
 struct Subtitle {
@@ -1347,5 +1431,22 @@ mod redact_tests {
         );
         assert_eq!(super::redact_urls("no addresses"), "no addresses");
         assert_eq!(super::redact_urls("é HTTP://Host/x é"), "é <url> é");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::person_image_names;
+
+    #[test]
+    fn person_image_names_use_underscores_and_stay_in_the_folder() {
+        assert_eq!(
+            person_image_names("Ann Lee"),
+            ["Ann_Lee.jpg", "Ann_Lee.png", "Ann_Lee.webp"]
+        );
+        assert_eq!(person_image_names("Zoë")[0], "Zoë.jpg");
+        for bad in ["", ".hidden", "..", "a/b", "a\\b", "a\0b", "a\u{7}b"] {
+            assert!(person_image_names(bad).is_empty(), "{bad:?}");
+        }
     }
 }

@@ -32,6 +32,8 @@ test.beforeAll(async()=>{
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','sine=frequency=440','-t','4',
   '-c:a','libmp3lame','-metadata','artist=Fixture Artist','-metadata','album=Fixture Album',join(music,'First track.mp3')]);
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=red:size=32x32','-frames:v','1','-threads','1',join(music,'cover.png')]);
+ // A local image for the episode's actor, as Kodi keeps it.
+ mkdirSync(join(media,'.actors'));copyFileSync(join(music,'cover.png'),join(media,'.actors','Fixture_Actor.png'));
  const embedded=join(music,'embedded');mkdirSync(embedded);
  execFileSync('ffmpeg',['-nostdin','-v','error','-i',join(music,'First track.mp3'),'-i',join(music,'cover.png'),
   '-map','0:a:0','-map','1:v:0','-c','copy','-disposition:v','attached_pic',join(embedded,'Second track.mp3')]);
@@ -1854,6 +1856,10 @@ test('a title lists its cast and filters the library by a person',async({page})=
  await page.getByRole('button',{name:new RegExp('▶ '+second.title)}).click();
  await page.getByText('Cast & crew (1)',{exact:true}).click();
  await expect(page.getByText('as Detective',{exact:true})).toBeVisible();
+ // The actor's local image loads beside the name.
+ const face=page.locator('details.people img.person');
+ await expect(face).toHaveCount(1);
+ await expect.poll(async()=>face.evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth)).toBe(32);
  await page.getByRole('button',{name:'Titles with Fixture Actor',exact:true}).click();
  // The library view, narrowed to that person's titles, with a way back.
  await expect(page.locator('.card h2')).toHaveText([second.title]);
