@@ -13992,31 +13992,21 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
             .unwrap();
         (status, kind, body.to_vec())
     };
-    // The picture is its own artwork, typed by its extension in any case.
-    let (status, kind, body) =
-        fetch(&admin, format!("/api/v1/items/{}/artwork", id("Sunset"))).await;
-    assert_eq!(status, 200);
-    assert_eq!(kind.as_deref(), Some("image/png"));
-    assert_eq!(body, b"sunset");
-    let (status, kind, body) =
-        fetch(&admin, format!("/api/v1/items/{}/artwork", id("Beach"))).await;
-    assert_eq!(status, 200);
-    assert_eq!(kind.as_deref(), Some("image/jpeg"));
-    assert_eq!(body, b"beach");
+    // The viewer loads the whole picture, typed by its extension in any
+    // case. Thumbnails (`/artwork`) need FFmpeg: see the generated test.
     for (title, mime, bytes) in [
-        ("Upper", "image/jpeg", &b"upper"[..]),
+        ("Sunset", "image/png", &b"sunset"[..]),
+        ("Beach", "image/jpeg", b"beach"),
+        ("Upper", "image/jpeg", b"upper"),
         ("Moving", "image/gif", b"moving"),
         ("Modern", "image/webp", b"modern"),
     ] {
-        let (status, kind, body) =
-            fetch(&admin, format!("/api/v1/items/{}/artwork", id(title))).await;
+        let (status, kind, body) = fetch(&admin, format!("/api/v1/items/{}/file", id(title))).await;
         assert_eq!(status, 200, "{title}");
         assert_eq!(kind.as_deref(), Some(mime), "{title}");
         assert_eq!(body, bytes, "{title}");
     }
-    // A picture past the artwork bound has no artwork, but is viewed whole.
-    let (status, _, _) = fetch(&admin, format!("/api/v1/items/{}/artwork", id("Panorama"))).await;
-    assert_eq!(status, 404);
+    // A large picture is viewed whole.
     let response = router
         .clone()
         .oneshot(
@@ -14031,12 +14021,6 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
         .unwrap();
     assert_eq!(response.status(), 206);
     assert_eq!(response.headers()["content-type"], "image/jpeg");
-    // A matched poster in the artwork cache never replaces a picture.
-    let cache = app.config.data.join("artwork");
-    std::fs::create_dir_all(&cache).unwrap();
-    std::fs::write(cache.join(format!("{}.jpg", id("Beach"))), b"poster").unwrap();
-    let (_, _, body) = fetch(&admin, format!("/api/v1/items/{}/artwork", id("Beach"))).await;
-    assert_eq!(body, b"beach");
     // Pictures are viewed, never played.
     let (status, v) = request(
         &router,
@@ -14063,10 +14047,160 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
         seen,
         ["Beach", "Modern", "Moving", "Panorama", "Sunset", "Upper"]
     );
-    let (status, _, _) = fetch(&viewer, format!("/api/v1/items/{}/artwork", id("Private"))).await;
+    let (status, _, _) = fetch(&viewer, format!("/api/v1/items/{}/file", id("Private"))).await;
     assert_eq!(status, 404);
     let (status, _, body) = fetch(&viewer, format!("/api/v1/items/{}/file", id("Beach"))).await;
     assert_eq!(status, 200);
     assert_eq!(body, b"beach");
+    app.shutdown().await;
+}
+
+/// Width and height from a JPEG's first start-of-frame marker.
+fn jpeg_size(jpeg: &[u8]) -> (u32, u32) {
+    assert!(jpeg.starts_with(&[0xff, 0xd8]), "not a JPEG");
+    let mut i = 2;
+    while i + 9 < jpeg.len() {
+        assert_eq!(jpeg[i], 0xff, "bad marker at {i}");
+        let marker = jpeg[i + 1];
+        let len = u16::from_be_bytes([jpeg[i + 2], jpeg[i + 3]]) as usize;
+        if (0xc0..=0xc3).contains(&marker) {
+            let h = u16::from_be_bytes([jpeg[i + 5], jpeg[i + 6]]) as u32;
+            let w = u16::from_be_bytes([jpeg[i + 7], jpeg[i + 8]]) as u32;
+            return (w, h);
+        }
+        i += 2 + len;
+    }
+    panic!("no frame header");
+}
+
+#[tokio::test]
+#[ignore = "requires FFmpeg with PNG, GIF and libwebp encoders; generated picture acceptance"]
+async fn photo_thumbnails_are_small_cached_and_follow_the_picture() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let dir = std::fs::canonicalize(root.path()).unwrap().join("photos");
+    std::fs::create_dir(&dir).unwrap();
+    let make = |source: &str, out: &str| {
+        let status = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-f", "lavfi", "-i", source])
+            .args(["-frames:v", "1", "-y"])
+            .arg(dir.join(out))
+            .status()
+            .unwrap();
+        assert!(status.success(), "{out}");
+    };
+    make("testsrc2=size=1200x800", "Wide.jpg");
+    make("testsrc2=size=600x900", "Tall.png");
+    make("testsrc2=size=100x50", "Small.png");
+    make("testsrc2=size=640x480", "Moving.gif");
+    make("testsrc2=size=800x800", "Modern.webp");
+    std::fs::write(dir.join("Broken.jpg"), b"not a picture").unwrap();
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/libraries",
+        Some(&admin),
+        Some(json!({"Name":"Photos","Path":dir,"Kind":"photo"})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    scan_and_wait(&app).await;
+    let (_, items) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+    let id = |title: &str| {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let artwork = async |id: i64| {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/items/{id}/artwork"))
+                    .header("Authorization", format!("Bearer {admin}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let kind = response
+            .headers()
+            .get("content-type")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = axum::body::to_bytes(response.into_body(), 4 << 20)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, kind, body)
+    };
+    // Every type is thumbnailed at most 320 pixels on its longer side, in
+    // its own shape; a small picture is not enlarged.
+    for (title, size) in [
+        ("Wide", (320, 213)),
+        ("Tall", (213, 320)),
+        ("Small", (100, 50)),
+        ("Moving", (320, 240)),
+        ("Modern", (320, 320)),
+    ] {
+        let (status, kind, body) = artwork(id(title)).await;
+        assert_eq!(status, 200, "{title}");
+        assert_eq!(kind.as_deref(), Some("image/jpeg"), "{title}");
+        let (w, h) = jpeg_size(&body);
+        assert!(
+            w.abs_diff(size.0) <= 1 && h.abs_diff(size.1) <= 1,
+            "{title}: {w}x{h}"
+        );
+    }
+    assert_eq!(artwork(id("Broken")).await.0, 404);
+    let cache = app.config.data.join("thumbnails");
+    let kept = |id: i64| -> Vec<String> {
+        std::fs::read_dir(&cache)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.starts_with(&format!("{id}-")))
+            .collect()
+    };
+    let wide = id("Wide");
+    let first = kept(wide);
+    assert_eq!(first.len(), 1, "{first:?}");
+    // Served again from the cache: a marked copy of the kept file comes back.
+    let (_, _, again) = artwork(wide).await;
+    let marked = {
+        let mut b = again.clone();
+        b.extend_from_slice(b"cached");
+        b
+    };
+    std::fs::write(cache.join(&first[0]), &marked).unwrap();
+    assert_eq!(artwork(wide).await.2, marked);
+    // A changed picture gets a new thumbnail, which replaces the old.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    make("testsrc2=size=900x300", "Wide.jpg");
+    let (_, _, changed) = artwork(wide).await;
+    let (w, h) = jpeg_size(&changed);
+    assert!(w == 320 && h.abs_diff(107) <= 1, "{w}x{h}");
+    let second = kept(wide);
+    assert_eq!(second.len(), 1, "{second:?}");
+    assert_ne!(second, first);
+    // A matched poster never replaces the picture's own thumbnail.
+    let posters = app.config.data.join("artwork");
+    std::fs::create_dir_all(&posters).unwrap();
+    std::fs::write(posters.join(format!("{wide}.jpg")), b"poster").unwrap();
+    assert_eq!(artwork(wide).await.2, changed);
+    // A burst of new thumbnails waits for its turn rather than failing.
+    std::fs::remove_dir_all(&cache).unwrap();
+    let ids: Vec<i64> = ["Wide", "Tall", "Small", "Moving", "Modern"]
+        .iter()
+        .map(|t| id(t))
+        .collect();
+    let all = futures_util::future::join_all(ids.iter().map(|&i| artwork(i))).await;
+    for (i, (status, _, _)) in ids.iter().zip(all) {
+        assert_eq!(status, 200, "{i}");
+    }
     app.shutdown().await;
 }

@@ -183,8 +183,8 @@ Audit the complete inventory against the pinned release before claiming parity.
   supported library types with their own clients and acceptance scenarios.
   Done (21 December): photo libraries, a first slice. JPEG, PNG, WebP and GIF
   are titled by file name and shown in the web viewer, never played. Hidden
-  files and folders are skipped. Not done: thumbnails (a picture is served
-  whole, as its own artwork), EXIF dates and orientation, albums, slideshows
+  files and folders are skipped. Cached 320-pixel thumbnails for the grid
+  (21 December). Not done: EXIF dates and orientation, albums, slideshows
   and RAW or HEIC formats. Books, comics and music videos remain.
 - [x] Offer a film's versions and extras from its folder in movie libraries
   (20 December): `Name (Year) - Label` files are versions, files in

@@ -5235,3 +5235,59 @@ Runs on dcb3a7b:
   - It ignored a stop signal and had to be force-stopped. Its data folder had
     been deleted under it.
   - Why it did not shut down is not known; not investigated further.
+
+## Photo thumbnails (21 December)
+
+- What a photo library's grid card loads:
+  - before: the whole picture;
+  - now: a JPEG thumbnail at most 320 pixels on its longer side.
+- How a thumbnail is made:
+  - FFmpeg makes it from the opened handle, with an input format allowlist
+    by extension and one thread;
+  - it is limited to 64 Mi pixels, a 256 MiB source and 20 seconds;
+  - at most two are made at once, and a request waits up to 30 seconds for
+    a slot (503 after that) instead of being refused.
+- The cache:
+  - each thumbnail is kept in `data/thumbnails`, named by item, file
+    modification time and size, so a changed picture gets a new one that
+    replaces the old;
+  - the cache is bounded at 512 MiB, removing the least recently written
+    first, down to 90%;
+  - nothing is kept when the data disk is below its free-space reserve.
+- The viewer still loads the whole picture through `/file`. The artwork
+  responses now document 404, 429, 503 and 504.
+- Tests:
+  - Ignored generated-media test
+    `photo_thumbnails_are_small_cached_and_follow_the_picture` checks:
+    - JPEG, PNG, GIF and WebP thumbnails in their own shape;
+    - no enlargement, and 404 for a broken file;
+    - the cache is used, and a changed picture replaces its thumbnail;
+    - a matched poster does not replace it;
+    - a burst of five new thumbnails all succeed.
+  - Unit test `thumbnail_eviction_removes_the_oldest_until_under_the_bound`.
+  - The plain API test now checks the whole pictures through `/file`, since
+    the workspace suite has no FFmpeg.
+- Mutation checks:
+  - never using the cache fails the test;
+  - keeping old versions fails it;
+  - refusing rather than waiting when both slots are busy fails it.
+  - Removing only the first cache read does not fail it, as expected: the
+    read after the slot is taken still finds the file.
+- Measured on an Apple M4 only, with one FFmpeg thread and generated JPEGs
+  with heavy noise added to approach camera file sizes; 3 runs each, the
+  runs within 0.01 s of each other:
+
+  | Picture | Source | Thumbnail | Time | Peak memory |
+  |---|---|---|---|---|
+  | 6000×4000 | 20.5 MB | 4.3 KB | 0.24–0.25 s | 95–96 MiB |
+  | 8000×6000 | 41.0 MB | 4.2 KB | 0.47–0.48 s | 170–171 MiB |
+
+  - Clean test patterns, without noise, took 0.03–0.05 s, so real photos
+    will vary with their content.
+  - With two slots, the worst case is about 340 MiB at once.
+  - Not measured on the N100, where it will be slower. Not measured either:
+    a whole page of new pictures end to end, or the browser's decoding.
+- Still open:
+  - Responses stay `no-store`, so each grid view fetches the thumbnails
+    again (about 4 KB each), served from the cache.
+  - Thumbnails ignore EXIF orientation.

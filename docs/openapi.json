@@ -1332,7 +1332,7 @@
     "/api/v1/items/{id}/artwork": {
       "get": {
         "operationId": "get__items_id_artwork",
-        "summary": "Serve local or cached poster; a photo library's picture is its own artwork, served whole",
+        "summary": "Serve local or cached poster; for a picture in a photo library, a JPEG thumbnail at most 320 pixels on its longer side, made with FFmpeg and cached",
         "responses": {
           "200": {
             "description": "Success",
@@ -1378,6 +1378,46 @@
           },
           "403": {
             "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No such item, no access, no artwork, or a picture that could not be thumbnailed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Media inspection busy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Thumbnails busy, or the media tool unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Opening the media timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "parameters": [

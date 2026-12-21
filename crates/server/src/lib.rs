@@ -149,6 +149,10 @@ pub struct App {
     /// them even if they are out of scheduled scans, and any scan that
     /// covers one clears it.
     pub scan_owed: std::sync::Mutex<std::collections::HashSet<i64>>,
+    /// Picture thumbnails made at once.
+    pub thumbnails: Arc<Semaphore>,
+    /// Bytes in the thumbnail cache, once counted; `None` until then.
+    pub thumbnail_bytes: std::sync::Mutex<Option<u64>>,
     /// When the last library scan finished, for the administrator dashboard.
     pub last_scan: std::sync::atomic::AtomicI64,
     /// One Live TV tuner refresh at a time.
@@ -244,6 +248,8 @@ impl App {
             livetv_refresh: Semaphore::new(1),
             last_scan: std::sync::atomic::AtomicI64::new(0),
             scan_owed: Default::default(),
+            thumbnails: Arc::new(Semaphore::new(2)),
+            thumbnail_bytes: Default::default(),
             activity_totals: std::sync::Mutex::new(None),
             schedules,
             history_export: Arc::new(Semaphore::new(1)),
