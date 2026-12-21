@@ -5031,3 +5031,12 @@ Follow-up review: no blocking findings. Fixed:
 - A stricter name check that would have refused existing accounts with
   spaces in their names was dropped. Exact matching stands, and the API
   test names such an account.
+
+Evidence, d83dfba (all fixes above; df3492b after it changes only this
+file):
+- Local: the workspace, Python (40), ignored generated-media (26 passed,
+  OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
+  Playwright: 128 passed, 1 skipped.
+- N100 over SSH: all 8 checks passed (environment, driver-override,
+  format, clippy, integration, software-media, physical-sdr, physical-hdr).
+  Recorded in `docs/validation-n100-list-readers.json`.
