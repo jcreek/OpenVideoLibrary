@@ -5125,3 +5125,15 @@ Runs on dcb3a7b:
     all three fail (232.5 px off in Chromium, 42.5 px in Firefox and
     WebKit). A first attempt asserted 16:9 in the capped window and failed
     for that reason, not because of the rule.
+- Review of the measuring test: no blocking or important findings. Taken
+  from it:
+  - The check after loading is against the box's own width, so a
+    scrollbar changing the width cannot fail it falsely.
+  - The test closes the player at the end.
+- A full Playwright run on 6b62438 is not counted. I started a single test
+  while it was running, on the same port, and that run then had one
+  Chromium failure ("music library tags and decoded audio queue playback").
+- Final Playwright, alone, on 80fae7e: 131 passed, 1 skipped, the music test
+  included.
+- Server code is unchanged since dcb3a7b, whose local suites and N100
+  checks are recorded above.
