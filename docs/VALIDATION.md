@@ -4815,3 +4815,14 @@ Second follow-up review (75ca082): no blocking findings.
   offline.
 - Minor: a doubled doc comment was removed, and the watcher's own full
   reconcile is noted as not clearing a mark (at worst one extra scan).
+
+Third follow-up (8e3f6b7): no blocking findings. Fixed:
+- A database or worker error in a scan cancels the walk, which then
+  reported "scan cancelled". That hid the real error in the log and made
+  it look like a shutdown. The scan now returns the consumer's own error
+  first.
+- "Stopped by shutdown" is now tested by the server's cancellation itself,
+  not by the 499 status.
+- The unit test now covers a gone root (recorded offline), its return
+  (online again), and a scan stopped by shutdown with the root gone (state
+  left alone).

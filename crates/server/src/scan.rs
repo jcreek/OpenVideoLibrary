@@ -769,9 +769,11 @@ pub(crate) async fn library(
     {
         budget.visits = 0;
     }
+    // A failed consumer cancels the walk, which then reports "scan
+    // cancelled": the consumer's own error is the cause.
+    result?;
     let (seen, visited) = walked?;
     budget.visits = budget.visits.saturating_sub(visited);
-    result?;
     if full && seen == 0 {
         let count = app
             .db
@@ -799,7 +801,7 @@ pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: 
     let offline = result.is_err();
     // A scan stopped by shutdown says nothing about the root: keep the
     // stored state rather than showing the library offline.
-    let cancelled = matches!(&result, Err(e) if e.0.as_u16() == 499);
+    let cancelled = result.is_err() && app.cancel.is_cancelled();
     if let Err(e) = result {
         tracing::warn!(library=id,error=%e,"scan incomplete; records preserved");
     }
@@ -984,16 +986,23 @@ mod tests {
                 .await
                 .unwrap()
         };
-        app.cancel.cancel();
+        // A root that is really gone is recorded as offline, and back, online.
+        let away = root.path().join("away");
+        std::fs::rename(&media, &away).unwrap();
         assert!(!super::full_library(&app, id, media.clone(), false).await);
+        assert!(offline().await);
+        std::fs::rename(&away, &media).unwrap();
+        assert!(super::full_library(&app, id, media.clone(), false).await);
+        assert!(!offline().await);
+        // A scan stopped by shutdown leaves that state alone, even with the
+        // root gone.
+        std::fs::rename(&media, &away).unwrap();
+        app.cancel.cancel();
+        assert!(!super::full_library(&app, id, media, false).await);
         assert!(
             !offline().await,
             "a cancelled scan marked the library offline"
         );
-        // A root that is really gone is still recorded as offline.
-        std::fs::remove_dir_all(&media).unwrap();
-        assert!(!super::full_library(&app, id, media, false).await);
-        assert!(offline().await);
     }
 
     #[test]
