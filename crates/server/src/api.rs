@@ -91,6 +91,7 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/series", get(series))
         .route("/genres", get(genres))
         .route("/studios", get(studios))
+        .route("/items/{id}/people", get(people))
         .route("/music/albums", get(crate::music::albums))
         .route("/music/artists", get(crate::music::artists))
         .route("/music/artists/image", get(crate::music::artist_image))
@@ -594,6 +595,16 @@ pub fn item_query(
         }
         Some(_) => return Err(Error::new(400, "studio must be at most 64 characters")),
     };
+    let person = match q.get("person").map(|g| g.trim()) {
+        None | Some("") => None,
+        Some(g)
+            if g.chars().count() <= crate::scan::PERSON_CHARS
+                && !g.chars().any(char::is_control) =>
+        {
+            Some(g.to_owned())
+        }
+        Some(_) => return Err(Error::new(400, "person must be at most 128 characters")),
+    };
     let year = |key: &str| -> Result<Option<i64>> {
         match q.get(key).map(String::as_str) {
             None | Some("") => Ok(None),
@@ -662,6 +673,14 @@ pub fn item_query(
             )?,
             None => false,
         };
+    let person_few = !searching
+        && match &person {
+            Some(person) => few(
+                "SELECT 1 FROM ovl_item_people WHERE name=?",
+                vec![person.clone().into()],
+            )?,
+            None => false,
+        };
     let years_few = !searching
         && match years {
             Some((from, to)) => few(
@@ -670,7 +689,7 @@ pub fn item_query(
             )?,
             None => false,
         };
-    let selective = watched_few || stars_few || genre_few || studio_few || years_few;
+    let selective = watched_few || stars_few || genre_few || studio_few || person_few || years_few;
     // Newest first has its own order.
     if !continuing
         && !favorites
@@ -701,6 +720,10 @@ pub fn item_query(
         if let Some(studio) = &studio {
             discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_studios s WHERE s.item_id=b.item_id AND s.studio=?)");
             discovery_args.push(studio.clone().into());
+        }
+        if let Some(person) = &person {
+            discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_people pp WHERE pp.name=? AND pp.item_id=b.item_id)");
+            discovery_args.push(person.clone().into());
         }
         if let Some((from, to)) = years {
             discovery.push_str(" AND EXISTS(SELECT 1 FROM ovl_item_details d WHERE d.item_id=b.item_id AND d.year BETWEEN ? AND ?)");
@@ -791,6 +814,14 @@ pub fn item_query(
             " AND EXISTS(SELECT 1 FROM ovl_item_studios s WHERE s.item_id=i.id AND s.studio=?)"
         });
         args.push(studio.clone().into());
+    }
+    if let Some(person) = &person {
+        sql.push_str(if person_few {
+            " AND i.id IN(SELECT item_id FROM ovl_item_people WHERE name=?)"
+        } else {
+            " AND EXISTS(SELECT 1 FROM ovl_item_people pp WHERE pp.name=? AND pp.item_id=i.id)"
+        });
+        args.push(person.clone().into());
     }
     if let Some((from, to)) = years {
         sql.push_str(if years_few {
@@ -974,6 +1005,43 @@ async fn genres(
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
     facet_list(app, u, q, Facet::Genre).await
+}
+/// `GET /items/{id}/people`: the title's cast and crew in its NFO's order,
+/// if the caller may see the title (library grant and parental limit).
+async fn people(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<Json<Value>> {
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                let [limit, unknown, unrated, _] = u.rating_args();
+                let visible: bool = c.query_row(
+                    &format!(
+                        "SELECT EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=?
+                         AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?))
+                         AND {})",
+                        crate::ratings::clause("f.item_id")
+                    ),
+                    params![id, u.admin, u.id, limit, unknown, unrated, limit],
+                    |r| r.get(0),
+                )?;
+                if !visible {
+                    return Err(Error::new(404, "item not found"));
+                }
+                let people = c
+                    .prepare_cached(
+                        "SELECT kind,name,role FROM ovl_item_people WHERE item_id=? ORDER BY position",
+                    )?
+                    .query_map([id], |r| {
+                        Ok(json!({"kind": r.get::<_, String>(0)?, "name": r.get::<_, String>(1)?, "role": r.get::<_, String>(2)?}))
+                    })?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(Value::Array(people))
+            })
+            .await?,
+    ))
 }
 /// `GET /studios`: as `/genres`, for the titles' studios.
 async fn studios(

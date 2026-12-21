@@ -40,7 +40,44 @@ enum Details {
         year: Option<i64>,
         genres: Option<Vec<String>>,
         studios: Option<Vec<String>>,
+        /// Cast and crew in the NFO's order; not taken from a series.
+        people: Option<Vec<Person>>,
     },
+}
+/// Most people kept for a title, and the longest name or role.
+pub(crate) const MAX_PEOPLE: usize = 50;
+pub(crate) const PERSON_CHARS: usize = 128;
+/// One of a title's cast or crew, from its NFO.
+#[derive(Debug, PartialEq, Clone)]
+pub(crate) struct Person {
+    /// "actor", "director" or "writer".
+    pub kind: &'static str,
+    pub name: String,
+    /// An actor's part; empty if none or unusable.
+    pub role: String,
+}
+/// Adds a person unless the list is full, the name is empty, too long or
+/// holds hidden characters, or the same kind and name (ignoring ASCII case)
+/// is there. A role that is too long or hidden is dropped, not the person.
+fn add_person(people: &mut Vec<Person>, kind: &'static str, name: &str, role: &str) {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let role = role.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.is_empty()
+        || name.chars().count() > PERSON_CHARS
+        || name.chars().any(hidden)
+        || people.len() >= MAX_PEOPLE
+        || people
+            .iter()
+            .any(|p| p.kind == kind && p.name.eq_ignore_ascii_case(&name))
+    {
+        return;
+    }
+    let role = if role.chars().count() > PERSON_CHARS || role.chars().any(hidden) {
+        String::new()
+    } else {
+        role
+    };
+    people.push(Person { kind, name, role });
 }
 /// Adds names from one NFO element's text: split at `/`, `|` or `;` (a
 /// studio only at ` / `, as names such as `AC/DC` hold a slash), spaces
@@ -99,10 +136,15 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
     }
     let mut reader = Reader::from_str(data);
     let mut depth = 0usize;
-    // The child of the root being read, and its text so far.
+    // The field being read (a child of the root, or of an `<actor>`), its
+    // text so far, and its depth.
     let mut field: Option<(Vec<u8>, String)> = None;
+    let mut field_depth = 2;
+    // An `<actor>` being read: its name and role so far.
+    let mut actor: Option<(String, String)> = None;
     let (mut year, mut premiered) = (None, None);
     let (mut genres, mut studios) = (Vec::<String>::new(), Vec::<String>::new());
+    let mut people = Vec::<Person>::new();
     loop {
         match reader.read_event() {
             Ok(Event::Start(e)) => {
@@ -111,11 +153,20 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                 if depth == 2
                     && matches!(
                         name.as_slice(),
-                        b"year" | b"premiered" | b"genre" | b"studio"
+                        b"year" | b"premiered" | b"genre" | b"studio" | b"director" | b"credits"
                     )
                 {
                     field = Some((name, String::new()));
-                } else if depth > 2 && field.is_some() {
+                    field_depth = 2;
+                } else if depth == 2 && name.as_slice() == b"actor" {
+                    actor = Some((String::new(), String::new()));
+                } else if depth == 3
+                    && actor.is_some()
+                    && matches!(name.as_slice(), b"name" | b"role")
+                {
+                    field = Some((name, String::new()));
+                    field_depth = 3;
+                } else if depth > field_depth && field.is_some() {
                     // Markup inside a field: not a plain value.
                     field = None;
                 }
@@ -157,7 +208,25 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                 }
             }
             Ok(Event::End(_)) => {
-                if depth == 2
+                if depth == 3
+                    && field_depth == 3
+                    && let Some((name, text)) = field.take()
+                    && let Some((actor_name, actor_role)) = actor.as_mut()
+                {
+                    // The first of each, as plain text.
+                    let slot = if name.as_slice() == b"name" {
+                        actor_name
+                    } else {
+                        actor_role
+                    };
+                    if slot.is_empty() {
+                        *slot = text;
+                    }
+                } else if depth == 2
+                    && let Some((name, role)) = actor.take()
+                {
+                    add_person(&mut people, "actor", &name, &role);
+                } else if depth == 2
                     && let Some((name, text)) = field.take()
                 {
                     let text = text.trim();
@@ -173,6 +242,16 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
                         }
                         b"genre" => add_names(&mut genres, text, true),
                         b"studio" => add_names(&mut studios, text, false),
+                        b"director" | b"credits" => {
+                            let kind = if name.as_slice() == b"director" {
+                                "director"
+                            } else {
+                                "writer"
+                            };
+                            for person in text.split(['|', ';']).flat_map(|p| p.split(" / ")) {
+                                add_person(&mut people, kind, person, "");
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -188,6 +267,7 @@ fn nfo_details(data: &str, name_year: Option<i64>) -> Details {
         year: year.or(premiered).or(name_year),
         genres: Some(genres),
         studios: Some(studios),
+        people: Some(people),
     }
 }
 /// Video file extensions a library indexes.
@@ -497,6 +577,7 @@ fn discover(
                     year: name_year,
                     genres: Some(Vec::new()),
                     studios: Some(Vec::new()),
+                    people: Some(Vec::new()),
                 },
             ),
             // Unreadable, a symlink, oversized or not a regular file.
@@ -510,6 +591,7 @@ fn discover(
                 year,
                 genres: Some(genres),
                 studios: Some(studios),
+                people,
             } if (genres.is_empty() || studios.is_empty()) && !series.is_empty() => {
                 let (from_genres, from_studios) = match show_lists(root, p, &mut shows) {
                     Show::Lists { genres, studios } => (Some(genres), Some(studios)),
@@ -523,6 +605,7 @@ fn discover(
                     year,
                     genres: take(genres, from_genres),
                     studios: take(studios, from_studios),
+                    people,
                 }
             }
             other => other,
@@ -635,7 +718,17 @@ pub(crate) async fn library(
                     };
                 }
                 match &f.details {
-                    Details::Set { genres, studios, .. } => {
+                    Details::Set { genres, studios, people, .. } => {
+                        if let Some(people) = people {
+                            let stored:Vec<(String,String,String)>=tx.prepare_cached("SELECT kind,name,role FROM ovl_item_people WHERE item_id=? ORDER BY position")?.query_map([item],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+                            let wanted:Vec<(String,String,String)>=people.iter().map(|p|(p.kind.to_owned(),p.name.clone(),p.role.clone())).collect();
+                            if stored!=wanted {
+                                tx.execute("DELETE FROM ovl_item_people WHERE item_id=?",[item])?;
+                                for (position,(kind,name,role)) in wanted.iter().enumerate() {
+                                    tx.execute("INSERT INTO ovl_item_people(item_id,position,kind,name,role) VALUES(?,?,?,?,?)",params![item,position as i64,kind,name,role])?;
+                                }
+                            }
+                        }
                         for (names, select, delete, insert) in [
                             (genres, "SELECT genre FROM ovl_item_genres WHERE item_id=?", "DELETE FROM ovl_item_genres WHERE item_id=?", "INSERT OR IGNORE INTO ovl_item_genres(item_id,genre) VALUES(?,?)"),
                             (studios, "SELECT studio FROM ovl_item_studios WHERE item_id=?", "DELETE FROM ovl_item_studios WHERE item_id=?", "INSERT OR IGNORE INTO ovl_item_studios(item_id,studio) VALUES(?,?)"),
@@ -771,6 +864,61 @@ mod tests {
     use super::{Details, NfoRating, file_year, nfo_details, nfo_rating};
 
     #[test]
+    fn nfo_cast_and_crew_keep_order_and_are_bounded() {
+        let people = |nfo: &str| match nfo_details(nfo, None) {
+            Details::Set {
+                people: Some(people),
+                ..
+            } => people
+                .into_iter()
+                .map(|p| format!("{}:{}:{}", p.kind, p.name, p.role))
+                .collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            people(
+                "<movie><actor><name>Ann  Lee</name><role>Hero</role><thumb>x.jpg</thumb><order>0</order></actor>\
+                 <director>Dee Rector / Co Director</director><actor><role>Only a role</role></actor>\
+                 <credits>Wri Ter</credits><actor><name>ann lee</name><role>Twin</role></actor>\
+                 <actor><name>Bo</name></actor><director>Ann Lee</director></movie>"
+            ),
+            [
+                "actor:Ann Lee:Hero",
+                "director:Dee Rector:",
+                "director:Co Director:",
+                "writer:Wri Ter:",
+                "actor:Bo:",
+                "director:Ann Lee:",
+            ]
+        );
+        // Not below the root's children; no markup in a name; hidden or
+        // overlong names dropped, an overlong role dropped alone.
+        assert!(people("<movie><set><actor><name>X</name></actor></set></movie>").is_empty());
+        assert!(people("<movie><actor><name>A<b>B</b></name></actor></movie>").is_empty());
+        assert!(people("<movie><actor><name>A\u{202e}B</name></actor></movie>").is_empty());
+        let long = "x".repeat(129);
+        assert!(people(&format!("<movie><director>{long}</director></movie>")).is_empty());
+        assert_eq!(
+            people(&format!(
+                "<movie><actor><name>Cy</name><role>{long}</role></actor></movie>"
+            )),
+            ["actor:Cy:"]
+        );
+        let many: String = (0..80)
+            .map(|i| format!("<actor><name>P{i}</name></actor>"))
+            .collect();
+        assert_eq!(
+            people(&format!("<movie>{many}</movie>")).len(),
+            super::MAX_PEOPLE
+        );
+        // Broken XML keeps what is stored.
+        assert_eq!(
+            nfo_details("<movie><actor><name>Ann</name>", None),
+            Details::Keep(None)
+        );
+    }
+
+    #[test]
     fn nfo_studios_split_only_at_spaced_slashes_and_are_bounded() {
         let studios = |nfo: &str| match nfo_details(nfo, None) {
             Details::Set {
@@ -818,6 +966,7 @@ mod tests {
             year,
             genres: Some(genres.iter().map(|g| (*g).to_owned()).collect()),
             studios: Some(Vec::new()),
+            people: Some(Vec::new()),
         };
         assert_eq!(
             nfo_details(

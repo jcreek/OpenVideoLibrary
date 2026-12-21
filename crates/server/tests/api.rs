@@ -11404,6 +11404,10 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
                 [],
             )?;
             c.execute(
+                "INSERT OR IGNORE INTO ovl_item_people(item_id,position,kind,name,role) SELECT id,0,'actor','Noir Star','' FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [],
+            )?;
+            c.execute(
                 "INSERT OR REPLACE INTO ovl_item_details(item_id,year) SELECT id,1950 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
                 [],
             )?;
@@ -11463,6 +11467,10 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
             format!("studio=Noir%20Co&library={films}"),
             "studio=Noir%20Co&q=Films".to_owned(),
             "studio=Noir%20Co&genre=Noir&sort=added".to_owned(),
+            "person=noir%20star".to_owned(),
+            format!("person=Noir%20Star&library={films}"),
+            "person=Noir%20Star&q=Films".to_owned(),
+            "person=Noir%20Star&studio=Noir%20Co&sort=added".to_owned(),
         ] {
             assert_eq!(
                 titles(&format!("/api/v1/items?{query}"), &viewer).await,
@@ -12842,5 +12850,221 @@ async fn studios_come_from_nfos_follow_access_and_series() {
     std::fs::remove_file(films.join("Alpha.nfo")).unwrap();
     scan_and_wait(&app).await;
     assert_eq!(names(&admin, "studio=Bright").await, Vec::<String>::new());
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn cast_and_crew_come_from_nfos_under_access() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let films = root.path().join("films");
+    let hidden = root.path().join("hidden");
+    std::fs::create_dir_all(&films).unwrap();
+    std::fs::create_dir_all(&hidden).unwrap();
+    for (dir, name, nfo) in [
+        (
+            &films,
+            "Alpha",
+            "<movie><title>Alpha</title><actor><name>Ann Lee</name><role>Hero</role></actor><actor><name>Bo Kim</name></actor><director>Dee Rector</director><credits>Wri Ter</credits></movie>",
+        ),
+        (
+            &films,
+            "Beta",
+            "<movie><title>Beta</title><mpaa>R</mpaa><actor><name>ann lee</name><role>Villain</role></actor></movie>",
+        ),
+        (&films, "Gamma", "<movie><title>Gamma</title></movie>"),
+        (
+            &hidden,
+            "Delta",
+            "<movie><title>Delta</title><actor><name>Ann Lee</name></actor></movie>",
+        ),
+    ] {
+        std::fs::write(dir.join(format!("{name}.mkv")), b"film").unwrap();
+        std::fs::write(dir.join(format!("{name}.nfo")), nfo).unwrap();
+    }
+    let mut ids = Vec::new();
+    for (name, path) in [("Films", &films), ("Hidden", &hidden)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":"movie"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let titles = async |token: &str, query: &str| -> Vec<String> {
+        let (status, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?{query}"),
+            Some(token),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200, "{v}");
+        let mut t: Vec<String> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect();
+        t.sort();
+        t
+    };
+    let id_of = async |title: &str| -> i64 {
+        let (_, v) = request(
+            &router,
+            "GET",
+            &format!("/api/v1/items?q={title}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+        v.as_array()
+            .unwrap()
+            .iter()
+            .find(|i| i["title"] == title)
+            .unwrap()["id"]
+            .as_i64()
+            .unwrap()
+    };
+    let (alpha, beta, gamma, delta) = (
+        id_of("Alpha").await,
+        id_of("Beta").await,
+        id_of("Gamma").await,
+        id_of("Delta").await,
+    );
+    let people = async |token: &str, id: i64| {
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/items/{id}/people"),
+            Some(token),
+            None,
+        )
+        .await
+    };
+    assert_eq!(
+        people(&admin, alpha).await,
+        (
+            StatusCode::OK,
+            json!([
+                {"kind":"actor","name":"Ann Lee","role":"Hero"},
+                {"kind":"actor","name":"Bo Kim","role":""},
+                {"kind":"director","name":"Dee Rector","role":""},
+                {"kind":"writer","name":"Wri Ter","role":""},
+            ])
+        )
+    );
+    assert_eq!(people(&admin, gamma).await, (StatusCode::OK, json!([])));
+    assert_eq!(people(&admin, 999_999).await.0, 404);
+    // The filter matches any kind, ignoring ASCII case.
+    assert_eq!(
+        titles(&admin, "person=ANN%20LEE").await,
+        ["Alpha", "Beta", "Delta"]
+    );
+    assert_eq!(titles(&admin, "person=Dee%20Rector").await, ["Alpha"]);
+    assert_eq!(
+        titles(&admin, &format!("person=Ann%20Lee&library={}", ids[0])).await,
+        ["Alpha", "Beta"]
+    );
+    for bad in [
+        "person=".to_owned() + &"x".repeat(129),
+        "person=a%07".to_owned(),
+    ] {
+        assert_eq!(
+            request(
+                &router,
+                "GET",
+                &format!("/api/v1/items?{bad}"),
+                Some(&admin),
+                None
+            )
+            .await
+            .0,
+            400,
+            "{bad}"
+        );
+    }
+    // A reader with the films library only, limited to age 13: Beta (R)
+    // and Delta (other library) are neither listed nor their people shown.
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    let me = request(&router, "GET", "/api/v1/me", Some(&viewer), None)
+        .await
+        .1["ID"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/users/{me}/parental"),
+            Some(&admin),
+            Some(json!({"MaxAge":13,"BlockUnrated":false}))
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(titles(&viewer, "person=Ann%20Lee").await, ["Alpha"]);
+    assert_eq!(people(&viewer, alpha).await.0, 200);
+    assert_eq!(people(&viewer, beta).await.0, 404);
+    assert_eq!(people(&viewer, delta).await.0, 404);
+    // A smart collection keeps the person; an overlong one is refused.
+    let (status, v) = request(&router, "POST", "/api/v1/lists", Some(&admin), Some(json!({"Kind":"collection","Name":"Ann","ItemIDs":[],"Rule":{"Person":"ann lee","Library":ids[0]}}))).await;
+    assert_eq!(status, 201, "{v}");
+    let (_, v) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/lists/{}", v["id"]),
+        Some(&admin),
+        None,
+    )
+    .await;
+    let entries: Vec<&str> = v["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["item"]["title"].as_str().unwrap())
+        .collect();
+    assert_eq!(entries, ["Alpha", "Beta"], "{v}");
+    let (status, _) = request(&router, "POST", "/api/v1/lists", Some(&admin), Some(json!({"Kind":"collection","Name":"Bad","ItemIDs":[],"Rule":{"Person":"x".repeat(129)}}))).await;
+    assert_eq!(status, 400);
+    // A rescan follows the NFO's order and changes; broken XML keeps what
+    // is stored; a removed NFO clears.
+    std::fs::write(
+        films.join("Alpha.nfo"),
+        "<movie><title>Alpha</title><actor><name>Bo Kim</name><role>Lead</role></actor><actor><name>Ann Lee</name></actor></movie>",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(
+        people(&admin, alpha).await.1,
+        json!([{"kind":"actor","name":"Bo Kim","role":"Lead"},{"kind":"actor","name":"Ann Lee","role":""}])
+    );
+    std::fs::write(
+        films.join("Alpha.nfo"),
+        "<movie><title>Alpha</title><actor><name>Cut",
+    )
+    .unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(people(&admin, alpha).await.1.as_array().unwrap().len(), 2);
+    std::fs::remove_file(films.join("Alpha.nfo")).unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(people(&admin, alpha).await.1, json!([]));
+    assert!(titles(&admin, "person=Bo%20Kim").await.is_empty());
     app.shutdown().await;
 }

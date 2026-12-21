@@ -4615,3 +4615,57 @@ Verification of studios:
 - N100 over SSH on 84c7a23: all eight checks pass. The redacted record is in
   `docs/validation-n100-studios.json`. The follow-up changed only the web
   client, which the N100 checks do not cover.
+
+## Cast and crew — 2026-12-21
+
+The scan reads a title's people from its NFO, directly under the root:
+- `<actor>` gives its first `<name>` and `<role>`, as plain text. Other
+  children such as `<thumb>` and `<order>` are ignored.
+- `<director>` gives directors and `<credits>` gives writers. They are split
+  at ` / `, `|` or `;`.
+- Spaces are collapsed. A name is at most 128 characters, with no hidden
+  characters. An overlong or hidden role is dropped, but the person is kept.
+- At most 50 people per title, in the NFO's order. A person repeated with
+  the same kind (ignoring ASCII case) is kept once.
+- Markup inside a name drops that actor. Broken XML keeps what is stored,
+  and a removed NFO clears.
+
+They are kept in `ovl_item_people` (position, kind, name, role), with an
+index by name. The table is additive. A rescan rewrites a title's people only
+when the ordered list changes. Episodes do not take their series' people.
+
+The API:
+- `GET /api/v1/items/{id}/people` returns the list. It answers 404 unless
+  the caller may see the title, under the library grant and parental limit.
+- `GET /api/v1/items?person=` filters by a person of any kind, ignoring
+  ASCII case, with the same bounded plans as the genre and studio filters.
+- Smart collections keep `Person`.
+
+The web title view lists Cast & crew. Each name opens the library filtered by
+that person, with a button to clear the filter.
+
+Not done: person pages, person images and a list of all people.
+
+Performance: the person filter uses the same plans as the genre filter,
+over its own name index. Neither the filter nor the per-file comparison
+during a scan was timed.
+
+Tests:
+- Unit `nfo_cast_and_crew_keep_order_and_are_bounded` covers:
+  - order, kinds and repeats;
+  - nesting, markup and hidden names;
+  - the 128-character limits and the cap of 50;
+  - broken XML.
+- API `cast_and_crew_come_from_nfos_under_access` covers:
+  - the list for a title, and an empty or unknown title;
+  - the filter alone and with a library;
+  - 400s for bad names;
+  - a reader limited to one library and age 13, who gets 404 for hidden
+    titles' people and sees only the visible title in the filter;
+  - smart collection rules;
+  - a rescan's new order, broken XML, and a removed NFO.
+- The few/many test runs the person filter past the census bound, alone,
+  with a library, with a search and with a studio.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "a title lists its cast
+  and filters the library by a person", opens the episode, shows its actor
+  and role, follows the name to the filtered library and clears the filter.

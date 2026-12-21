@@ -26,7 +26,7 @@ test.beforeAll(async()=>{
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','testsrc2=size=640x360:rate=24','-f','lavfi','-i','sine=frequency=440','-i',join(media,'Example.S01E01.srt'),'-t','12','-c:v','libx264','-preset','ultrafast','-g','48','-sc_threshold','0','-c:a','aac','-c:s','mov_text',join(media,'Example.S01E01.mp4')]);
  copyFileSync(join(media,'Example.S01E01.mp4'),join(media,'Example.S01E02.mp4'));
  // A year and a genre, with no title, so the episode keeps its name.
- writeFileSync(join(media,'Example.S01E02.nfo'),'<episodedetails><year>1999</year><genre>Fixture Mystery</genre><studio>Fixture Studio</studio></episodedetails>');
+ writeFileSync(join(media,'Example.S01E02.nfo'),'<episodedetails><year>1999</year><genre>Fixture Mystery</genre><studio>Fixture Studio</studio><actor><name>Fixture Actor</name><role>Detective</role></actor></episodedetails>');
 
  music=join(root,'music');mkdirSync(music);
  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','sine=frequency=440','-t','4',
@@ -1837,6 +1837,28 @@ test('library filters find unwatched, starred and newest titles and save them',a
   for(const e of [first,second])await page.request.put('/api/v1/items/'+e.id+'/user-data',{headers,data:{Stars:null}});
   for(const l of (await (await page.request.get('/api/v1/lists')).json()) as {id:number}[])if(!before.has(l.id))await page.request.delete('/api/v1/lists/'+l.id,{headers});
  }
+});
+
+test('a title lists its cast and filters the library by a person',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const episodes=async()=>(await (await page.request.get('/api/v1/items?limit=200')).json()).filter((i:{series:string})=>i.series==='Example');
+ if(!(await episodes()).length)expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Cast TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const [,second]=await episodes();expect(second).toBeDefined();
+ expect(await (await page.request.get('/api/v1/items/'+second.id+'/people')).json()).toEqual([{kind:'actor',name:'Fixture Actor',role:'Detective'}]);
+ await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ await page.getByRole('button',{name:'All media',exact:true}).click();
+ await page.getByRole('button',{name:new RegExp('▶ '+second.title)}).click();
+ await page.getByText('Cast & crew (1)',{exact:true}).click();
+ await expect(page.getByText('as Detective',{exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Titles with Fixture Actor',exact:true}).click();
+ // The library view, narrowed to that person's titles, with a way back.
+ await expect(page.locator('.card h2')).toHaveText([second.title]);
+ await page.getByRole('button',{name:'Clear person Fixture Actor',exact:true}).click();
+ await expect.poll(async()=>(await page.locator('.card h2').count())).toBeGreaterThan(1);
 });
 
 test('a smart collection saved from library filters is shared with another account',async({page,browser})=>{

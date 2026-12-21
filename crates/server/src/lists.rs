@@ -69,6 +69,8 @@ struct Rule {
     genre: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     studio: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    person: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     year_from: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,6 +94,8 @@ impl Rule {
             && !self.genre.chars().any(char::is_control)
             && self.studio.trim().chars().count() <= crate::scan::GENRE_CHARS
             && !self.studio.chars().any(char::is_control)
+            && self.person.trim().chars().count() <= crate::scan::PERSON_CHARS
+            && !self.person.chars().any(char::is_control)
             && [self.year_from, self.year_to]
                 .iter()
                 .flatten()
@@ -119,6 +123,7 @@ impl Rule {
         q.insert("sort".into(), self.sort.clone());
         q.insert("genre".into(), self.genre.clone());
         q.insert("studio".into(), self.studio.clone());
+        q.insert("person".into(), self.person.clone());
         if let Some(year) = self.year_from {
             q.insert("year_from".into(), year.to_string());
         }

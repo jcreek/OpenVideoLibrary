@@ -633,6 +633,15 @@
             }
           },
           {
+            "name": "person",
+            "in": "query",
+            "description": "Only titles with this person in their cast or crew (an NFO <actor> <name>, <director> or <credits>), matched ignoring ASCII case; surrounding spaces are ignored and only spaces is no filter. At most 128 characters, without control characters; others are refused (400).",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          },
+          {
             "name": "year_from",
             "in": "query",
             "description": "Only titles whose year (the NFO's <year>, else the year of its <premiered>, else a \"(YYYY)\" in the file name) is at least this. Titles with no year are left out. 1800 to 2200 and not after year_to; others are refused (400).",
@@ -744,6 +753,54 @@
             }
           }
         ]
+      }
+    },
+    "/api/v1/items/{id}/people": {
+      "get": {
+        "summary": "List a title's cast and crew",
+        "description": "The people from the title's NFO, in its order: <actor> elements with their <name> and <role>, <director> and <credits> (writers), in the order they come, at most 50. Episodes do not take their series' people. 404 when the caller may not see the title (library grant and parental limit).",
+        "operationId": "get__items_id_people",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Person"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "Not found, or not visible to the caller",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/items/{id}/related": {
@@ -4074,6 +4131,35 @@
         ],
         "additionalProperties": false
       },
+      "Person": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "actor",
+              "director",
+              "writer"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "As the NFO spells it, spaces collapsed."
+          },
+          "role": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "An actor's part; empty if none."
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "role"
+        ],
+        "additionalProperties": false
+      },
       "Library": {
         "type": "object",
         "properties": {
@@ -5471,6 +5557,11 @@
                 "maxLength": 64,
                 "description": "Only titles from this studio, matched ignoring ASCII case."
               },
+              "Person": {
+                "type": "string",
+                "maxLength": 128,
+                "description": "Only titles with this person in their cast or crew, matched ignoring ASCII case."
+              },
               "YearFrom": {
                 "type": "integer",
                 "minimum": 1800,
@@ -5611,6 +5702,11 @@
                 "type": "string",
                 "maxLength": 64,
                 "description": "Only titles from this studio, matched ignoring ASCII case."
+              },
+              "Person": {
+                "type": "string",
+                "maxLength": 128,
+                "description": "Only titles with this person in their cast or crew, matched ignoring ASCII case."
               },
               "YearFrom": {
                 "type": "integer",

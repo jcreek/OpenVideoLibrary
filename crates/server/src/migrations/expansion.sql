@@ -187,3 +187,13 @@ CREATE TABLE IF NOT EXISTS ovl_item_studios (
  PRIMARY KEY(item_id,studio)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_item_studios_studio ON ovl_item_studios(studio,item_id);
+-- A title's cast and crew from its NFO, in the NFO's order.
+CREATE TABLE IF NOT EXISTS ovl_item_people (
+ item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL CHECK(position BETWEEN 0 AND 49),
+ kind TEXT NOT NULL CHECK(kind IN ('actor','director','writer')),
+ name TEXT NOT NULL COLLATE NOCASE CHECK(length(name) BETWEEN 1 AND 128),
+ role TEXT NOT NULL CHECK(length(role) <= 128),
+ PRIMARY KEY(item_id,position)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS ovl_item_people_name ON ovl_item_people(name,item_id);

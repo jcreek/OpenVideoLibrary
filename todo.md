@@ -195,8 +195,13 @@ Audit the complete inventory against the pinned release before claiming parity.
   VALIDATION). Also done: genre and year filters and a genre list, from
   NFO `<genre>`, `<year>` and `<premiered>`, a series' `tvshow.nfo` for
   its episodes, and a "(YYYY)" in the file name. Also done: studios from
-  NFO `<studio>`, with a filter, a list and smart collections. Not done:
-  people, and automated matching.
+  NFO `<studio>`, with a filter, a list and smart collections; and cast
+  and crew from NFO `<actor>`, `<director>` and `<credits>`, shown on a
+  title and as a filter. Not done: person pages and images, and automated
+  matching. Versions of TV episodes: not planned, as Jellyfin offers
+  multiple versions for films only (recalled, not checked against its
+  documentation); edition names come from the existing `Name (Year) -
+  Label` versions.
 - [x] Add official ratings and per-viewer parental limits enforced across
   browse, search, series, music, lists, media and existing playback sessions
   (19 December). API, browser and query-profile evidence in VALIDATION.
