@@ -4934,3 +4934,7 @@ Runs on 72755c7:
   "B was not scanned" checks now wait for the scan to finish first, so a
   wrong scan of B in that pass is caught rather than missed (passed 3 runs
   locally).
+- N100 rerun on 0742e75 (both test changes): all 8 checks passed, including
+  integration. Recorded in `docs/validation-n100-people-images.json`.
+  The local suites ran on 72755c7. The later commits change only the watch
+  test, which passed 3 runs locally.
