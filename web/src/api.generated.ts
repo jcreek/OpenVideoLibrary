@@ -2,6 +2,7 @@
 export type Item = { "id": number; "library_id": number; "title": string; "series": string; "season": number; "episode": number; "overview": string; "position": number; "watched": boolean; "official_rating"?: (string | null); "official_rating_source"?: "nfo" | "manual" | null; "year"?: (number | null) };
 export type Genre = { "genre": string };
 export type Studio = { "studio": string };
+export type PersonPage = { "name": string; "credits": ({ "item": Item; "kind": "actor" | "director" | "writer" | "artist"; "role": string })[] };
 export type Person = { "kind": "actor" | "director" | "writer" | "artist"; "name": string; "role": string };
 export type Library = { "id": number; "name": string; "kind": "movie" | "tv" | "music" | "photo" | "musicvideo"; "offline": boolean; "scheduled": boolean };
 export type User = { "ID": number; "Admin": boolean; "LiveTV": boolean };

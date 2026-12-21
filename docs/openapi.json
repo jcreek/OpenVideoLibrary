@@ -1006,6 +1006,159 @@
         }
       }
     },
+    "/api/v1/people": {
+      "get": {
+        "summary": "A person page: the person's credits in the titles the caller may see",
+        "description": "Credits as cast, crew (NFO <actor>, <director>, <credits>) or artist (NFO <artist>) in titles the caller may see (library grant and parental limit), most recent title first (titles without a year last), then by title; within a title, cast and crew in NFO order, then the artist credit. At most 500 credits. 404 when the caller can see no credit, so a page says nothing about titles the caller may not see.",
+        "operationId": "get__people",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The person's name, matched ignoring ASCII case; surrounding spaces are ignored. 1 to 128 characters without control characters; others are refused (400).",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No credit the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/people/image": {
+      "get": {
+        "summary": "Serve a person's local image for their person page",
+        "description": "From the most recent of the person's cast or crew titles the caller may see that has an image in its .actors folders (as for a title's people), trying at most 20 titles. Artists have none. 404 when none is found.",
+        "operationId": "get__people_image",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "description": "The person's name, matched ignoring ASCII case; surrounding spaces are ignored. 1 to 128 characters without control characters; others are refused (400).",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/webp": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "Partial content"
+          },
+          "304": {
+            "description": "Not modified"
+          },
+          "400": {
+            "description": "Invalid name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Insufficient access"
+          },
+          "404": {
+            "description": "No image the caller may see",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Image lookup timed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/items/{id}/people": {
       "get": {
         "summary": "List a title's cast and crew in NFO order, then its NFO artists",
@@ -4443,6 +4596,46 @@
           "studio"
         ],
         "additionalProperties": false
+      },
+      "PersonPage": {
+        "type": "object",
+        "required": [
+          "name",
+          "credits"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "credits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "item",
+                "kind",
+                "role"
+              ],
+              "properties": {
+                "item": {
+                  "$ref": "#/components/schemas/Item"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "actor",
+                    "director",
+                    "writer",
+                    "artist"
+                  ]
+                },
+                "role": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
       },
       "Person": {
         "type": "object",

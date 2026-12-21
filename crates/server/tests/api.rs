@@ -14389,3 +14389,183 @@ async fn music_video_libraries_read_artists_from_their_nfo() {
     assert_eq!(titles(&admin, "?person=Band%20A").await, ["Hidden Song"]);
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn person_pages_list_visible_credits_and_an_image() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let base = std::fs::canonicalize(root.path()).unwrap();
+    let films = base.join("films");
+    let other = base.join("other");
+    let videos = base.join("videos");
+    for dir in [&films, &other, &videos] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let title = |dir: &std::path::Path, name: &str, nfo: &str| {
+        std::fs::write(dir.join(format!("{name}.mp4")), name.as_bytes()).unwrap();
+        std::fs::write(dir.join(format!("{name}.nfo")), nfo).unwrap();
+    };
+    // The old film in its own folder, beside its own `.actors`.
+    std::fs::create_dir(films.join("Old")).unwrap();
+    title(
+        &films.join("Old"),
+        "Old Film",
+        "<movie><title>Old Film</title><year>1990</year>\
+         <actor><name>Ann Lee</name><role>Pilot</role></actor></movie>",
+    );
+    title(
+        &films,
+        "New Film",
+        "<movie><title>New Film</title><year>2020</year><mpaa>18</mpaa>\
+         <director>Ann Lee</director><actor><name>Ann Lee</name><role>Herself</role></actor></movie>",
+    );
+    title(
+        &other,
+        "Hidden Film",
+        "<movie><title>Hidden Film</title><year>2000</year>\
+         <actor><name>Ann Lee</name></actor><actor><name>Bo Kim</name></actor></movie>",
+    );
+    title(
+        &videos,
+        "Song",
+        "<musicvideo><title>Song</title><year>2010</year><artist>Ann Lee</artist></musicvideo>",
+    );
+    // Images: one for the hidden film's whole library, and one only the old
+    // film's folder sees.
+    std::fs::create_dir(other.join(".actors")).unwrap();
+    std::fs::write(other.join(".actors/Ann_Lee.jpg"), b"hidden face").unwrap();
+    std::fs::write(other.join(".actors/Bo_Kim.jpg"), b"bo").unwrap();
+    std::fs::create_dir(films.join("Old/.actors")).unwrap();
+    std::fs::write(films.join("Old/.actors/Ann_Lee.png"), b"film face").unwrap();
+    let mut ids = Vec::new();
+    for (name, path, kind) in [
+        ("Films", &films, "movie"),
+        ("Other", &other, "movie"),
+        ("Videos", &videos, "musicvideo"),
+    ] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":kind})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let page = async |token: &str, name: &str| {
+        request(
+            &router,
+            "GET",
+            &format!("/api/v1/people?name={name}"),
+            Some(token),
+            None,
+        )
+        .await
+    };
+    let summary = |v: &Value| -> Vec<(String, String, String)> {
+        v["credits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| {
+                (
+                    c["item"]["title"].as_str().unwrap().to_owned(),
+                    c["kind"].as_str().unwrap().to_owned(),
+                    c["role"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    };
+    // Most recent first; within a title, cast and crew in NFO order, then
+    // artists; any case.
+    let (status, v) = page(&admin, "ann%20lee").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(v["name"], "ann lee");
+    let s = |t: &str, k: &str, r: &str| (t.to_owned(), k.to_owned(), r.to_owned());
+    assert_eq!(
+        summary(&v),
+        [
+            s("New Film", "director", ""),
+            s("New Film", "actor", "Herself"),
+            s("Song", "artist", ""),
+            s("Hidden Film", "actor", ""),
+            s("Old Film", "actor", "Pilot"),
+        ]
+    );
+    assert_eq!(v["credits"][0]["item"]["year"], 2020);
+    // Names are checked like the person filter.
+    for bad in ["", "%20", &"x".repeat(129)] {
+        assert_eq!(page(&admin, bad).await.0, 400, "{bad:?}");
+    }
+    assert_eq!(page(&admin, "Nobody").await.0, 404);
+    // A viewer with the films and videos, limited to age 13, sees only the
+    // credits in titles they may see.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0], ids[2]]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let viewer = account(&router, "viewer").await;
+    let (_, me) = request(&router, "GET", "/api/v1/me", Some(&viewer), None).await;
+    let (status, _) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/users/{}/parental", me["ID"]),
+        Some(&admin),
+        Some(json!({"MaxAge":13,"BlockUnrated":false})),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (status, v) = page(&viewer, "Ann%20Lee").await;
+    assert_eq!(status, 200, "{v}");
+    assert_eq!(
+        summary(&v),
+        [s("Song", "artist", ""), s("Old Film", "actor", "Pilot")]
+    );
+    // Someone credited only where the viewer cannot look has no page.
+    assert_eq!(page(&viewer, "Bo%20Kim").await.0, 404);
+    let image = async |token: &str, name: &str| {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/api/v1/people/image?name={name}"))
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap()
+            .to_vec();
+        (status, body)
+    };
+    // The image comes from the most recent title that has one: for the
+    // administrator the hidden film's (2000, before the old film's 1990),
+    // for the viewer, who may not see that film, the old film's.
+    assert_eq!(
+        image(&admin, "Ann%20Lee").await,
+        (StatusCode::OK, b"hidden face".to_vec())
+    );
+    assert_eq!(
+        image(&viewer, "Ann%20Lee").await,
+        (StatusCode::OK, b"film face".to_vec())
+    );
+    assert_eq!(image(&viewer, "Bo%20Kim").await.0, 404);
+    assert_eq!(
+        image(&admin, "Bo%20Kim").await,
+        (StatusCode::OK, b"bo".to_vec())
+    );
+    assert_eq!(image(&admin, "").await.0, 400);
+    app.shutdown().await;
+}

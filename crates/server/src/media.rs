@@ -1425,13 +1425,30 @@ pub async fn person_image(
         })
         .await?;
     let name = name.ok_or_else(|| Error::new(404, "person not found"))?;
-    let folders = actor_folders(&path, &root);
-    let names = person_image_names(&name);
+    match find_person_image(&app, &path, &root, &name).await? {
+        Some(real) => serve_artwork(&app, real, req).await,
+        None => Err(Error::new(404, "no person image")),
+    }
+}
+
+/// A person's local image for one title: the first of their image names in
+/// the `.actors` folders from the title's own up to its root.
+async fn find_person_image(
+    app: &App,
+    path: &FsPath,
+    root: &FsPath,
+    name: &str,
+) -> Result<Option<PathBuf>> {
+    let folders = actor_folders(path, root);
+    let names = person_image_names(name);
+    if names.is_empty() {
+        return Ok(None);
+    }
     let permit = tokio::time::timeout(OPEN_TIMEOUT, PERSON_LOOKUPS.acquire())
         .await
         .map_err(|_| Error::new(504, "person image lookup timed out"))?
         .map_err(|_| Error::new(500, "person image worker failed"))?;
-    let found = bounded_blocking(
+    bounded_blocking(
         &app.tasks,
         OPEN_TIMEOUT,
         (
@@ -1458,11 +1475,33 @@ pub async fn person_image(
         },
     )
     .await?
-    .map_err(|_| Error::new(404, "no person image"))?;
-    match found {
-        Some(real) => serve_artwork(&app, real, req).await,
-        None => Err(Error::new(404, "no person image")),
+    .map_err(|_| Error::new(404, "no person image"))
+}
+
+/// Titles a person page looks through for an image.
+const PERSON_PAGE_TITLES: usize = 20;
+
+/// `GET /people/image?name=`: a person's local image, from the first of
+/// their titles (cast or crew, most recent first) the caller may see that
+/// has one in its `.actors` folders. At most [`PERSON_PAGE_TITLES`] titles
+/// are tried.
+pub async fn person_page_image(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Query(q): Query<HashMap<String, String>>,
+    req: Request,
+) -> Result<Response> {
+    let name = crate::api::person_name(&q)?;
+    let ids = crate::api::person_titles(&app, u, name.clone(), false, PERSON_PAGE_TITLES).await?;
+    for id in ids {
+        let Ok((path, root, _, _)) = resolve_item_root(&app, u, id, false).await else {
+            continue;
+        };
+        if let Some(real) = find_person_image(&app, &path, &root, &name).await? {
+            return serve_artwork(&app, real, req).await;
+        }
     }
+    Err(Error::new(404, "no person image"))
 }
 
 #[derive(Deserialize)]

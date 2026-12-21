@@ -1975,8 +1975,16 @@ test('a title lists its cast and filters the library by a person',async({page})=
  await page.getByRole('button',{name:'Titles with Fixture Actor',exact:true}).click();
  // The library view, narrowed to that person's titles, with a way back.
  await expect(page.locator('.card h2')).toHaveText([second.title]);
+ // A person page above it: their image, how many credits the reader can
+ // see, and their part in each title.
+ const about=page.getByRole('region',{name:'About Fixture Actor'});
+ await expect(about.getByText('1 credit you can see',{exact:true})).toBeVisible();
+ await expect.poll(async()=>about.locator('img').evaluate((img:HTMLImageElement)=>img.complete&&img.naturalWidth)).toBe(32);
+ await expect(page.locator('.card .credit')).toHaveText(['as Detective']);
  await page.getByRole('button',{name:'Clear person Fixture Actor',exact:true}).click();
  await expect.poll(async()=>(await page.locator('.card h2').count())).toBeGreaterThan(1);
+ await expect(about).toHaveCount(0);
+ await expect(page.locator('.card .credit')).toHaveCount(0);
 });
 
 test('an administrator takes a library out of scheduled scans and scans it alone',async({page})=>{

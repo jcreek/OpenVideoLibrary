@@ -206,8 +206,10 @@ Audit the complete inventory against the pinned release before claiming parity.
   NFO `<studio>`, with a filter, a list and smart collections; and cast
   and crew from NFO `<actor>`, `<director>` and `<credits>`, shown on a
   title and as a filter. Also done (21 December): a person's local image
-  from the title's `.actors` folder. Not done: person pages, person images
-  from elsewhere, and automated
+  from the title's `.actors` folder. Also done (21 December): person pages:
+  a person's credits in the titles the reader may see, and an image from
+  the most recent of them that has one. Not done: person images from
+  elsewhere (providers), biographies, and automated
   matching. Versions of TV episodes: not planned, as Jellyfin offers
   multiple versions for films only (recalled, not checked against its
   documentation); edition names come from the existing `Name (Year) -

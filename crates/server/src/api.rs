@@ -94,6 +94,8 @@ pub fn routes(app: Arc<App>) -> Router {
         .route("/genres", get(genres))
         .route("/studios", get(studios))
         .route("/items/{id}/people", get(people))
+        .route("/people", get(person_page))
+        .route("/people/image", get(crate::media::person_page_image))
         .route("/music/albums", get(crate::music::albums))
         .route("/music/artists", get(crate::music::artists))
         .route("/music/artists/image", get(crate::music::artist_image))
@@ -1034,6 +1036,120 @@ async fn genres(
 ) -> Result<Json<Value>> {
     facet_list(app, u, q, Facet::Genre).await
 }
+/// The `name` of a person page: trimmed, 1 to 128 characters, no control
+/// characters.
+pub(crate) fn person_name(q: &HashMap<String, String>) -> Result<String> {
+    match q.get("name").map(|n| n.trim()) {
+        Some(n)
+            if !n.is_empty()
+                && n.chars().count() <= crate::scan::PERSON_CHARS
+                && !n.chars().any(char::is_control) =>
+        {
+            Ok(n.to_owned())
+        }
+        _ => Err(Error::new(400, "name must be 1 to 128 characters")),
+    }
+}
+
+/// Most credits a person page lists.
+const PERSON_CREDITS: usize = 500;
+
+/// The SQL of a person's credits in the titles a reader may see: each
+/// title's id, the person's kind and role there, most recent title first.
+/// Parameters: the name, then admin, user id and the rating arguments.
+fn person_credits_sql(artists: bool, limit: usize) -> String {
+    let artists = if artists {
+        " UNION ALL SELECT item_id,position,'artist','',1 FROM ovl_item_artists WHERE name=?1"
+    } else {
+        ""
+    };
+    format!(
+        "SELECT c.item_id,c.kind,c.role FROM (SELECT item_id,position,kind,role,0 g FROM ovl_item_people WHERE name=?1{artists}) c
+         JOIN items i ON i.id=c.item_id LEFT JOIN ovl_item_details d ON d.item_id=i.id
+         WHERE EXISTS(SELECT 1 FROM media_files f WHERE f.item_id=c.item_id
+          AND (?2 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?3))
+          AND {})
+         ORDER BY d.year IS NULL,d.year DESC,i.title,i.id,c.g,c.position LIMIT {limit}",
+        crate::ratings::clause("f.item_id")
+    )
+}
+
+/// Titles, most recent first, in which a reader may see `name` credited;
+/// artists too when `artists`.
+pub(crate) async fn person_titles(
+    app: &App,
+    u: User,
+    name: String,
+    artists: bool,
+    limit: usize,
+) -> Result<Vec<i64>> {
+    app.db
+        .call(move |c| {
+            let [rating, unknown, unrated, _] = u.rating_args();
+            let mut ids: Vec<i64> = Vec::new();
+            let mut s = c.prepare_cached(&person_credits_sql(artists, PERSON_CREDITS))?;
+            let rows = s.query_map(
+                params![name, u.admin, u.id, rating, unknown, unrated, rating],
+                |r| r.get::<_, i64>(0),
+            )?;
+            for id in rows {
+                let id = id?;
+                if !ids.contains(&id) {
+                    ids.push(id);
+                    if ids.len() >= limit {
+                        break;
+                    }
+                }
+            }
+            Ok(ids)
+        })
+        .await
+}
+
+/// `GET /people?name=`: a person page. The person's credits in the titles
+/// the caller may see (library grant and parental limit), most recent title
+/// first, at most 500: each title as in the library list, with the kind and
+/// role there. 404 when the caller can see no credit, so a page tells
+/// nothing about titles the caller may not see.
+async fn person_page(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Result<Json<Value>> {
+    let name = person_name(&q)?;
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                let [rating, unknown, unrated, _] = u.rating_args();
+                let credits: Vec<(i64, String, String)> = c
+                    .prepare_cached(&person_credits_sql(true, PERSON_CREDITS))?
+                    .query_map(
+                        params![name, u.admin, u.id, rating, unknown, unrated, rating],
+                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    )?
+                    .collect::<rusqlite::Result<_>>()?;
+                if credits.is_empty() {
+                    return Err(Error::new(404, "person not found"));
+                }
+                // Each title's row for this reader, from a file in a library
+                // the reader may see.
+                let mut titles = c.prepare_cached(&format!(
+                    "SELECT i.id,f.library_id,i.title,i.series,i.season,i.episode,i.overview,coalesce(p.position,0),coalesce(p.watched,0),{RATING_COLUMN}
+                     FROM items i JOIN media_files f ON f.item_id=i.id LEFT JOIN progress p ON p.item_id=i.id AND p.user_id=?1
+                     WHERE i.id=?2 AND (?3 OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=f.library_id AND a.user_id=?1))
+                     ORDER BY f.id LIMIT 1"
+                ))?;
+                let mut out = Vec::new();
+                for (id, kind, role) in credits {
+                    let item = titles.query_row(params![u.id, id, u.admin], item_row)?;
+                    out.push(json!({"item": item, "kind": kind, "role": role}));
+                }
+                Ok(json!({"name": name, "credits": out}))
+            })
+            .await?,
+    ))
+}
+
 /// `GET /items/{id}/people`: the title's cast and crew in its NFO's order,
 /// if the caller may see the title (library grant and parental limit).
 async fn people(

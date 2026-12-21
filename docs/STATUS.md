@@ -25,6 +25,8 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   starts a playback session. No EXIF.
 - Music video libraries: videos played like films, with their NFO's artists
   listed and usable as a person filter.
+- Person pages: narrowing the library to a person shows their image and
+  their part in each title, from the credits the reader may see.
 - Permission checks and symlink containment on media access, artwork, subtitles,
   metadata operations, progress, list entries and playback session requests.
 - Direct/range playback, remux, single/adaptive HLS, audio selection, text subtitles,

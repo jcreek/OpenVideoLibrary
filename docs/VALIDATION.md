@@ -5426,3 +5426,36 @@ Runs on dcb3a7b:
 - On 09cd728: workspace tests passed locally.
 - On 2b80826 (browser test and docs only since 09cd728): Playwright, 137
   passed, 1 skipped.
+
+## Person pages (21 December)
+
+- `GET /people?name=` lists a person's credits in the titles the caller may
+  see, checking library grant and parental limit per title:
+  - cast, crew and artist credits, each with the title's row, kind and role;
+  - most recent title first, with titles that have no year last;
+  - at most 500, and 404 when none is visible.
+  - The name is matched ignoring ASCII case. A name that is empty, over 128
+    characters or has control characters is refused with 400.
+- `GET /people/image?name=` serves the person's image from the `.actors`
+  folders of the most recent visible title that has one, trying at most 20
+  of their cast and crew titles. The lookup is the one the title image
+  endpoint uses, now shared as `find_person_image`.
+- Web: narrowing the library to a person (the existing "Titles with" button)
+  shows a person section above the cards: the image, the number of credits
+  the reader can see, and the person's part on each card. It is cleared
+  with the filter and on sign-out.
+- API test `person_pages_list_visible_credits_and_an_image` checks:
+  - order across years, and within a title;
+  - artists, the 400s and the 404;
+  - a viewer with two of three libraries and an age 13 limit seeing only
+    their credits;
+  - no page for someone credited only in a hidden library;
+  - the image chosen per reader: the administrator gets the hidden
+    library's, and the viewer never gets it.
+- Mutation check: without the grant check on credits, the test fails.
+- Playwright: the cast test now checks the person section, its image, the
+  "as Detective" credit, and that clearing the filter removes them. It
+  passes in Chromium as Chrome, Firefox and WebKit, as does the music
+  video test.
+- Not done: images from providers, biographies, a separate page address
+  for a person, and an index of all people.
