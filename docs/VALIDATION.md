@@ -5665,3 +5665,10 @@ Runs on dcb3a7b:
       after each run.
   - The same can happen if someone edits the database by hand with foreign
     keys off.
+- On c5e3cde, all local checks passed (r47):
+  - fmt, clippy and workspace tests;
+  - Python;
+  - ignored generated-media (27);
+  - web check and build;
+  - Playwright: 140 passed, 1 skipped.
+- On a696903 (person pages, final), the N100 passed 8/8.
