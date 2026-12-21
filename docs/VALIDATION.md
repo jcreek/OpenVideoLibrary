@@ -4883,3 +4883,24 @@ Tests:
 - Playwright (Chromium as Chrome, Firefox, WebKit), "a title lists its cast
   and filters the library by a person": the fixture actor's
   `.actors/Fixture_Actor.png` loads beside the name, at its 32-pixel width.
+
+Review: no blocking or important findings. Fixed:
+- The OpenAPI path now lists 206, 304, 400 and 500, as the artist image
+  path does.
+- The API test pins the stored cast (so position 3 really is "AC/DC") and
+  checks the `image/jpeg` content type.
+
+Recorded, not fixed:
+- Names are matched byte for byte. A name stored in one Unicode
+  normalisation (NFC) and a file in the other (NFD, common from macOS), or a
+  different letter case on a case-sensitive filesystem, gives 404. This
+  fails closed.
+- The title check before the bounded lookup (`item_with_kind`, shared with
+  artwork) has no time limit of its own. A title with up to 50 people can
+  send that many requests on a stalled mount, capped in practice by the
+  browser's connections per host.
+- Nothing caches a missing image across openings of a title. The images
+  load only when the Cast & crew list is opened, and the cost is not
+  measured.
+- The scanner walks `.actors` folders: each image costs one visit of the
+  scan budget, but none is indexed.

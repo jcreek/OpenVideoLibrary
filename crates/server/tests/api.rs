@@ -13445,6 +13445,35 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
         )
         .await
     };
+    // Pin the positions the cases below rely on, "AC/DC" included.
+    let (_, people) = request(
+        &router,
+        "GET",
+        &format!("/api/v1/items/{alpha}/people"),
+        Some(&admin),
+        None,
+    )
+    .await;
+    let names: Vec<&str> = people
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Ann Lee", "Bo Kim", "Cy Link", "AC/DC"]);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/v1/items/{alpha}/people/0/image"))
+                .header("Authorization", format!("Bearer {admin}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.headers()["content-type"], "image/jpeg");
     assert_eq!(
         image(&admin, alpha, 0).await,
         (StatusCode::OK, json!({"text":"ann"}))
