@@ -44,28 +44,40 @@ accounts, keys, paths) out of this public file.
    none is enabled without your choice and credentials. The administrator
    Activity view and its history are built and need nothing from you.
 
+7. **Books and comics.** Photo and music video libraries are built. Books
+   and comics are not, because each needs a new third-party dependency,
+   which I have not added without your choice:
+   - comics (CBZ) need a zip and deflate reader crate, such as `zip`;
+   - EPUB books need a zip reader too, and a browser reader library, or a
+     sanitizing renderer. EPUB pages are HTML, and serving them from the
+     server's own origin unsanitized would run their scripts as the
+     signed-in user.
+   - PDF alone needs no dependency, as the browser opens the file itself,
+     but its viewer cannot be checked in the headless test browsers.
+   Say which formats you want and which dependencies are acceptable.
+
 ## Hardware, hosts and storage
 
-7. **A read-only fixture mount on the N100**, holding representative real
+8. **A read-only fixture mount on the N100**, holding representative real
    media, including HDR10, HLG and Dolby Vision samples. This unblocks NAS,
    watching-on-SMB, real-media, visual HDR and LAN playback acceptance.
    Household media mounts must not be used instead.
-8. **An isolated container runtime on the N100**, set up by an administrator
+9. **An isolated container runtime on the N100**, set up by an administrator
    (the test account has none, and rootless namespaces are blocked). This
    unblocks container and GPU-in-container acceptance.
-9. **Docker storage or an authorized image builder.** The last cached check
+10. **Docker storage or an authorized image builder.** The last cached check
    found no free space. This unblocks fresh image builds. Do not ask agents
    to delete unrelated images or volumes.
-10. **A dedicated host where page caches may be dropped**, for OS-cold
+11. **A dedicated host where page caches may be dropped**, for OS-cold
    measurements. The shared N100 must not be used.
-11. **A separate LAN client and physical devices**: iOS/Android phones, a TV
+12. **A separate LAN client and physical devices**: iOS/Android phones, a TV
    device, and AMD or NVIDIA GPUs. These unblock real-device playback, audio
    output, physical-GPU and LAN first-frame acceptance.
-12. **Node and Playwright on a Linux test host.** The N100 has neither. This
+13. **Node and Playwright on a Linux test host.** The N100 has neither. This
     unblocks Linux browser runs.
-13. **A production-like host for cutover rehearsal**, with Nginx/TLS, to
+14. **A production-like host for cutover rehearsal**, with Nginx/TLS, to
     rehearse backup, restore and rollback.
-14. **Paired Jellyfin comparisons** need no new Jellyfin setup: v12.4 is
+15. **Paired Jellyfin comparisons** need no new Jellyfin setup: v12.4 is
     pinned and has a native N100 preflight (see BENCHMARKS.md). They wait on
     items 5 and 8, the fixture mount and the cold-cache host.
 

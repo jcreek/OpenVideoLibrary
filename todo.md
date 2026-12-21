@@ -187,7 +187,8 @@ Audit the complete inventory against the pinned release before claiming parity.
   (21 December). Not done: EXIF dates and orientation, albums, slideshows
   and RAW or HEIC formats. Music video libraries (21 December): videos read
   like films, with their NFO's `<artist>` names listed and filterable; no
-  albums or artist pages. Books and comics remain.
+  albums or artist pages. Books and comics remain, blocked on a dependency
+  choice (OWNER-ACTIONS: books and comics).
 - [x] Offer a film's versions and extras from its folder in movie libraries
   (20 December): `Name (Year) - Label` files are versions, files in
   Trailers/Extras/Behind The Scenes and similar subfolders are extras, each
