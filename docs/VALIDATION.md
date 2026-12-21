@@ -5652,3 +5652,16 @@ Runs on dcb3a7b:
   - MINOR, recorded: a list with both a share-with-everyone and a limited
     row (an older build's mix) does not accept its groups from a
     non-member owner. That is conservative.
+- Review of c5e3cde: no blocking findings.
+  - One finding is important only for a database first opened by 3bcb211,
+    which kept the uncascaded table. On such a database, an older build
+    could stop sharing and then share with chosen accounts, which brings
+    back the mark and with it the old group rows.
+  - Recorded, not fixed, as no lasting database was opened by 3bcb211:
+    - it was never pushed;
+    - it never ran on the N100;
+    - the API tests use temporary databases;
+    - the Playwright server's data folder is a temporary directory removed
+      after each run.
+  - The same can happen if someone edits the database by hand with foreign
+    keys off.
