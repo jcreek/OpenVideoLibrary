@@ -5224,3 +5224,14 @@ Runs on dcb3a7b:
   - Local Playwright is not counted: 115 passed, then WebKit failed with
     "ENOENT uv_cwd" and missing trace files (its results folder vanished
     mid-run) and 18 did not run. Rerun below.
+- On 380dca6:
+  - N100: 8/8 (`docs/validation-n100-photos.json`).
+  - Local: fmt, clippy and workspace tests passed. Python, ignored
+    generated-media, web check and build passed on 9257632; since then only
+    a scan list, one API test and docs changed.
+  - Playwright r34, alone: 134 passed, 1 skipped.
+- An earlier rerun (r32) did not run: the test server from the disrupted r31
+  run was still holding the test port.
+  - It ignored a stop signal and had to be force-stopped. Its data folder had
+    been deleted under it.
+  - Why it did not shut down is not known; not investigated further.
