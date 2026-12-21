@@ -5421,3 +5421,8 @@ Runs on dcb3a7b:
   - ignored generated-media (27);
   - web check and build;
   - Playwright: 137 passed, 1 skipped.
+- N100: 8/8 on 6e98462 and on 09cd728
+  (`docs/validation-n100-music-videos.json`).
+- On 09cd728: workspace tests passed locally.
+- On 2b80826 (browser test and docs only since 09cd728): Playwright, 137
+  passed, 1 skipped.
