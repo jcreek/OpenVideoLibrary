@@ -1861,6 +1861,34 @@ test('a title lists its cast and filters the library by a person',async({page})=
  await expect.poll(async()=>(await page.locator('.card h2').count())).toBeGreaterThan(1);
 });
 
+test('an administrator takes a library out of scheduled scans and scans it alone',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const folder=join(root,'schedule');mkdirSync(folder,{recursive:true});
+ type Lib={id:number,name:string,scheduled:boolean};
+ const find=async()=>((await (await page.request.get('/api/v1/libraries')).json()) as Lib[]).find(l=>l.name==='Schedule fixture');
+ if(!await find())expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Schedule fixture',Path:folder,Kind:'movie'}})).status()).toBe(201);
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+ await page.getByText('Manage libraries',{exact:true}).click();
+ const row=page.getByRole('list',{name:'Libraries',exact:true}).getByRole('listitem').filter({hasText:'Schedule fixture'});
+ const box=row.getByRole('checkbox',{name:'In scheduled scans',exact:true});
+ await expect(box).toBeChecked();
+ await box.uncheck();
+ await expect.poll(async()=>(await find())?.scheduled).toBe(false);
+ const started=page.waitForResponse(r=>/\/api\/v1\/libraries\/\d+\/scan$/.test(r.url()));
+ await row.getByRole('button',{name:'Scan Schedule fixture',exact:true}).click();
+ expect((await started).status()).toBe(202);
+ await expect(page.getByText('Scan of Schedule fixture started.',{exact:true})).toBeVisible();
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ // Back in scheduled scans, after a reload too.
+ await page.reload();await page.getByText('Manage libraries',{exact:true}).click();
+ await expect(box).not.toBeChecked();
+ await box.check();
+ await expect.poll(async()=>(await find())?.scheduled).toBe(true);
+});
+
 test('a smart collection saved from library filters is shared with another account',async({page,browser})=>{
  test.setTimeout(150000);
  const headers={'X-OVL-Request':'1'};

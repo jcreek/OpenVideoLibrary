@@ -197,3 +197,8 @@ CREATE TABLE IF NOT EXISTS ovl_item_people (
  PRIMARY KEY(item_id,position)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_item_people_name ON ovl_item_people(name,item_id);
+-- Per-library settings. A library with no row is in scheduled scans.
+CREATE TABLE IF NOT EXISTS ovl_library_settings (
+ library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE,
+ scheduled INTEGER NOT NULL DEFAULT 1 CHECK(scheduled IN (0,1))
+);

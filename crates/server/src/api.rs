@@ -47,6 +47,8 @@ pub fn routes(app: Arc<App>) -> Router {
             axum::routing::delete(crate::sessions::sign_out_account),
         )
         .route("/libraries", get(libraries).post(add_library))
+        .route("/libraries/{id}/schedule", put(library_schedule))
+        .route("/libraries/{id}/scan", post(library_scan))
         .route("/users", get(users).post(add_user))
         .route("/users/{id}/access", put(grants))
         .route("/users/{id}/password", post(password))
@@ -195,8 +197,8 @@ async fn libraries(
     Extension(u): Extension<User>,
 ) -> Result<Json<Value>> {
     Ok(Json(app.db.call(move|c|{
-        let mut s=c.prepare("SELECT id,name,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' ELSE kind END,offline FROM libraries l WHERE ? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?) ORDER BY id")?;
-        let rows=s.query_map(params![u.admin,u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"offline":r.get::<_,bool>(3)?})))?;
+        let mut s=c.prepare("SELECT id,name,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' ELSE kind END,offline,coalesce((SELECT scheduled FROM ovl_library_settings o WHERE o.library_id=l.id),1) FROM libraries l WHERE ? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?) ORDER BY id")?;
+        let rows=s.query_map(params![u.admin,u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"offline":r.get::<_,bool>(3)?,"scheduled":r.get::<_,bool>(4)?})))?;
         Ok(Value::Array(rows.collect::<std::result::Result<Vec<_>,_>>()?))
     }).await?))
 }
@@ -1089,6 +1091,50 @@ async fn scan_status(
 ) -> Result<Json<Value>> {
     admin(u)?;
     Ok(Json(json!({"running":app.scans.available_permits()==0})))
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase", deny_unknown_fields)]
+struct LibrarySchedule {
+    scheduled: bool,
+}
+/// `PUT /libraries/{id}/schedule`: whether interval and daily scans cover
+/// the library. A scan of every library, or of this one, still does.
+async fn library_schedule(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(id): Path<i64>,
+    body: Bytes,
+) -> Result<Json<Value>> {
+    admin(u)?;
+    let b: LibrarySchedule = parse(&body)?;
+    Ok(Json(
+        app.db
+            .call(move |c| {
+                let known: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM libraries WHERE id=?)", [id], |r| r.get(0))?;
+                if !known {
+                    return Err(Error::new(404, "library not found"));
+                }
+                c.execute(
+                    "INSERT INTO ovl_library_settings(library_id,scheduled) VALUES(?,?) ON CONFLICT(library_id) DO UPDATE SET scheduled=excluded.scheduled",
+                    params![id, b.scheduled],
+                )?;
+                Ok(json!({"scheduled": b.scheduled}))
+            })
+            .await?,
+    ))
+}
+/// `POST /libraries/{id}/scan`: scans one library now.
+async fn library_scan(
+    State(app): State<Arc<App>>,
+    Extension(u): Extension<User>,
+    Path(id): Path<i64>,
+) -> Result<impl axum::response::IntoResponse> {
+    admin(u)?;
+    scan::start_scope(app, scan::Scope::One(id)).await?;
+    Ok((
+        axum::http::StatusCode::ACCEPTED,
+        Json(json!({"status":"started"})),
+    ))
 }
 async fn scan_start(
     State(app): State<Arc<App>>,

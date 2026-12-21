@@ -828,7 +828,52 @@ pub(crate) async fn libraries(app: &App) -> Result<Vec<(i64, PathBuf, bool)>> {
         .await
 }
 
+/// Which libraries a scan covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Every library: a scan an administrator asked for.
+    All,
+    /// The libraries in scheduled scans: an interval or daily scan.
+    Scheduled,
+    /// One library, which must exist.
+    One(i64),
+}
+
+/// Starts a scan of every library.
 pub async fn start(app: Arc<App>) -> Result<()> {
+    start_scope(app, Scope::All).await
+}
+
+/// Starts a scan of the libraries in `scope`, unless one is running (409).
+pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
+    if let Scope::One(id) = scope {
+        let known: bool = app
+            .db
+            .call(move |c| {
+                Ok(c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM libraries WHERE id=?)",
+                    [id],
+                    |r| r.get(0),
+                )?)
+            })
+            .await?;
+        if !known {
+            return Err(Error::new(404, "library not found"));
+        }
+    }
+    let skipped: std::collections::HashSet<i64> = if scope == Scope::Scheduled {
+        app.db
+            .call(|c| {
+                Ok(
+                    c.prepare("SELECT library_id FROM ovl_library_settings WHERE scheduled=0")?
+                        .query_map([], |r| r.get(0))?
+                        .collect::<rusqlite::Result<_>>()?,
+                )
+            })
+            .await?
+    } else {
+        Default::default()
+    };
     let permit = app
         .scans
         .clone()
@@ -845,7 +890,14 @@ pub async fn start(app: Arc<App>) -> Result<()> {
                 if app.cancel.is_cancelled() {
                     break;
                 }
-                full_library(&app, id, root, music).await;
+                let wanted = match scope {
+                    Scope::All => true,
+                    Scope::Scheduled => !skipped.contains(&id),
+                    Scope::One(one) => id == one,
+                };
+                if wanted {
+                    full_library(&app, id, root, music).await;
+                }
             }
         }
         app.last_scan

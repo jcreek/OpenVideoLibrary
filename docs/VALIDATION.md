@@ -4698,3 +4698,42 @@ Verification of cast and crew:
   `docs/validation-n100-people.json`.
 - 3b5ef41 then added only the positive control to the API test. That test
   passed locally.
+
+## Per-library scans — 2026-12-21
+
+An administrator can leave a library out of scheduled scans, the interval
+or daily scan, and scan one library on its own:
+- `PUT /api/v1/libraries/{id}/schedule` with `{"Scheduled": false}` keeps
+  the library out of scheduled scans. A library with no setting stays in.
+- Scanning every library (`POST /api/v1/scan`) still covers it, and the
+  watcher still reconciles changes in it.
+- `POST /api/v1/libraries/{id}/scan` scans that library alone. It answers
+  404 for an unknown library, and 409 while any scan runs: scans still run
+  one at a time.
+- `GET /api/v1/libraries` reports `scheduled` for each library.
+
+The setting is kept in the additive `ovl_library_settings` table. Older
+builds ignore it and scan every library.
+
+The web Manage libraries panel lists each library with an "In scheduled
+scans" checkbox and its own Scan button. If saving the checkbox fails, it
+returns to the stored value.
+
+A library's own interval or time of day is not done. A library can only be
+in or out of the shared schedule.
+
+Tests:
+- API `libraries_can_leave_scheduled_scans_and_be_scanned_alone` covers:
+  - the default and the stored setting;
+  - a scheduled scan skipping the library;
+  - scanning it alone, which leaves another library's new file for later;
+  - a scan of every library still covering it, and putting it back in the
+    schedule;
+  - 404 for unknown libraries;
+  - 400 for bad bodies;
+  - 403 for readers;
+  - 409 while a scan runs.
+- Playwright (Chromium as Chrome, Firefox, WebKit), "an administrator takes
+  a library out of scheduled scans and scans it alone": unticks the box,
+  scans the library alone (202 and a notice), checks the box stays unticked
+  after a reload, and ticks it again.

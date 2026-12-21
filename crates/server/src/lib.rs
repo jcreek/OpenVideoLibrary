@@ -278,7 +278,7 @@ impl App {
                                 if daily.due(minute,previous) {
                                     tracing::info!(slot=previous,"daily library scan");
                                     last_scan=tokio::time::Instant::now();
-                                    scan_wanted=scan::start(app.clone()).await.is_err();
+                                    scan_wanted=scan::start_scope(app.clone(),scan::Scope::Scheduled).await.is_err();
                                 }
                                 (tokio::time::Instant::now()+Duration::from_secs((next-now).max(1) as u64),true)
                             }
@@ -291,7 +291,7 @@ impl App {
                 _=app.cancel.cancelled()=>break,
                 _=changed.changed()=>{},
                 _=maintenance.tick()=>{
-                    if scan_wanted { scan_wanted=scan::start(app.clone()).await.is_err(); }
+                    if scan_wanted { scan_wanted=scan::start_scope(app.clone(),scan::Scope::Scheduled).await.is_err(); }
                     let _=app.db.call(|c| {c.execute("DELETE FROM sessions WHERE expires<=?",[auth::now()])?;c.execute("DELETE FROM ovl_progress_order WHERE updated<=?",[auth::now()-86400])?;activity::prune(c)?;sessions::prune(c)?;Ok(())}).await;
                     // Its own task, so a slow sweep holds neither scans nor shutdown.
                     let sweeper=app.clone();
@@ -302,7 +302,7 @@ impl App {
                 },
                 // A daily slot is run at the top of the next pass.
                 _=tokio::time::sleep_until(due)=>if !daily_mode {
-                    last_scan=tokio::time::Instant::now(); scan_wanted=scan::start(app.clone()).await.is_err();
+                    last_scan=tokio::time::Instant::now(); scan_wanted=scan::start_scope(app.clone(),scan::Scope::Scheduled).await.is_err();
                 }
             }}
         });

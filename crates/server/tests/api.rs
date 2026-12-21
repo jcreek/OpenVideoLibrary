@@ -13117,3 +13117,205 @@ async fn cast_and_crew_come_from_nfos_under_access() {
     assert!(titles(&admin, "person=Bo%20Kim").await.is_empty());
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn libraries_can_leave_scheduled_scans_and_be_scanned_alone() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let (a, b) = (root.path().join("a"), root.path().join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let mut ids = Vec::new();
+    for (name, path) in [("A", &a), ("B", &b)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":"movie"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    let wait = async || {
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while app.scans.available_permits() == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+    };
+    let titles = async || -> Vec<String> {
+        let (_, v) = request(&router, "GET", "/api/v1/items", Some(&admin), None).await;
+        let mut t: Vec<String> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["title"].as_str().unwrap().to_owned())
+            .collect();
+        t.sort();
+        t
+    };
+    let scheduled = async || -> Vec<bool> {
+        let (_, v) = request(&router, "GET", "/api/v1/libraries", Some(&admin), None).await;
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|l| l["scheduled"].as_bool().unwrap())
+            .collect()
+    };
+    assert_eq!(scheduled().await, [true, true]);
+    let (status, v) = request(
+        &router,
+        "PUT",
+        &format!("/api/v1/libraries/{}/schedule", ids[1]),
+        Some(&admin),
+        Some(json!({"Scheduled":false})),
+    )
+    .await;
+    assert_eq!((status, v), (StatusCode::OK, json!({"scheduled":false})));
+    assert_eq!(scheduled().await, [true, false]);
+    std::fs::write(a.join("Alpha.mkv"), b"film").unwrap();
+    std::fs::write(b.join("Beta.mkv"), b"film").unwrap();
+    // A scheduled scan leaves B alone.
+    ovl_server::scan::start_scope(app.clone(), ovl_server::scan::Scope::Scheduled)
+        .await
+        .unwrap();
+    wait().await;
+    assert_eq!(titles().await, ["Alpha"]);
+    // Scanning B alone finds its file; A's new file waits.
+    std::fs::write(a.join("Gamma.mkv"), b"film").unwrap();
+    let (status, _) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/libraries/{}/scan", ids[1]),
+        Some(&admin),
+        None,
+    )
+    .await;
+    assert_eq!(status, 202);
+    wait().await;
+    assert_eq!(titles().await, ["Alpha", "Beta"]);
+    // A scan of every library still covers B, and back in schedule it is
+    // scanned with the rest.
+    std::fs::write(b.join("Delta.mkv"), b"film").unwrap();
+    scan_and_wait(&app).await;
+    assert_eq!(titles().await, ["Alpha", "Beta", "Delta", "Gamma"]);
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/libraries/{}/schedule", ids[1]),
+            Some(&admin),
+            Some(json!({"Scheduled":true}))
+        )
+        .await
+        .0,
+        200
+    );
+    std::fs::write(b.join("Epsilon.mkv"), b"film").unwrap();
+    ovl_server::scan::start_scope(app.clone(), ovl_server::scan::Scope::Scheduled)
+        .await
+        .unwrap();
+    wait().await;
+    assert_eq!(
+        titles().await,
+        ["Alpha", "Beta", "Delta", "Epsilon", "Gamma"]
+    );
+    // Unknown libraries, bad bodies, and readers are refused.
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            "/api/v1/libraries/999/scan",
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        404
+    );
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            "/api/v1/libraries/999/schedule",
+            Some(&admin),
+            Some(json!({"Scheduled":false}))
+        )
+        .await
+        .0,
+        404
+    );
+    for body in [
+        json!({}),
+        json!({"Scheduled":"no"}),
+        json!({"Scheduled":true,"Extra":1}),
+    ] {
+        assert_eq!(
+            request(
+                &router,
+                "PUT",
+                &format!("/api/v1/libraries/{}/schedule", ids[0]),
+                Some(&admin),
+                Some(body.clone())
+            )
+            .await
+            .0,
+            400,
+            "{body}"
+        );
+    }
+    let (status, _) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201);
+    let viewer = account(&router, "viewer").await;
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("/api/v1/libraries/{}/scan", ids[0]),
+            Some(&viewer),
+            None
+        )
+        .await
+        .0,
+        403
+    );
+    assert_eq!(
+        request(
+            &router,
+            "PUT",
+            &format!("/api/v1/libraries/{}/schedule", ids[0]),
+            Some(&viewer),
+            Some(json!({"Scheduled":false}))
+        )
+        .await
+        .0,
+        403
+    );
+    // While a scan runs, another is refused.
+    let permit = app.scans.clone().try_acquire_owned().unwrap();
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("/api/v1/libraries/{}/scan", ids[0]),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        409
+    );
+    drop(permit);
+    app.shutdown().await;
+}
