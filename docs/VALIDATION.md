@@ -5111,3 +5111,17 @@ Runs on dcb3a7b:
   1 skipped.
 - Playwright on 7396c08 (fixed 16:9 box, both waits): 128 passed,
   1 skipped.
+- Playwright on 6178c8a: 128 passed, 1 skipped.
+- The claim that 16:9 media no longer moves the page is now measured, not
+  only reasoned. New Playwright test "a 16:9 video does not move the page
+  when its picture arrives" (Chromium as Chrome, Firefox, WebKit):
+  - It uses an 800×1000 window, so the 70vh cap does not hide a change of
+    shape. In the default 1280×720 window even the browser's 2:1 default
+    box is capped at the same height.
+  - It holds the playback request and checks the box is 16:9 before the
+    video has a source. It then lets the 640×360 fixture load and checks
+    the height is unchanged.
+  - Results: with `auto 16/9` all three engines pass. With no aspect ratio
+    all three fail (232.5 px off in Chromium, 42.5 px in Firefox and
+    WebKit). A first attempt asserted 16:9 in the capped window and failed
+    for that reason, not because of the rule.

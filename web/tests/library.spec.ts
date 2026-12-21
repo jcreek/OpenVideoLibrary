@@ -1734,6 +1734,40 @@ test('an administrator adds a tuner and watches a live channel with its guide',a
  }
 });
 
+test('a 16:9 video does not move the page when its picture arrives',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const find=async()=>(await (await page.request.get('/api/v1/items')).json()).find((i:{series:string,season:number,episode:number})=>i.series==='Example'&&i.season===1&&i.episode===1);
+ if(!await find())expect((await page.request.post('/api/v1/libraries',{headers,data:{Name:'Box TV',Path:media,Kind:'tv'}})).status()).toBe(201);
+ await page.request.post('/api/v1/scan',{headers});
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ const item=await find();expect(item).toBeDefined();
+ // Narrow and tall, so the 70vh cap does not hide a change of shape: the
+ // browser's 2:1 default box and a 16:9 one differ in height here.
+ await page.setViewportSize({width:800,height:1000});
+ // Hold playback, so the video is measured before it has a source.
+ let release=()=>{};const held=new Promise<void>(r=>{release=r;});
+ const playback=/\/api\/v1\/items\/\d+\/playback$/;
+ await page.route(playback,async route=>{await held;await route.continue().catch(()=>{});});
+ try{
+  await page.goto('/');await expect(page.getByRole('heading',{name:'Your library'})).toBeVisible();
+  await page.getByRole('button',{name:'All media',exact:true}).click();
+  await page.locator('.card').filter({has:page.getByRole('heading',{name:item.title,exact:true})}).first().click();
+  const box=page.locator('video');
+  await expect(box).toBeVisible();
+  const measure=()=>box.evaluate((v:HTMLVideoElement)=>{const r=v.getBoundingClientRect();return {width:r.width,height:r.height,source:v.currentSrc,ready:v.readyState,picture:v.videoWidth};});
+  const before=await measure();
+  expect(before.source).toBe('');
+  expect(Math.abs(before.height-before.width*9/16)).toBeLessThan(2);
+  release();
+  // The 640x360 fixture loads: same box, so nothing below it moves.
+  await expect.poll(async()=>(await measure()).picture).toBeGreaterThan(0);
+  const after=await measure();
+  expect(Math.abs(after.height-before.height)).toBeLessThan(2);
+ }finally{release();await page.unroute(playback);}
+});
+
 test('favourites, my rating and playback preferences follow the account',async({page})=>{
  const headers={'X-OVL-Request':'1'};
  if((await (await page.request.get('/api/v1/status')).json()).setup)expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
