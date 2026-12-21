@@ -67,7 +67,7 @@ struct Tiff<'a> {
 }
 impl Tiff<'_> {
     fn u16(&self, at: usize) -> Option<u16> {
-        let b: [u8; 2] = self.data.get(at..at + 2)?.try_into().ok()?;
+        let b: [u8; 2] = self.data.get(at..at.checked_add(2)?)?.try_into().ok()?;
         Some(if self.little {
             u16::from_le_bytes(b)
         } else {
@@ -75,7 +75,7 @@ impl Tiff<'_> {
         })
     }
     fn u32(&self, at: usize) -> Option<u32> {
-        let b: [u8; 4] = self.data.get(at..at + 4)?.try_into().ok()?;
+        let b: [u8; 4] = self.data.get(at..at.checked_add(4)?)?.try_into().ok()?;
         Some(if self.little {
             u32::from_le_bytes(b)
         } else {
@@ -89,8 +89,13 @@ impl Tiff<'_> {
         };
         (0..(count as usize).min(MAX_ENTRIES))
             .map_while(|i| {
-                let at = ifd + 2 + i * 12;
-                Some((self.u16(at)?, self.u16(at + 2)?, self.u32(at + 4)?, at + 8))
+                let at = ifd.checked_add(2 + i * 12)?;
+                Some((
+                    self.u16(at)?,
+                    self.u16(at.checked_add(2)?)?,
+                    self.u32(at.checked_add(4)?)?,
+                    at.checked_add(8)?,
+                ))
             })
             .collect()
     }
@@ -104,7 +109,7 @@ impl Tiff<'_> {
         } else {
             self.u32(field)? as usize
         };
-        let text = self.data.get(at..at + 5)?;
+        let text = self.data.get(at..at.checked_add(5)?)?;
         if text[4] != b':' || !text[..4].iter().all(u8::is_ascii_digit) {
             return None;
         }

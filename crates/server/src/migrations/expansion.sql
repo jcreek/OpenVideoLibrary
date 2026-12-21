@@ -258,10 +258,12 @@ CREATE TABLE IF NOT EXISTS ovl_list_groups (
  PRIMARY KEY(list_id,group_id)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS ovl_list_groups_group ON ovl_list_groups(group_id,list_id);
--- The version of a picture whose EXIF block was last read for its year, so
--- a scan reads only new or changed pictures.
+-- The version of a picture whose EXIF block was last read, and the year
+-- read from it, so a scan reads only new or changed pictures and can put a
+-- year back that an older build's scan removed.
 CREATE TABLE IF NOT EXISTS ovl_photo_exif (
  file_id INTEGER PRIMARY KEY REFERENCES media_files(id) ON DELETE CASCADE,
  mtime INTEGER NOT NULL,
- size INTEGER NOT NULL
+ size INTEGER NOT NULL,
+ year INTEGER CHECK(year BETWEEN 1800 AND 2200)
 );

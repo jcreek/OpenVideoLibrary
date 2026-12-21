@@ -758,25 +758,35 @@ pub(crate) async fn library(
             // A picture's year from its EXIF block, read once per version of
             // the file; otherwise what is stored stays.
             let mut f = f;
-            let mut exif_read = false;
+            // The year read from this version, when it was read.
+            let mut exif_read: Option<Option<i64>> = None;
             if kind == Kind::Photo {
                 f.details = Details::Keep(None);
                 if budget.exif_reads > 0 && Instant::now() < metadata_deadline {
                     let (path, mtime, size) = (f.path.clone(), f.mtime, f.size);
+                    // This version's year, if it was read: put back where an
+                    // older build's scan removed it.
                     let read = app.db.call(move |c| Ok(c.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM media_files f JOIN ovl_photo_exif e ON e.file_id=f.id
-                          WHERE f.path=?1 AND e.mtime=?2 AND e.size=?3)",
-                        rusqlite::params![path, mtime, size], |r| r.get::<_, bool>(0))?)).await?;
-                    if !read {
+                        "SELECT e.year FROM media_files f JOIN ovl_photo_exif e ON e.file_id=f.id
+                          WHERE f.path=?1 AND e.mtime=?2 AND e.size=?3",
+                        rusqlite::params![path, mtime, size], |r| r.get::<_, Option<i64>>(0)).optional()?)).await?;
+                    if let Some(year) = read {
+                        f.details = Details::Keep(year);
+                    } else {
                         budget.exif_reads -= 1;
                         let path = std::path::PathBuf::from(&f.path);
                         match crate::media::bounded_blocking(&app.tasks, Duration::from_secs(5), ("picture read timed out", "picture read failed"), move || crate::exif::read_year(&path)).await {
                             Ok(Ok(year)) => {
                                 f.details = Details::Set { year, genres: Some(Vec::new()), studios: Some(Vec::new()), people: Some(Vec::new()) };
-                                exif_read = true;
+                                exif_read = Some(year);
                             }
-                            // Unreadable: this version is not read again.
-                            Ok(Err(_)) => exif_read = true,
+                            // Lastingly unreadable (no permission, gone, or a
+                            // symlink): this version is not read again.
+                            Ok(Err(e)) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound)
+                                || e.raw_os_error() == Some(libc::ELOOP) => exif_read = Some(None),
+                            // Anything else may pass (a NAS hiccup): no more
+                            // reads this scan, and this picture is read later.
+                            Ok(Err(_)) => budget.exif_reads = 0,
                             // A disk this slow gets no more reads this scan.
                             Err(_) => budget.exif_reads = 0,
                         }
@@ -853,9 +863,9 @@ pub(crate) async fn library(
                     Details::Keep(Some(year)) => { tx.execute("INSERT OR IGNORE INTO ovl_item_details(item_id,year) VALUES(?,?)",params![item,year])?; }
                     Details::Keep(_) => {}
                 }
-                if exif_read {
-                    tx.execute("INSERT INTO ovl_photo_exif(file_id,mtime,size) SELECT id,?2,?3 FROM media_files WHERE path=?1
-                                ON CONFLICT(file_id) DO UPDATE SET mtime=excluded.mtime,size=excluded.size",params![f.path,f.mtime,f.size])?;
+                if let Some(year) = exif_read {
+                    tx.execute("INSERT INTO ovl_photo_exif(file_id,mtime,size,year) SELECT id,?2,?3,?4 FROM media_files WHERE path=?1
+                                ON CONFLICT(file_id) DO UPDATE SET mtime=excluded.mtime,size=excluded.size,year=excluded.year",params![f.path,f.mtime,f.size,year])?;
                 }
                 match probe {
                     Some(crate::music::Probe::Tags(tags)) => crate::music::save(&tx, &f.path, f.mtime, f.size, tags)?,

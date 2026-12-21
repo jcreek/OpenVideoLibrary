@@ -5681,15 +5681,23 @@ Runs on dcb3a7b:
     `DateTimeOriginal`, else `DateTimeDigitized`, else `DateTime`.
   - The year is kept as the title's year, so the year filter and item rows
     show it. File names' "(YYYY)" are not read for pictures.
-  - `ovl_photo_exif` records the file version (mtime and size) read, so
-    an unchanged picture is never read again. An unreadable one is not
-    retried until it changes.
+  - `ovl_photo_exif` records the file version (mtime and size) read and
+    the year found, so an unchanged picture is never read again. A year
+    that an older build's scan removed is put back from it.
+  - A lasting failure (no permission, gone, or a symlink) marks the
+    version read. Any other error stops EXIF reads for that scan, and the
+    picture is read later.
 - Bounds:
   - 4,096 reads per scan, within the existing 60 s metadata deadline;
   - each read is a tracked blocking task with a 5 s limit;
   - a read that times out stops EXIF reads for the rest of that scan, so a
-    hung disk holds at most one blocked read per scan.
-  - Pictures left unread are read by a later scan.
+    hung disk holds at most one blocked read per scan or watched
+    reconcile batch. Shutdown waits for it, as with other blocking reads.
+  - Pictures left unread are read by a later scan. A 100,000-picture
+    library needs about 25 scans to read every year. Watched reconciles do
+    not schedule a scan for reads left undone, as with music tag probes.
+  - Each picture seen within the metadata deadline costs one more database
+    query (whether its version was read). This is not measured.
 - Parser (`exif.rs`): every offset is checked against the bytes read, at
   most 512 entries per directory, years 1800 to 2200 only. Unit tests:
   - both byte orders;
@@ -5717,3 +5725,18 @@ Runs on dcb3a7b:
   library on a NAS.
 - Not done: full taken dates and sorting by them; EXIF from PNG, WebP or
   HEIC.
+- Independent review of bcab586: no blocking findings.
+  - IMPORTANT, fixed: an older build's scan deletes pictures' years, and
+    the next newer scan treated them as read, so they never came back. The
+    year read is now kept with the version and put back. Test: years
+    deleted, rescanned, the stored year returns without a re-read. Not
+    putting it back fails the test.
+  - MINOR, fixed:
+    - Transient read errors no longer mark a picture read.
+    - The parser's offset arithmetic uses checked additions.
+  - MINOR, recorded:
+    - the slow catch-up and the extra query per picture (above);
+    - the stuck-read bound applies per scan or reconcile batch;
+    - a directory swapped for a symlink between the walk and the read could
+      reveal a year, at most, from a file outside the library.
+- On f76a79d (account groups, pushed), the N100 passed 8/8.

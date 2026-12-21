@@ -15169,5 +15169,29 @@ async fn photos_take_their_year_from_exif_once_per_version() {
         .unwrap();
     scan_and_wait(&app).await;
     assert_eq!(years().await[3], ("Taken".to_owned(), json!(2020)));
+    // An older build's scan removes pictures' years; the next scan puts
+    // back what was read, without reading the pictures again.
+    app.db
+        .call(|c| {
+            c.execute("DELETE FROM ovl_item_details", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    std::fs::write(&taken, jpeg_taken(2031)).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&taken)
+        .unwrap()
+        .set_modified(modified + std::time::Duration::from_secs(60))
+        .unwrap();
+    scan_and_wait(&app).await;
+    let now = years().await;
+    assert_eq!(now[2], ("Plain".to_owned(), json!(2015)));
+    assert_eq!(
+        now[3],
+        ("Taken".to_owned(), json!(2020)),
+        "put back, not re-read"
+    );
     app.shutdown().await;
 }
