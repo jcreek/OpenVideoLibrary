@@ -1763,8 +1763,11 @@ test('a 16:9 video does not move the page when its picture arrives',async({page}
   release();
   // The 640x360 fixture loads: same box, so nothing below it moves.
   await expect.poll(async()=>(await measure()).picture).toBeGreaterThan(0);
+  // Still 16:9 at its width (a scrollbar may change the width), so the
+  // box kept its shape and nothing below it moved for the picture.
   const after=await measure();
-  expect(Math.abs(after.height-before.height)).toBeLessThan(2);
+  expect(Math.abs(after.height-after.width*9/16)).toBeLessThan(2);
+  await page.getByRole('button',{name:'Close player',exact:true}).click();
  }finally{release();await page.unroute(playback);}
 });
 
