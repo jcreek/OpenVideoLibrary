@@ -125,7 +125,7 @@ VALIDATION.md.
   and genre, studio and year read from NFOs (episodes also from their series'
   `tvshow.nfo`, and a year in brackets in the file name), in the library
   view and smart collections.
-- Other media types, further discovery (people, studios, automated
+- Other media types, further discovery (people, automated
   matching) and user
   controls, DLNA/casting, selected plugin-equivalent integrations and own
   native clients remain subsequent stages.
