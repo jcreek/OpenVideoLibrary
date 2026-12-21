@@ -4826,3 +4826,11 @@ Third follow-up (8e3f6b7): no blocking findings. Fixed:
 - The unit test now covers a gone root (recorded offline), its return
   (online again), and a scan stopped by shutdown with the root gone (state
   left alone).
+
+Fourth follow-up (4b5fcde): no blocking findings. Fixed: returning the
+consumer's error first skipped charging a finished walk's visits to the
+shared budget. A watcher reconcile whose commits kept failing could then
+visit past the budget, though the deadline still bounded it. The visits are
+now charged before the error is returned.
+
+Recorded, not fixed: no test drives a failing consumer to check that charge.

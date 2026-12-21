@@ -769,11 +769,14 @@ pub(crate) async fn library(
     {
         budget.visits = 0;
     }
+    // A finished walk is charged to the budget whatever the consumer did.
+    if let Ok((_, visited)) = &walked {
+        budget.visits = budget.visits.saturating_sub(*visited);
+    }
     // A failed consumer cancels the walk, which then reports "scan
     // cancelled": the consumer's own error is the cause.
     result?;
-    let (seen, visited) = walked?;
-    budget.visits = budget.visits.saturating_sub(visited);
+    let (seen, _) = walked?;
     if full && seen == 0 {
         let count = app
             .db
