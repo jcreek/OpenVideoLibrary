@@ -13416,6 +13416,17 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
         b"series",
     )
     .unwrap();
+    // Images just above the library roots, which must never be served.
+    let above = root.path().join(".actors");
+    std::fs::create_dir_all(&above).unwrap();
+    for name in ["Ann_Lee.jpg", "Bo_Kim.jpg"] {
+        std::fs::write(above.join(name), b"above-root").unwrap();
+    }
+    // A refused (symlinked) season `.actors` is skipped for the series'.
+    let elsewhere = root.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(elsewhere.join("Ann_Lee.jpg"), b"elsewhere").unwrap();
+    std::os::unix::fs::symlink(&elsewhere, season.join(".actors")).unwrap();
     let mut ids = Vec::new();
     for (name, path) in [
         ("Films", &films),

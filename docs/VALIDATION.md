@@ -5056,5 +5056,20 @@ skipped, so a real `.actors` above it can serve the image instead.
 Tests:
 - Unit `actor_folders_climb_to_the_series_but_not_past_the_root`.
 - The API person image test now puts its symlinked `.actors` in a library
-  of its own, so no real folder above it answers. It adds an episode two
-  folders down that gets the series' image rather than the library root's.
+  of its own, so no real folder above it answers. It adds a title two
+  folders down (a film NFO in a movie library, which exercises the walk,
+  not a TV scan) that gets the series' image rather than the library
+  root's, even with a symlinked `.actors` in its own season folder.
+  Images in a `.actors` just above the library roots are never served
+  (Bo Kim stays 404, the linked library's title stays 404).
+
+Review: no blocking or important findings. Its suggested tests are the
+ones above, for the root cutoff and for skipping a refused folder.
+Recorded, not fixed:
+- A title up to three folders deep can now reach the library root's
+  `.actors`. Matching is by name, so two people with the same name get the
+  nearest image found. The reach stays inside the library the reader may
+  open.
+- Overlapping libraries are refused at creation. A legacy overlap (only
+  logged) lets an outer library's title reach an inner library root's
+  `.actors`, which is inside its own tree.
