@@ -5084,12 +5084,25 @@ Runs on dcb3a7b:
   - The trace shows the click was made, about 3 ms after the button was
     found enabled and stable, but the page never sent its user-data
     request. The only requests were the test's own reset and cleanup.
-  - The likely cause is the toolbar rewrapping when the title's media
-    details fill its Audio and Subtitles menus, which moves the button
-    from under the click. This was not proved.
+  - The likely cause is a layout shift during the click. Playwright checks
+    the target before mousedown, so a shift between mousedown and mouseup
+    lands the click on an ancestor and is still reported as done. This was
+    not proved from the trace's snapshots. Three shifts are possible at
+    that moment:
+    - the Audio and Subtitles menus filling with the media details;
+    - the Apply button's label changing from "Preparing…";
+    - the video taking its picture's height when it gets a source.
   - It is unrelated to this change (an image lookup and tests). The same
-    test passed in every engine on the earlier runs that day.
-  - The test now waits for the media details before clicking. It then
-    passed 15 runs (5 in each engine). The failure was rare, so that does
-    not prove the fix.
-  - The full Playwright rerun is recorded below.
+    test passed in every engine in the earlier full runs that day (local
+    logs).
+  - Fixed:
+    - The video now reserves a 16:9 box before it loads, so its height no
+      longer changes for 16:9 media. That also removes a real misclick for
+      users.
+    - The test waits for the media details and for preparation to finish
+      before clicking.
+  - A first version (6e95224) waited only for the media details. It passed
+    15 runs (5 in each engine) of that version. The failure was rare, so
+    those runs do not prove either version fixes it.
+- Playwright on 6e95224 (the first version of the wait): 128 passed,
+  1 skipped.
