@@ -4669,3 +4669,19 @@ Tests:
 - Playwright (Chromium as Chrome, Firefox, WebKit), "a title lists its cast
   and filters the library by a person", opens the episode, shows its actor
   and role, follows the name to the filtered library and clears the filter.
+
+Review: no blocking or important findings. Fixed:
+- Following a name gives up if another title was opened meanwhile. It also
+  clears the other narrowing filters, so it shows all of that person's
+  titles the reader may see.
+- Tested: an unchanged rescan writes no people, and a change of case alone
+  or of a role alone is kept.
+- PARITY and the to-do list agree on TV episode versions.
+
+Recorded, not fixed:
+- No watcher test for people. It is the same code path as genres, which has
+  one.
+- The census counts a person's rows, not their titles, so the general plan
+  is picked a little earlier. Results are unchanged.
+- The OpenAPI length applies to the raw value, while the server trims it
+  first, as with genres and studios.

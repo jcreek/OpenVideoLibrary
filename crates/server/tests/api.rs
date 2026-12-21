@@ -13043,6 +13043,44 @@ async fn cast_and_crew_come_from_nfos_under_access() {
     assert_eq!(entries, ["Alpha", "Beta"], "{v}");
     let (status, _) = request(&router, "POST", "/api/v1/lists", Some(&admin), Some(json!({"Kind":"collection","Name":"Bad","ItemIDs":[],"Rule":{"Person":"x".repeat(129)}}))).await;
     assert_eq!(status, 400);
+    // An unchanged rescan writes no people.
+    app.db
+        .call(|c| {
+            c.execute_batch(
+                "CREATE TEMP TABLE people_writes(n);
+                 CREATE TEMP TRIGGER people_deletes AFTER DELETE ON main.ovl_item_people BEGIN INSERT INTO people_writes VALUES(1); END;
+                 CREATE TEMP TRIGGER people_inserts AFTER INSERT ON main.ovl_item_people BEGIN INSERT INTO people_writes VALUES(1); END;",
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    scan_and_wait(&app).await;
+    let writes = app
+        .db
+        .call(|c| {
+            Ok(c.query_row("SELECT count(*) FROM people_writes", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(writes, 0, "an unchanged rescan rewrote people");
+    // A change of case alone, or of a role alone, is kept.
+    for (nfo, expected) in [
+        (
+            "<movie><title>Alpha</title><actor><name>ANN LEE</name><role>Hero</role></actor></movie>",
+            json!([{"kind":"actor","name":"ANN LEE","role":"Hero"}]),
+        ),
+        (
+            "<movie><title>Alpha</title><actor><name>ANN LEE</name><role>Antihero</role></actor></movie>",
+            json!([{"kind":"actor","name":"ANN LEE","role":"Antihero"}]),
+        ),
+    ] {
+        std::fs::write(films.join("Alpha.nfo"), nfo).unwrap();
+        scan_and_wait(&app).await;
+        assert_eq!(people(&admin, alpha).await.1, expected);
+    }
     // A rescan follows the NFO's order and changes; broken XML keeps what
     // is stored; a removed NFO clears.
     std::fs::write(
