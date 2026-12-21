@@ -13353,13 +13353,18 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
     let (app, router, admin) = setup(&root).await;
     let films = root.path().join("films");
     let other = root.path().join("other");
-    let linked = films.join("Linked");
-    for dir in [&films, &other, &linked] {
+    // Its own library, so no real `.actors` above it is found instead.
+    let linked_lib = root.path().join("linked");
+    let linked = linked_lib.join("Linked");
+    let season = films.join("Series").join("Season 1");
+    for dir in [&films, &other, &linked, &season] {
         std::fs::create_dir_all(dir).unwrap();
     }
     let films = std::fs::canonicalize(&films).unwrap();
     let other = std::fs::canonicalize(&other).unwrap();
-    let linked = films.join("Linked");
+    let linked_lib = std::fs::canonicalize(&linked_lib).unwrap();
+    let linked = linked_lib.join("Linked");
+    let season = films.join("Series").join("Season 1");
     for (dir, name, nfo) in [
         (
             &films,
@@ -13381,6 +13386,11 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
             "Delta",
             "<movie><title>Delta</title><actor><name>Ann Lee</name></actor></movie>",
         ),
+        (
+            &season,
+            "Epsilon",
+            "<movie><title>Epsilon</title><actor><name>Ann Lee</name></actor></movie>",
+        ),
     ] {
         std::fs::write(dir.join(format!("{name}.mkv")), b"film").unwrap();
         std::fs::write(dir.join(format!("{name}.nfo")), nfo).unwrap();
@@ -13398,8 +13408,20 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
     std::os::unix::fs::symlink(&actors, linked.join(".actors")).unwrap();
     std::fs::create_dir_all(other.join(".actors")).unwrap();
     std::fs::write(other.join(".actors").join("Ann_Lee.jpg"), b"other").unwrap();
+    // A series' `.actors`, two folders above its episode, nearer than the
+    // library root's.
+    std::fs::create_dir_all(films.join("Series").join(".actors")).unwrap();
+    std::fs::write(
+        films.join("Series").join(".actors").join("Ann_Lee.jpg"),
+        b"series",
+    )
+    .unwrap();
     let mut ids = Vec::new();
-    for (name, path) in [("Films", &films), ("Other", &other)] {
+    for (name, path) in [
+        ("Films", &films),
+        ("Other", &other),
+        ("Linked", &linked_lib),
+    ] {
         let (status, v) = request(
             &router,
             "POST",
@@ -13493,6 +13515,12 @@ async fn person_images_come_from_the_titles_actors_folder_under_access() {
     assert_eq!(
         image(&admin, delta, 0).await,
         (StatusCode::OK, json!({"text":"other"}))
+    );
+    // An episode two folders down takes the series' image, the nearest.
+    let epsilon = id_of("Epsilon").await;
+    assert_eq!(
+        image(&admin, epsilon, 0).await,
+        (StatusCode::OK, json!({"text":"series"}))
     );
     // A reader with the films library, limited to age 13, sees Alpha's
     // images only: not Beta's (R) or Delta's (another library).

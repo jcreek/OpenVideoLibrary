@@ -5040,3 +5040,21 @@ file):
 - N100 over SSH: all 8 checks passed (environment, driver-override,
   format, clippy, integration, software-media, physical-sdr, physical-hdr).
   Recorded in `docs/validation-n100-list-readers.json`.
+
+## Person images from a series folder — 2026-12-21
+
+An episode in `Series/Season 1/` takes its cast's images from the series'
+`.actors`, where Kodi keeps a show's actor images (as recalled, not checked
+against its documentation).
+
+The lookup tries `.actors` in the title's own folder, then up to two
+folders above it, nearest first. It never goes above the library root and
+tries at most 3 folders × 3 extensions, within the same bounded blocking
+task. Symlinked folders and images are still refused. A refused folder is
+skipped, so a real `.actors` above it can serve the image instead.
+
+Tests:
+- Unit `actor_folders_climb_to_the_series_but_not_past_the_root`.
+- The API person image test now puts its symlinked `.actors` in a library
+  of its own, so no real folder above it answers. It adds an episode two
+  folders down that gets the series' image rather than the library root's.

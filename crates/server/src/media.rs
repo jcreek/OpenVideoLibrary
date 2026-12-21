@@ -48,6 +48,17 @@ pub(crate) async fn locate_item(
 }
 
 async fn resolve_item(app: &App, u: User, id: i64, kind: bool) -> Result<(PathBuf, i64, String)> {
+    let (real, _, library, kind) = resolve_item_root(app, u, id, kind).await?;
+    Ok((real, library, kind))
+}
+
+/// As [`resolve_item`], with the library's checked root.
+async fn resolve_item_root(
+    app: &App,
+    u: User,
+    id: i64,
+    kind: bool,
+) -> Result<(PathBuf, PathBuf, i64, String)> {
     let (path, root, library, kind) = locate_item(app, u, id, kind).await?;
     let root = PathBuf::from(root);
     let registered = tokio::fs::canonicalize(&root)
@@ -67,7 +78,7 @@ async fn resolve_item(app: &App, u: User, id: i64, kind: bool) -> Result<(PathBu
     {
         return Err(Error::new(404, "media unavailable"));
     }
-    Ok((real, library, kind))
+    Ok((real, root, library, kind))
 }
 
 /// Single-file demuxers accepted for library media. Playlist, concat and
@@ -1089,6 +1100,18 @@ pub fn person_image_names(name: &str) -> Vec<String> {
         .collect()
 }
 
+/// `.actors` folders for a title's file, nearest first: its own folder's,
+/// then up to two above (a season's, then a series'), never above the
+/// library root.
+pub fn actor_folders(file: &std::path::Path, root: &std::path::Path) -> Vec<PathBuf> {
+    file.ancestors()
+        .skip(1)
+        .take(3)
+        .filter(|dir| dir.starts_with(root))
+        .map(|dir| dir.join(".actors"))
+        .collect()
+}
+
 /// `GET /items/{id}/people/{position}/image`: the image of one of a title's
 /// cast and crew, from `.actors` beside the title's file, under the title's
 /// own access and rating checks.
@@ -1098,7 +1121,7 @@ pub async fn person_image(
     Path((id, position)): Path<(i64, i64)>,
     req: Request,
 ) -> Result<Response> {
-    let (path, _, _) = item_with_kind(&app, u, id).await?;
+    let (path, root, _, _) = resolve_item_root(&app, u, id, false).await?;
     let name: Option<String> = app
         .db
         .call(move |c| {
@@ -1111,10 +1134,7 @@ pub async fn person_image(
         })
         .await?;
     let name = name.ok_or_else(|| Error::new(404, "person not found"))?;
-    let folder = path
-        .parent()
-        .ok_or_else(|| Error::new(404, "no person image"))?
-        .join(".actors");
+    let folders = actor_folders(&path, &root);
     let names = person_image_names(&name);
     let permit = tokio::time::timeout(OPEN_TIMEOUT, PERSON_LOOKUPS.acquire())
         .await
@@ -1129,7 +1149,10 @@ pub async fn person_image(
         ),
         move || {
             let _permit = permit;
-            for name in names {
+            for (folder, name) in folders
+                .iter()
+                .flat_map(|f| names.iter().map(move |n| (f, n)))
+            {
                 let path = folder.join(name);
                 if let Ok(real) = std::fs::canonicalize(&path)
                     && real == path
@@ -1436,7 +1459,32 @@ mod redact_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::person_image_names;
+    use super::{actor_folders, person_image_names};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn actor_folders_climb_to_the_series_but_not_past_the_root() {
+        let root = Path::new("/media/tv");
+        let episode = Path::new("/media/tv/Show/Season 1/Show.S01E01.mkv");
+        assert_eq!(
+            actor_folders(episode, root),
+            [
+                PathBuf::from("/media/tv/Show/Season 1/.actors"),
+                PathBuf::from("/media/tv/Show/.actors"),
+                PathBuf::from("/media/tv/.actors"),
+            ]
+        );
+        assert_eq!(
+            actor_folders(Path::new("/media/tv/Film.mkv"), root),
+            [PathBuf::from("/media/tv/.actors")]
+        );
+        // Deeper files stop after three folders.
+        assert_eq!(
+            actor_folders(Path::new("/media/tv/a/b/c/d/x.mkv"), root).len(),
+            3
+        );
+        assert!(actor_folders(Path::new("/elsewhere/x.mkv"), root).is_empty());
+    }
 
     #[test]
     fn person_image_names_use_underscores_and_stay_in_the_folder() {
