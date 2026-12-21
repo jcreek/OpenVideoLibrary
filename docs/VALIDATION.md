@@ -4802,7 +4802,7 @@ Evidence for 66ff20a, before these follow-up fixes:
 - Local: the workspace, Python (40), ignored generated-media (26 passed,
   OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
   Playwright: 125 passed, 1 skipped.
-- N100: all 8 checks passed (`docs/validation-n100-schedules.json`).
+- N100: all 8 checks passed.
 
 Second follow-up review (75ca082): no blocking findings.
 - A failed scan of any scope already keeps an owed library's mark. The
@@ -4834,3 +4834,11 @@ visit past the budget, though the deadline still bounded it. The visits are
 now charged before the error is returned.
 
 Recorded, not fixed: no test drives a failing consumer to check that charge.
+
+Final evidence, bc0f075 (all fixes above):
+- Local: the workspace, Python (40), ignored generated-media (26 passed,
+  OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
+  Playwright: 125 passed, 1 skipped.
+- N100 over SSH: all 8 checks passed (environment, driver-override,
+  format, clippy, integration, software-media, physical-sdr, physical-hdr).
+  Recorded in `docs/validation-n100-schedules.json`.
