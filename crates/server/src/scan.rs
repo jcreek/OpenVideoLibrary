@@ -65,7 +65,12 @@ fn add_person(people: &mut Vec<Person>, kind: &'static str, name: &str, role: &s
     if name.is_empty()
         || name.chars().count() > PERSON_CHARS
         || name.chars().any(hidden)
-        || people.len() >= MAX_PEOPLE
+        // Artists and cast and crew are kept apart, each to its own bound.
+        || people
+            .iter()
+            .filter(|p| (p.kind == "artist") == (kind == "artist"))
+            .count()
+            >= MAX_PEOPLE
         || people
             .iter()
             .any(|p| p.kind == kind && p.name.eq_ignore_ascii_case(&name))
@@ -1083,6 +1088,31 @@ mod tests {
             !offline().await,
             "a cancelled scan marked the library offline"
         );
+    }
+
+    #[test]
+    fn artists_and_cast_each_keep_their_own_bound() {
+        let actors: String = (0..60)
+            .map(|n| format!("<actor><name>Actor {n}</name></actor>"))
+            .collect();
+        let artists: String = (0..60)
+            .map(|n| format!("<artist>Band {n}</artist>"))
+            .collect();
+        let nfo = format!("<musicvideo>{artists}{actors}</musicvideo>");
+        let Details::Set {
+            people: Some(people),
+            ..
+        } = nfo_details(&nfo, None)
+        else {
+            panic!("not read");
+        };
+        let count = |kind: &str| people.iter().filter(|p| p.kind == kind).count();
+        assert_eq!(
+            (count("artist"), count("actor")),
+            (super::MAX_PEOPLE, super::MAX_PEOPLE)
+        );
+        assert_eq!(people[0].name, "Band 0");
+        assert!(people.iter().any(|p| p.name == "Actor 49"));
     }
 
     #[test]

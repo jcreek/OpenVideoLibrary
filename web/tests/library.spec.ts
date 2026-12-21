@@ -1161,6 +1161,8 @@ test('a music video names its artist, who narrows the library, and plays',async(
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThan(0);
  await page.getByText('Cast & crew (1)',{exact:true}).click();
  await expect(page.getByText('Artist',{exact:true})).toBeVisible();
+ // An artist has no image, so none is asked for.
+ await expect(page.locator('details.people img.person')).toHaveCount(0);
  await page.getByRole('button',{name:'Titles with Fixture Band',exact:true}).click();
  await expect(page.locator('.card h2')).toHaveText(['Fixture Song']);
  await page.getByRole('button',{name:'Clear person Fixture Band',exact:true}).click();

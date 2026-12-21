@@ -11407,6 +11407,11 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
                 "INSERT OR IGNORE INTO ovl_item_people(item_id,position,kind,name,role) SELECT id,0,'actor','Noir Star','' FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
                 [],
             )?;
+            // And an artist, kept apart from cast and crew.
+            c.execute(
+                "INSERT OR IGNORE INTO ovl_item_artists(item_id,position,name) SELECT id,0,'Noir Band' FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
+                [],
+            )?;
             c.execute(
                 "INSERT OR REPLACE INTO ovl_item_details(item_id,year) SELECT id,1950 FROM items WHERE title LIKE '% Seen' OR title LIKE 'Bulk %'",
                 [],
@@ -11471,6 +11476,10 @@ async fn discovery_filters_answer_alike_for_few_and_many_matches_and_follow_gran
             format!("person=Noir%20Star&library={films}"),
             "person=Noir%20Star&q=Films".to_owned(),
             "person=Noir%20Star&studio=Noir%20Co&sort=added".to_owned(),
+            "person=noir%20band".to_owned(),
+            format!("person=Noir%20Band&library={films}"),
+            "person=Noir%20Band&q=Films".to_owned(),
+            "person=Noir%20Band&studio=Noir%20Co&sort=added".to_owned(),
         ] {
             assert_eq!(
                 titles(&format!("/api/v1/items?{query}"), &viewer).await,

@@ -5387,3 +5387,35 @@ Runs on dcb3a7b:
   and plays" passes in Chromium as Chrome, Firefox and WebKit, alongside
   the photo and cast tests.
 - Not done: `<album>` is not read; no artist pages or artist images.
+- Independent review of 6e98462: no blocking findings. Disposition:
+  - IMPORTANT, fixed: no test covered artists in the many-matches filter
+    form (a library together with a person). The many-matches test now
+    seeds an artist for the same titles and checks it in all four forms.
+    Without the artist check in that form, it fails.
+  - IMPORTANT, fixed: the OpenAPI descriptions of the person filter and of
+    the people list now say that artists match and follow cast and crew.
+  - MINOR, fixed:
+    - Artists and cast and crew had one shared bound of 50, so many artists
+      could push cast out. They now have 50 each. Unit test
+      `artists_and_cast_each_keep_their_own_bound`.
+    - The web asked for an image for each artist, which always 404s. It no
+      longer asks. Checked in the browser test.
+  - Recorded:
+    - The two-table filter adds an index probe per row. The reviewer's query
+      plans use the covering name indexes in every form, but no before/after
+      timing was taken.
+    - Versions and extras are offered for film libraries only, so a music
+      video library has none. An older build, reading it as films, offers
+      them.
+    - An older build never writes `ovl_item_artists`. NFO changes made
+      while it runs leave artists stale until a newer build scans again, and
+      its person filter does not match artists. Nothing is lost.
+    - `<artist>` is read from every NFO except beside pictures: films,
+      episodes and music tracks too.
+  - "Cast & crew (n)" counts the artists.
+- On 6e98462, all local checks passed:
+  - fmt, clippy and workspace tests;
+  - Python (40);
+  - ignored generated-media (27);
+  - web check and build;
+  - Playwright: 137 passed, 1 skipped.
