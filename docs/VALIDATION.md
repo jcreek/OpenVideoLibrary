@@ -5350,3 +5350,9 @@ Runs on dcb3a7b:
   - web check and build;
   - Playwright: 134 passed, 1 skipped.
 - N100 on 161abf5: 8/8.
+- On 75dd98d (final):
+  - N100: 8/8 (`docs/validation-n100-photo-thumbnails.json`).
+  - Local: workspace tests and web check passed; clippy and fmt clean.
+  - Both photo tests (plain, and ignored generated) passed.
+  - Since 04c4515's full local run, only the early size check and an
+    OpenAPI description changed.
