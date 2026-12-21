@@ -41,7 +41,7 @@ pub(crate) async fn locate_item(
 ) -> Result<(String, String, i64, String)> {
     app.db.call(move|c|{
         let [limit,unknown,unrated,_]=u.rating_args();
-        let sql=format!("SELECT f.path,l.path,l.id,CASE WHEN ? THEN CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' ELSE l.kind END ELSE '' END FROM media_files f JOIN libraries l ON l.id=f.library_id WHERE f.item_id=? AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?)) AND {} ORDER BY f.id LIMIT 1",crate::ratings::clause("f.item_id"));
+        let sql=format!("SELECT f.path,l.path,l.id,CASE WHEN ? THEN CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' WHEN EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id) THEN 'photo' ELSE l.kind END ELSE '' END FROM media_files f JOIN libraries l ON l.id=f.library_id WHERE f.item_id=? AND (? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?)) AND {} ORDER BY f.id LIMIT 1",crate::ratings::clause("f.item_id"));
         let entry=c.query_row(&sql,params![kind,id,u.admin,u.id,limit,unknown,unrated,limit],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,i64>(2)?,r.get::<_,String>(3)?))).optional()?;
         entry.ok_or_else(||Error::new(404,"media unavailable"))
     }).await
@@ -911,10 +911,16 @@ pub(crate) fn open_registered_file(_: &std::path::Path) -> std::io::Result<std::
 }
 
 pub(crate) async fn serve_artwork(app: &App, path: PathBuf, req: Request) -> Result<Response> {
-    let mime = match path.extension().and_then(|v| v.to_str()) {
-        Some("jpg") => "image/jpeg",
+    let mime = match path
+        .extension()
+        .and_then(|v| v.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("jpg" | "jpeg") => "image/jpeg",
         Some("png") => "image/png",
         Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
         _ => return Err(Error::new(404, "no local artwork")),
     };
     let mut response = serve_media(app, path, req).await?;
@@ -1055,7 +1061,11 @@ pub async fn artwork(
         root.join("poster.jpg"),
         root.join("folder.jpg"),
     ];
-    let candidates = if kind == "music" {
+    let candidates = if kind == "photo" {
+        // A picture is its own artwork. No thumbnail is made: the file is
+        // served whole, under the same size bound as any artwork.
+        vec![path.clone()]
+    } else if kind == "music" {
         album_covers
             .iter()
             .map(|name| root.join(name))

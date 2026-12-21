@@ -201,7 +201,7 @@ async fn libraries(
     Extension(u): Extension<User>,
 ) -> Result<Json<Value>> {
     Ok(Json(app.db.call(move|c|{
-        let mut s=c.prepare("SELECT id,name,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' ELSE kind END,offline,coalesce((SELECT scheduled FROM ovl_library_settings o WHERE o.library_id=l.id),1) FROM libraries l WHERE ? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?) ORDER BY id")?;
+        let mut s=c.prepare("SELECT id,name,CASE WHEN EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) THEN 'music' WHEN EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id) THEN 'photo' ELSE kind END,offline,coalesce((SELECT scheduled FROM ovl_library_settings o WHERE o.library_id=l.id),1) FROM libraries l WHERE ? OR EXISTS(SELECT 1 FROM access a WHERE a.library_id=l.id AND a.user_id=?) ORDER BY id")?;
         let rows=s.query_map(params![u.admin,u.id],|r|Ok(json!({"id":r.get::<_,i64>(0)?,"name":r.get::<_,String>(1)?,"kind":r.get::<_,String>(2)?,"offline":r.get::<_,bool>(3)?,"scheduled":r.get::<_,bool>(4)?})))?;
         Ok(Value::Array(rows.collect::<std::result::Result<Vec<_>,_>>()?))
     }).await?))
@@ -220,7 +220,7 @@ async fn add_library(
 ) -> Result<impl axum::response::IntoResponse> {
     admin(u)?;
     let b: Library = parse(&body)?;
-    if b.name.is_empty() || !["movie", "tv", "music"].contains(&b.kind.as_str()) {
+    if b.name.is_empty() || !["movie", "tv", "music", "photo"].contains(&b.kind.as_str()) {
         return Err(Error::new(400, "invalid library"));
     }
     let path = tokio::fs::canonicalize(b.path)
@@ -263,12 +263,13 @@ async fn add_library(
                 return Err(Error::new(409, "library roots must not overlap"));
             }
             let music = b.kind == "music";
+            let photo = b.kind == "photo";
             tx.execute(
                 "INSERT INTO libraries(name,path,kind) VALUES(?,?,?)",
                 params![
                     b.name,
                     path.to_string_lossy(),
-                    if music { "movie" } else { &b.kind }
+                    if music || photo { "movie" } else { &b.kind }
                 ],
             )
             .map_err(|_| Error::new(409, "library exists"))?;
@@ -276,6 +277,12 @@ async fn add_library(
             if music {
                 tx.execute(
                     "INSERT INTO ovl_music_libraries(library_id) VALUES(?)",
+                    [id],
+                )?;
+            }
+            if photo {
+                tx.execute(
+                    "INSERT INTO ovl_photo_libraries(library_id) VALUES(?)",
                     [id],
                 )?;
             }

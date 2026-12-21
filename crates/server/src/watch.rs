@@ -83,7 +83,7 @@ pub const EVENTS: EventKindMask = EventKindMask::CREATE
 /// (`None`: not watched), and when an unwatched root is next tried.
 struct Watched {
     root: PathBuf,
-    music: bool,
+    kind: scan::Kind,
     identity: Option<(u64, u64)>,
     failures: u32,
     retry_at: Instant,
@@ -369,7 +369,7 @@ pub fn start(app: Arc<App>) {
                     if reconciling.is_some() {
                         continue;
                     }
-                    let due: Vec<(i64, PathBuf, bool, Pending)> = pending
+                    let due: Vec<(i64, PathBuf, scan::Kind, Pending)> = pending
                         .iter()
                         .filter(|(_, p)| p.due(now, quiet))
                         .map(|(id, _)| *id)
@@ -378,7 +378,7 @@ pub fn start(app: Arc<App>) {
                         .filter_map(|id| {
                             let change = pending.remove(&id)?;
                             let w = watched.get(&id)?;
-                            Some((id, w.root.clone(), w.music, change))
+                            Some((id, w.root.clone(), w.kind, change))
                         })
                         .collect();
                     if !due.is_empty() {
@@ -399,7 +399,7 @@ pub fn start(app: Arc<App>) {
 
 /// Reconciles due changes while holding the scan permit, after waiting for
 /// any running scan.
-async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
+async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, scan::Kind, Pending)>) {
     let _permit = tokio::select! {
         _ = app.cancel.cancelled() => return,
         permit = app.scans.clone().acquire_owned() => match permit {
@@ -407,12 +407,12 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
             Err(_) => return,
         },
     };
-    for (id, root, music, change) in due {
+    for (id, root, kind, change) in due {
         let started = Instant::now();
         if change.full {
             // This does not clear an owed mark: at worst one extra
             // scheduled scan of the library.
-            scan::full_library(&app, id, root, music).await;
+            scan::full_library(&app, id, root, kind).await;
         } else {
             let mut budget = scan::Budget::new();
             for path in &change.paths {
@@ -429,7 +429,7 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
                     id,
                     root.clone(),
                     Some(path.clone()),
-                    music,
+                    kind,
                     &mut budget,
                 )
                 .await;
@@ -520,7 +520,7 @@ async fn sync_roots(
         }
     };
     let now = Instant::now();
-    for ((id, root, music), current) in libraries.into_iter().zip(identities) {
+    for ((id, root, kind), current) in libraries.into_iter().zip(identities) {
         let previous = watched.get(&id);
         let previous_identity = previous.map(|w| w.identity);
         if previous_identity == Some(current) && current.is_some() {
@@ -566,7 +566,7 @@ async fn sync_roots(
             id,
             Watched {
                 root,
-                music,
+                kind,
                 identity,
                 failures,
                 retry_at: Instant::now() + backoff(failures),
@@ -689,7 +689,7 @@ mod tests {
                 id,
                 Watched {
                     root: root.into(),
-                    music: false,
+                    kind: scan::Kind::Video,
                     identity: None,
                     failures: 0,
                     retry_at: Instant::now(),

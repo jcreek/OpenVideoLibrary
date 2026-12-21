@@ -5137,3 +5137,38 @@ Runs on dcb3a7b:
   included.
 - Server code is unchanged since dcb3a7b, whose local suites and N100
   checks are recorded above.
+
+## Photo libraries (21 December)
+
+- Adds a `photo` library kind. It is a v1 `libraries` row with kind `movie`,
+  which older builds understand, marked in the new additive table
+  `ovl_photo_libraries`. So an older build sees a film library.
+- The scanner's music flag became a `Kind` (video, music, photo). Video and
+  music scans behave as before.
+- Photo scans:
+  - index `jpg`, `jpeg`, `png`, `webp` and `gif`, in any case; SVG is not
+    indexed;
+  - title each picture by file name and read no NFO beside it;
+  - skip any path with a hidden component (macOS `._` files, `.thumbnails`).
+- A picture is its own artwork, served whole and typed by its extension.
+  Artwork types now include WebP and GIF, and upper-case extensions.
+  Starting playback of a picture is refused with 422.
+- API test `photo_libraries_index_pictures_shown_as_their_own_artwork`
+  checks:
+  - the kind and the v1 row;
+  - which files are indexed;
+  - artwork types and bytes;
+  - the 422;
+  - a viewer with one library's grant seeing only its pictures (404 for
+    another's artwork, and `/file` served for its own).
+- Mutation checks:
+  - without the hidden-path filter the test fails (" Hidden" is indexed);
+  - without the 422 refusal it fails (503).
+- Playwright test "an administrator adds a photo library and views a picture
+  without playing it" passes in Chromium as Chrome, Firefox and WebKit. With
+  the viewer's early return removed it fails in Chromium, because probe and
+  playback requests are sent.
+- Not done, and a performance limit:
+  - Library cards load each picture whole as their background. There are no
+    thumbnails, so a page of large photos costs their full size.
+  - No EXIF dates or orientation, albums, slideshows, RAW or HEIC.

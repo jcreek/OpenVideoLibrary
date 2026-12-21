@@ -217,3 +217,8 @@ CREATE INDEX IF NOT EXISTS ovl_list_readers_user ON ovl_list_readers(user_id,lis
 CREATE TABLE IF NOT EXISTS ovl_list_limited (
  list_id INTEGER PRIMARY KEY REFERENCES ovl_lists(id) ON DELETE CASCADE
 );
+-- Photo libraries: a v1 `libraries` row (kind 'movie', which older builds
+-- understand) marked here. Their scans index pictures, titled by file name.
+CREATE TABLE IF NOT EXISTS ovl_photo_libraries (
+ library_id INTEGER PRIMARY KEY REFERENCES libraries(id) ON DELETE CASCADE
+);

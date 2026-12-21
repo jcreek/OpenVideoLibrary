@@ -459,10 +459,25 @@ impl Budget {
         }
     }
 }
+/// What a library holds, which decides the files a scan indexes and how
+/// their names are read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Films and series.
+    Video,
+    /// Music tracks, with tags probed from the files.
+    Music,
+    /// Still pictures, titled by file name.
+    Photo,
+}
+
+/// Picture files a photo library indexes.
+pub const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif"];
+
 fn discover(
     root: &Path,
     start: Option<&Path>,
-    music: bool,
+    kind: Kind,
     cancel: &tokio_util::sync::CancellationToken,
     tx: mpsc::Sender<Found>,
     visits: usize,
@@ -523,12 +538,23 @@ fn discover(
             .and_then(|s| s.to_str())
             .unwrap_or("")
             .to_lowercase();
-        let extensions: &[&str] = if music {
-            &["mp3", "m4a", "flac", "ogg", "opus", "wav"]
-        } else {
-            VIDEO_EXTENSIONS
+        let extensions: &[&str] = match kind {
+            Kind::Music => &["mp3", "m4a", "flac", "ogg", "opus", "wav"],
+            Kind::Photo => PHOTO_EXTENSIONS,
+            Kind::Video => VIDEO_EXTENSIONS,
         };
         if !extensions.contains(&ext.as_str()) {
+            continue;
+        }
+        // Photo folders hold hidden copies and caches: macOS `._` resource
+        // files, `.thumbnails` and the like. None of them is a picture to show.
+        if kind == Kind::Photo
+            && p.strip_prefix(root).is_ok_and(|relative| {
+                relative
+                    .components()
+                    .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+            })
+        {
             continue;
         }
         let real = match std::fs::canonicalize(p) {
@@ -550,7 +576,9 @@ fn discover(
         let mut series = String::new();
         let mut season = 0;
         let mut episode_num = 0;
-        if !music && let Some(c) = episode.captures(&stem) {
+        if kind == Kind::Video
+            && let Some(c) = episode.captures(&stem)
+        {
             series = c[1]
                 .replace('.', " ")
                 .trim_matches([' ', '-', '_'])
@@ -560,8 +588,14 @@ fn discover(
         }
         let nfo = p.with_extension("nfo");
         let mut overview = String::new();
-        let name_year = (!music).then(|| file_year(&stem)).flatten();
-        let (rating, details) = match std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo)) {
+        let name_year = (kind == Kind::Video).then(|| file_year(&stem)).flatten();
+        // Pictures have no NFO: nothing is read beside them.
+        let sidecar = if kind == Kind::Photo {
+            Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+        } else {
+            std::fs::symlink_metadata(&nfo).and_then(|_| read_nfo(&nfo))
+        };
+        let (rating, details) = match sidecar {
             Ok(data) => {
                 if let Ok(n) = quick_xml::de::from_str::<Nfo>(&data) {
                     if !n.title.is_empty() {
@@ -645,7 +679,7 @@ pub(crate) async fn library(
     id: i64,
     root: PathBuf,
     start: Option<PathBuf>,
-    music: bool,
+    kind: Kind,
     budget: &mut Budget,
 ) -> Result<()> {
     let full = start.is_none();
@@ -658,7 +692,7 @@ pub(crate) async fn library(
         discover(
             &root,
             start.as_deref(),
-            music,
+            kind,
             &producer_cancel,
             tx,
             visits,
@@ -669,7 +703,7 @@ pub(crate) async fn library(
         let metadata_deadline = budget.metadata_deadline;
         loop{let found=tokio::select!{_=cancel.cancelled()=>return Err(Error::new(499,"scan cancelled")),next=rx.recv()=>next};
             let Some(f)=found else{break;};
-            let probe = if music && budget.probes > 0 && Instant::now() < metadata_deadline {
+            let probe = if kind == Kind::Music && budget.probes > 0 && Instant::now() < metadata_deadline {
                 let (path, mtime, size) = (f.path.clone(), f.mtime, f.size);
                 let now = auth::now();
                 // Skip current tags and recent failures of this file version.
@@ -799,8 +833,8 @@ pub(crate) async fn library(
 }
 /// Scans a whole library and records whether it was reachable. Returns
 /// whether the scan completed.
-pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) -> bool {
-    let result = library(app, id, root, None, music, &mut Budget::new()).await;
+pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, kind: Kind) -> bool {
+    let result = library(app, id, root, None, kind, &mut Budget::new()).await;
     let offline = result.is_err();
     // A scan stopped by shutdown says nothing about the root: keep the
     // stored state rather than showing the library offline.
@@ -824,16 +858,22 @@ pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: 
     !offline
 }
 
-/// Registered libraries: id, canonical root and whether it is a music library.
-pub(crate) async fn libraries(app: &App) -> Result<Vec<(i64, PathBuf, bool)>> {
+/// Registered libraries: id, canonical root and kind.
+pub(crate) async fn libraries(app: &App) -> Result<Vec<(i64, PathBuf, Kind)>> {
     app.db
         .call(|c| {
-            let mut s = c.prepare("SELECT id,path,EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id) FROM libraries l ORDER BY id")?;
+            let mut s = c.prepare("SELECT id,path,EXISTS(SELECT 1 FROM ovl_music_libraries m WHERE m.library_id=l.id),EXISTS(SELECT 1 FROM ovl_photo_libraries p WHERE p.library_id=l.id) FROM libraries l ORDER BY id")?;
             Ok(s.query_map([], |r| {
                 Ok((
                     r.get::<_, i64>(0)?,
                     PathBuf::from(r.get::<_, String>(1)?),
-                    r.get::<_, bool>(2)?,
+                    if r.get::<_, bool>(2)? {
+                        Kind::Music
+                    } else if r.get::<_, bool>(3)? {
+                        Kind::Photo
+                    } else {
+                        Kind::Video
+                    },
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?)
@@ -902,7 +942,7 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
         let mut scanned = 0usize;
         let libs = libraries(&app).await;
         if let Ok(libs) = libs {
-            for (id, root, music) in libs {
+            for (id, root, kind) in libs {
                 if app.cancel.is_cancelled() {
                     break;
                 }
@@ -917,7 +957,7 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
                     scanned += 1;
                     // A scan that did not finish, of any scope, still owes
                     // the work: the library keeps its mark.
-                    if !full_library(&app, id, root, music).await && owed {
+                    if !full_library(&app, id, root, kind).await && owed {
                         app.scan_owed.lock().unwrap().insert(id);
                     }
                 }

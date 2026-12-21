@@ -19,6 +19,9 @@ Svelte client; it is not full Jellyfin parity or a stable release. See
   during reconciliation; missing/empty mounts preserve records and mark offline.
   Filesystem watching (on by default) reconciles changed paths through the same
   scanner; interval scans remain the fallback, including for network mounts.
+- Photo libraries (first slice): JPEG, PNG, WebP and GIF files are titled by
+  file name, hidden files and folders skipped, and shown whole in a web
+  viewer; a picture never starts a playback session. No thumbnails or EXIF.
 - Permission checks and symlink containment on media access, artwork, subtitles,
   metadata operations, progress, list entries and playback session requests.
 - Direct/range playback, remux, single/adaptive HLS, audio selection, text subtitles,

@@ -3,7 +3,7 @@ import {spawn,execFileSync,type ChildProcess} from 'node:child_process';
 import {mkdtempSync,mkdirSync,rmSync,writeFileSync,copyFileSync,renameSync,readdirSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
-let server:ChildProcess,root:string,media:string,music:string,serverLog='';
+let server:ChildProcess,root:string,media:string,music:string,photos:string,serverLog='';
 test.afterEach(async({},testInfo)=>{if(testInfo.status!==testInfo.expectedStatus)await testInfo.attach('server-log',{body:serverLog,contentType:'text/plain'});});
 test.beforeEach(async({browser},testInfo)=>{testInfo.annotations.push({type:'browser-version',description:browser.version()});});
 const username='browser-admin',password='browser-test-password-123';
@@ -37,6 +37,8 @@ test.beforeAll(async()=>{
  const embedded=join(music,'embedded');mkdirSync(embedded);
  execFileSync('ffmpeg',['-nostdin','-v','error','-i',join(music,'First track.mp3'),'-i',join(music,'cover.png'),
   '-map','0:a:0','-map','1:v:0','-c','copy','-disposition:v','attached_pic',join(embedded,'Second track.mp3')]);
+ photos=join(root,'photos');mkdirSync(join(photos,'Holiday'),{recursive:true});
+ execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=blue:size=64x48','-frames:v','1','-threads','1',join(photos,'Holiday','Fixture beach.png')]);
  writeFileSync(join(music,'First track.lrc'),'[00:00.10]Opening line\n[00:01.50]Jump here\n[00:01.50]<00:01.40>Word <00:02.40>by word\n[offset:+500]\n');
 
  server=spawn(resolve('../bin/ovl'),[],{env:{...process.env,OVL_DATA:join(root,'data'),OVL_WEB:resolve('dist'),OVL_MIN_FREE_BYTES:'1048576',OVL_TRANSCODE_BYTES:'16777216',OVL_LISTEN:'127.0.0.1:18096',OVL_RECORDINGS:join(root,'recordings'),OVL_ACCELERATOR:'cpu',OVL_SECURE_COOKIES:'false'},stdio:'pipe'});
@@ -1099,6 +1101,38 @@ test('player lifecycle ignores delayed opening and closing',async({page})=>{
  await unanswered[0].abort().catch(()=>{});
  await page.getByRole('button',{name:'Retry playback',exact:true}).click();
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThanOrEqual(2);
+});
+
+test('an administrator adds a photo library and views a picture without playing it',async({page})=>{
+ const headers={'X-OVL-Request':'1'};
+ if((await (await page.request.get('/api/v1/status')).json()).setup)
+  expect((await page.request.post('/api/v1/setup',{headers,data:{Name:username,Password:password}})).status()).toBe(201);
+ await signIn(page);
+ const playbacks:string[]=[];
+ page.on('request',r=>{if(/\/api\/v1\/items\/\d+\/(playback|probe)$/.test(r.url()))playbacks.push(r.url());});
+ await page.goto('/');
+ await page.getByText('Manage libraries',{exact:true}).click();
+ await page.getByLabel('Name',{exact:true}).fill('Photo fixture');
+ await page.getByLabel('Server folder').fill(photos);
+ await page.getByLabel('Media type').selectOption('photo');
+ await page.getByRole('button',{name:'Add library',exact:true}).click();
+ await expect(page.getByLabel('Library',{exact:true}).locator('option').filter({hasText:'Photo fixture'})).toHaveCount(1);
+ const library=(await (await page.request.get('/api/v1/libraries')).json()).find((l:{name:string})=>l.name==='Photo fixture');
+ expect(library.kind).toBe('photo');
+ expect((await page.request.post('/api/v1/scan',{headers})).status()).toBe(202);
+ await expect.poll(async()=>(await (await page.request.get('/api/v1/scan')).json()).running).toBe(false);
+ await page.getByLabel('Library',{exact:true}).selectOption(String(library.id));
+ const card=page.locator('.card').filter({has:page.getByRole('heading',{name:'Fixture beach',exact:true})});
+ await expect(card).toHaveCount(1);
+ await expect(card.getByText('PHOTO',{exact:true})).toBeVisible();
+ await card.click();
+ const picture=page.getByRole('img',{name:'Fixture beach',exact:true});
+ await expect(picture).toBeVisible();
+ await expect.poll(()=>picture.evaluate((i:HTMLImageElement)=>i.complete&&i.naturalWidth)).toBe(64);
+ await expect(page.locator('video,audio')).toHaveCount(0);
+ expect(playbacks).toEqual([]);
+ await page.getByRole('button',{name:'Close player',exact:true}).click();
+ await expect(picture).toHaveCount(0);
 });
 
 test('music library tags and decoded audio queue playback',async({page,browserName})=>{

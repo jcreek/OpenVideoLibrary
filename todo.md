@@ -181,6 +181,11 @@ Audit the complete inventory against the pinned release before claiming parity.
   enhanced (word-timed) LRC lyrics (evidence in VALIDATION).
 - [ ] Inventory and implement books, comics, photos, music videos and other
   supported library types with their own clients and acceptance scenarios.
+  Done (21 December): photo libraries, a first slice. JPEG, PNG, WebP and GIF
+  are titled by file name and shown in the web viewer, never played. Hidden
+  files and folders are skipped. Not done: thumbnails (a picture is served
+  whole, as its own artwork), EXIF dates and orientation, albums, slideshows
+  and RAW or HEIC formats. Books, comics and music videos remain.
 - [x] Offer a film's versions and extras from its folder in movie libraries
   (20 December): `Name (Year) - Label` files are versions, files in
   Trailers/Extras/Behind The Scenes and similar subfolders are extras, each

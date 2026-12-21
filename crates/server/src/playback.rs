@@ -360,6 +360,9 @@ pub async fn start(
     body: Bytes,
 ) -> Result<(StatusCode, Json<Value>)> {
     let (path, library, kind) = media::item_with_kind(&app, u, item_id).await?;
+    if kind == "photo" {
+        return Err(Error::new(422, "pictures are viewed, not played"));
+    }
     let mut b: Playback = parse(&body)?;
     if b.capabilities
         .as_ref()

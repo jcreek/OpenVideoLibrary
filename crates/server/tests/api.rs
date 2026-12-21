@@ -13865,3 +13865,142 @@ async fn lists_can_be_shared_with_chosen_accounts_only() {
     );
     app.shutdown().await;
 }
+
+#[tokio::test]
+async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
+    let root = TempDir::new().unwrap();
+    let (app, router, admin) = setup(&root).await;
+    let dir = std::fs::canonicalize(root.path()).unwrap().join("photos");
+    std::fs::create_dir_all(dir.join("Holiday")).unwrap();
+    std::fs::write(dir.join("Holiday/Beach.jpg"), b"beach").unwrap();
+    std::fs::write(dir.join("Sunset.PNG"), b"sunset").unwrap();
+    // Not pictures, or not served: an SVG, a video, a sidecar, a hidden file.
+    std::fs::write(dir.join("Logo.svg"), b"<svg/>").unwrap();
+    std::fs::write(dir.join("Clip.mp4"), b"clip").unwrap();
+    std::fs::write(
+        dir.join("Sunset.nfo"),
+        b"<movie><title>Not used</title></movie>",
+    )
+    .unwrap();
+    std::fs::write(dir.join(".Hidden.jpg"), b"hidden").unwrap();
+    std::fs::create_dir(dir.join(".thumbnails")).unwrap();
+    std::fs::write(dir.join(".thumbnails/Beach.jpg"), b"cached").unwrap();
+    std::fs::write(dir.join("Holiday/._Beach.jpg"), b"resource").unwrap();
+    let other = std::fs::canonicalize(root.path()).unwrap().join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("Private.jpg"), b"private").unwrap();
+    let mut ids = Vec::new();
+    for (name, path) in [("Photos", &dir), ("Other photos", &other)] {
+        let (status, v) = request(
+            &router,
+            "POST",
+            "/api/v1/libraries",
+            Some(&admin),
+            Some(json!({"Name":name,"Path":path,"Kind":"photo"})),
+        )
+        .await;
+        assert_eq!(status, 201, "{v}");
+        ids.push(v["id"].as_i64().unwrap());
+    }
+    scan_and_wait(&app).await;
+    let (_, libraries) = request(&router, "GET", "/api/v1/libraries", Some(&admin), None).await;
+    for library in libraries.as_array().unwrap() {
+        assert_eq!(library["kind"], "photo", "{library}");
+    }
+    // Older builds read the v1 row as a film library, as with music.
+    let v1_kind = app
+        .db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT group_concat(DISTINCT kind) FROM libraries",
+                [],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(v1_kind, "movie");
+    let titles = async |token: &str| -> Vec<(String, i64)> {
+        let (_, v) = request(&router, "GET", "/api/v1/items", Some(token), None).await;
+        let mut t: Vec<(String, i64)> = v
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| {
+                (
+                    i["title"].as_str().unwrap().to_owned(),
+                    i["id"].as_i64().unwrap(),
+                )
+            })
+            .collect();
+        t.sort();
+        t
+    };
+    let all = titles(&admin).await;
+    let names: Vec<&str> = all.iter().map(|(t, _)| t.as_str()).collect();
+    // Titled by file name; the NFO beside a picture is not read.
+    assert_eq!(names, ["Beach", "Private", "Sunset"]);
+    let id = |title: &str| all.iter().find(|(t, _)| t == title).unwrap().1;
+    let fetch = async |token: &str, path: String| {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("Authorization", format!("Bearer {token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let kind = response
+            .headers()
+            .get("content-type")
+            .map(|v| v.to_str().unwrap().to_owned());
+        let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+            .await
+            .unwrap();
+        (status, kind, body.to_vec())
+    };
+    // The picture is its own artwork, typed by its extension in any case.
+    let (status, kind, body) =
+        fetch(&admin, format!("/api/v1/items/{}/artwork", id("Sunset"))).await;
+    assert_eq!(status, 200);
+    assert_eq!(kind.as_deref(), Some("image/png"));
+    assert_eq!(body, b"sunset");
+    let (status, kind, body) =
+        fetch(&admin, format!("/api/v1/items/{}/artwork", id("Beach"))).await;
+    assert_eq!(status, 200);
+    assert_eq!(kind.as_deref(), Some("image/jpeg"));
+    assert_eq!(body, b"beach");
+    // Pictures are viewed, never played.
+    let (status, v) = request(
+        &router,
+        "POST",
+        &format!("/api/v1/items/{}/playback", id("Beach")),
+        Some(&admin),
+        Some(json!({"Mode":"auto"})),
+    )
+    .await;
+    assert_eq!(status, 422, "{v}");
+    // A reader with only the first library sees and fetches only its pictures.
+    let (status, v) = request(
+        &router,
+        "POST",
+        "/api/v1/users",
+        Some(&admin),
+        Some(json!({"Name":"viewer","Password":"test-password-123","Libraries":[ids[0]]})),
+    )
+    .await;
+    assert_eq!(status, 201, "{v}");
+    let viewer = account(&router, "viewer").await;
+    let seen: Vec<String> = titles(&viewer).await.into_iter().map(|(t, _)| t).collect();
+    assert_eq!(seen, ["Beach", "Sunset"]);
+    let (status, _, _) = fetch(&viewer, format!("/api/v1/items/{}/artwork", id("Private"))).await;
+    assert_eq!(status, 404);
+    let (status, _, body) = fetch(&viewer, format!("/api/v1/items/{}/file", id("Beach"))).await;
+    assert_eq!(status, 200);
+    assert_eq!(body, b"beach");
+    app.shutdown().await;
+}
