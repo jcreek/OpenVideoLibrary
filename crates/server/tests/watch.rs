@@ -353,3 +353,82 @@ async fn a_changed_tvshow_nfo_gives_its_episodes_genres() {
         .await
         .expect("shutdown waited on the watcher");
 }
+
+#[tokio::test]
+async fn interval_scans_skip_unscheduled_libraries_unless_owed_a_scan() {
+    let root = TempDir::new().unwrap();
+    let mut config = config(root.path());
+    config.scan_interval = Duration::from_secs(1);
+    config.watch = None;
+    let (a, b) = (root.path().join("a"), root.path().join("b"));
+    std::fs::create_dir_all(&a).unwrap();
+    std::fs::create_dir_all(&b).unwrap();
+    let (a, b) = (
+        std::fs::canonicalize(a).unwrap(),
+        std::fs::canonicalize(b).unwrap(),
+    );
+    let app = App::open(config).unwrap();
+    let paths = (
+        a.to_string_lossy().into_owned(),
+        b.to_string_lossy().into_owned(),
+    );
+    let b_id = app
+        .db
+        .call(move |c| {
+            c.execute(
+                "INSERT INTO libraries(name,path,kind) VALUES('A',?,'movie')",
+                [paths.0],
+            )?;
+            c.execute(
+                "INSERT INTO libraries(name,path,kind) VALUES('B',?,'movie')",
+                [paths.1],
+            )?;
+            let b = c.last_insert_rowid();
+            c.execute(
+                "INSERT INTO ovl_library_settings(library_id,scheduled) VALUES(?,0)",
+                [b],
+            )?;
+            Ok(b)
+        })
+        .await
+        .unwrap();
+    std::fs::write(a.join("Alpha.mkv"), b"film").unwrap();
+    std::fs::write(b.join("Beta.mkv"), b"film").unwrap();
+    app.background();
+    // The real interval loop scans A, more than once, and leaves B.
+    wait_for("an interval scan of A", async || {
+        indexed(&app, &a.join("Alpha.mkv")).await
+    })
+    .await;
+    std::fs::write(a.join("Gamma.mkv"), b"film").unwrap();
+    wait_for("a second interval scan", async || {
+        indexed(&app, &a.join("Gamma.mkv")).await
+    })
+    .await;
+    assert!(
+        !indexed(&app, &b.join("Beta.mkv")).await,
+        "an unscheduled library was scanned"
+    );
+    // Owed a scan (as the watcher marks it), the next interval scan covers
+    // it once and clears the mark.
+    app.scan_owed.lock().unwrap().insert(b_id);
+    wait_for("the owed scan of B", async || {
+        indexed(&app, &b.join("Beta.mkv")).await
+    })
+    .await;
+    wait_for("the mark cleared", async || {
+        app.scan_owed.lock().unwrap().is_empty()
+    })
+    .await;
+    std::fs::write(b.join("Delta.mkv"), b"film").unwrap();
+    std::fs::write(a.join("Epsilon.mkv"), b"film").unwrap();
+    wait_for("another scan of A", async || {
+        indexed(&app, &a.join("Epsilon.mkv")).await
+    })
+    .await;
+    assert!(
+        !indexed(&app, &b.join("Delta.mkv")).await,
+        "B was scanned again without being owed"
+    );
+    app.shutdown().await;
+}

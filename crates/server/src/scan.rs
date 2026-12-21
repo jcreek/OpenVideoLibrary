@@ -861,6 +861,8 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
             return Err(Error::new(404, "library not found"));
         }
     }
+    // Libraries out of scheduled scans. Each is still scanned if the
+    // watcher has left work to it (`scan_owed`, read as the scan reaches it).
     let skipped: std::collections::HashSet<i64> = if scope == Scope::Scheduled {
         app.db
             .call(|c| {
@@ -884,25 +886,34 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
         let app = task_app;
         let _permit = permit;
         let started = Instant::now();
+        let mut scanned = 0usize;
         let libs = libraries(&app).await;
         if let Ok(libs) = libs {
             for (id, root, music) in libs {
                 if app.cancel.is_cancelled() {
                     break;
                 }
+                let owed = app.scan_owed.lock().unwrap().contains(&id);
                 let wanted = match scope {
                     Scope::All => true,
-                    Scope::Scheduled => !skipped.contains(&id),
+                    Scope::Scheduled => owed || !skipped.contains(&id),
                     Scope::One(one) => id == one,
                 };
                 if wanted {
+                    app.scan_owed.lock().unwrap().remove(&id);
+                    scanned += 1;
                     full_library(&app, id, root, music).await;
                 }
             }
         }
-        app.last_scan
-            .store(auth::now(), std::sync::atomic::Ordering::Relaxed);
+        // The library scan task's last run: a one-library scan is not it.
+        if !matches!(scope, Scope::One(_)) {
+            app.last_scan
+                .store(auth::now(), std::sync::atomic::Ordering::Relaxed);
+        }
         tracing::info!(
+            ?scope,
+            libraries = scanned,
             elapsed_ms = started.elapsed().as_millis() as u64,
             finished_at = auth::now(),
             "scan finished"

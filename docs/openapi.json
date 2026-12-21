@@ -4332,7 +4332,7 @@
           },
           "scheduled": {
             "type": "boolean",
-            "description": "Whether interval and daily scans cover the library; true unless an administrator turned it off. A scan of every library, or of this one, always covers it."
+            "description": "Whether interval and daily scans cover the library; true unless an administrator turned it off. A scan of every library, or of this one, always covers it, and so does a scheduled scan after the watcher could not reconcile its changes or watch it (once each time), and the first scheduled scan after the server starts with watching on."
           }
         },
         "required": [

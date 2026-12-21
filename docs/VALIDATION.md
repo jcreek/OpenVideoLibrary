@@ -4707,6 +4707,13 @@ or daily scan, and scan one library on its own:
   the library out of scheduled scans. A library with no setting stays in.
 - Scanning every library (`POST /api/v1/scan`) still covers it, and the
   watcher still reconciles changes in it.
+- The watcher leaves some work to scheduled scans: changes past one scan's
+  budget, a change it could not reconcile, a root it could not watch, and
+  changes from before a root was first watched. In each case it marks the
+  library as owed a scan (`App::scan_owed`). The next scheduled scan then
+  covers the library even if it is out of scheduled scans, once, and any
+  scan of the library clears the mark. With watching on, every library is
+  therefore scanned by the first scheduled scan after a start.
 - `POST /api/v1/libraries/{id}/scan` scans that library alone. It answers
   404 for an unknown library, and 409 while any scan runs: scans still run
   one at a time.
@@ -4733,7 +4740,31 @@ Tests:
   - 400 for bad bodies;
   - 403 for readers;
   - 409 while a scan runs.
+- Watch test `interval_scans_skip_unscheduled_libraries_unless_owed_a_scan`
+  runs the real interval loop with a one-second interval. It covers:
+  - one library scanned twice and the unscheduled one left;
+  - a mark making the next scan cover it once and clearing the mark;
+  - the library left alone again afterwards.
 - Playwright (Chromium as Chrome, Firefox, WebKit), "an administrator takes
   a library out of scheduled scans and scans it alone": unticks the box,
   scans the library alone (202 and a notice), checks the box stays unticked
   after a reload, and ticks it again.
+
+Review: no blocking findings. Fixed:
+- Important: the watcher's fallback depends on scheduled scans, which skip
+  an unscheduled library. That library could stay stale after a failed
+  watch or a large change. It is now marked as owed a scan, as described
+  above, and its messages say "scheduled scans".
+- Important: a one-library scan was reported as the library scan task's
+  last run. That time now comes only from scans of every library and
+  scheduled scans. The finish log gives the scope and how many libraries
+  were scanned.
+- Minor: the checkbox is disabled while its change is saved.
+- Minor: the real interval loop is now tested.
+
+Recorded, not fixed:
+- The skipped set is read just before the scan permit is taken, so a change
+  made at that moment applies from the next scan.
+- No browser test of the checkbox returning after a failed save.
+- `scheduled` is a new required field in the library list, which matters
+  only to clients that check responses strictly.

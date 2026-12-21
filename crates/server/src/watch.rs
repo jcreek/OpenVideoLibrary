@@ -24,7 +24,8 @@
 //!
 //! Watching is best effort. A root that cannot be watched (unavailable, or out
 //! of kernel watches) is logged and retried with exponential backoff, and
-//! interval scans still run. A recursive watch whose setup takes longer than
+//! scheduled scans cover it, even a library otherwise out of them
+//! ([`App::scan_owed`](crate::App)). A recursive watch whose setup takes longer than
 //! its bound counts as failed even if it later completes, so a very large
 //! tree on slow storage may never count as watched. Events are not drained
 //! while watches are being placed, so a burst during a long setup can
@@ -416,8 +417,9 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
                 if budget.exhausted() {
                     tracing::warn!(
                         library = id,
-                        "watched changes exceed one scan's budget; interval scans will finish them"
+                        "watched changes exceed one scan's budget; scheduled scans will finish them"
                     );
+                    app.scan_owed.lock().unwrap().insert(id);
                     break;
                 }
                 let result = scan::library(
@@ -432,7 +434,8 @@ async fn reconcile(app: Arc<App>, due: Vec<(i64, PathBuf, bool, Pending)>) {
                 if let Err(error) = result
                     && !budget.exhausted()
                 {
-                    tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; interval scans will retry");
+                    tracing::warn!(library = id, %error, "watched change not reconciled; records preserved; scheduled scans will retry");
+                    app.scan_owed.lock().unwrap().insert(id);
                 }
                 if app.cancel.is_cancelled() {
                     return;
@@ -542,13 +545,18 @@ async fn sync_roots(
                 Ok(()) => identity = current,
                 Err(error) => {
                     failures = previous.map_or(0, |w| w.failures).saturating_add(1);
-                    tracing::warn!(library = id, %error, retry_in_s = backoff(failures).as_secs(), "library root not watched; interval scans continue");
+                    tracing::warn!(library = id, %error, retry_in_s = backoff(failures).as_secs(), "library root not watched; scheduled scans cover it");
+                    app.scan_owed.lock().unwrap().insert(id);
                 }
             }
         }
-        // Changes before a root is first watched are left to interval and
-        // manual scans, as before watching existed. A root that changed or
-        // came back since it was last seen needs a full scan.
+        // Changes before a root is first watched are left to scheduled and
+        // manual scans, as before watching existed; a library out of
+        // scheduled scans is owed one. A root that changed or came back
+        // since it was last seen needs a full scan.
+        if previous_identity.is_none() {
+            app.scan_owed.lock().unwrap().insert(id);
+        }
         if previous_identity.is_some() && identity.is_some() {
             pending.entry(id).or_default().everything(Instant::now());
         }

@@ -145,6 +145,11 @@ pub struct App {
     #[doc(hidden)]
     pub activity_totals: std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>,
     /// When the last library scan finished, for the administrator dashboard.
+    /// Libraries the watcher left to scheduled scans (changes it could not
+    /// reconcile, or a root it could not watch). A scheduled scan covers
+    /// them even if they are out of scheduled scans, and any scan that
+    /// covers one clears it.
+    pub scan_owed: std::sync::Mutex<std::collections::HashSet<i64>>,
     pub last_scan: std::sync::atomic::AtomicI64,
     /// One Live TV tuner refresh at a time.
     pub livetv_refresh: Semaphore,
@@ -238,6 +243,7 @@ impl App {
             watch_full_scans: std::sync::atomic::AtomicUsize::new(0),
             livetv_refresh: Semaphore::new(1),
             last_scan: std::sync::atomic::AtomicI64::new(0),
+            scan_owed: Default::default(),
             activity_totals: std::sync::Mutex::new(None),
             schedules,
             history_export: Arc::new(Semaphore::new(1)),
