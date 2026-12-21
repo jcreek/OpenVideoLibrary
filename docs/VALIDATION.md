@@ -4677,6 +4677,8 @@ Review: no blocking or important findings. Fixed:
 - Tested: an unchanged rescan writes no people, and a change of case alone
   or of a role alone is kept.
 - PARITY and the to-do list agree on TV episode versions.
+- Follow-up minor: the no-rewrite check now has a positive control. The
+  same counter must rise when the people do change.
 
 Recorded, not fixed:
 - No watcher test for people. It is the same code path as genres, which has

@@ -13081,6 +13081,17 @@ async fn cast_and_crew_come_from_nfos_under_access() {
         scan_and_wait(&app).await;
         assert_eq!(people(&admin, alpha).await.1, expected);
     }
+    // The count above was a real check: the changes were seen as writes.
+    let writes = app
+        .db
+        .call(|c| {
+            Ok(c.query_row("SELECT count(*) FROM people_writes", [], |r| {
+                r.get::<_, i64>(0)
+            })?)
+        })
+        .await
+        .unwrap();
+    assert!(writes > 0, "changed people were not counted");
     // A rescan follows the NFO's order and changes; broken XML keeps what
     // is stored; a removed NFO clears.
     std::fs::write(
