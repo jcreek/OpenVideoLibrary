@@ -4768,3 +4768,38 @@ Recorded, not fixed:
 - No browser test of the checkbox returning after a failed save.
 - `scheduled` is a new required field in the library list, which matters
   only to clients that check responses strictly.
+
+The follow-up review found one new important finding, and it is fixed:
+- A scheduled scan cleared a library's owed mark before scanning it, so a
+  scan that failed part of the way lost the work. Now a scan that does not
+  finish puts the mark back. A library whose folder is gone is retried on
+  each scheduled scan until it is back, and its records stay.
+
+Minor fixes:
+- The `last_scan` documentation is back on its field.
+- With watching off or unavailable, the message now says that scheduled
+  scans continue and that libraries out of them are scanned only when asked.
+  Nothing is marked in that case.
+
+Tests:
+- The interval-loop test now moves the unscheduled library's folder away:
+  the mark stays, the records stay, and the library is scanned once its
+  folder is back.
+- The API test shows that a one-library scan, and a scan of every library,
+  clear the marks of the libraries they cover.
+
+A trade-off, recorded: with watching on, the first scheduled scan after
+every start covers every library, including those out of scheduled scans.
+Changes made while the server was down are otherwise not seen. An
+administrator who left a large or sleeping library out of the schedule
+still gets that one scan per start.
+
+Still not tested: the watcher itself marking a library, on first sight,
+past its budget, on a failed change, or for a root it cannot watch. The
+watcher's existing tests cover those paths, but not the mark.
+
+Evidence for 66ff20a, before these follow-up fixes:
+- Local: the workspace, Python (40), ignored generated-media (26 passed,
+  OVL_ACCELERATOR=cpu), web check, build, fmt and clippy all passed.
+  Playwright: 125 passed, 1 skipped.
+- N100: all 8 checks passed (`docs/validation-n100-schedules.json`).

@@ -144,12 +144,12 @@ pub struct App {
     /// Per-account play totals and when they were computed.
     #[doc(hidden)]
     pub activity_totals: std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>,
-    /// When the last library scan finished, for the administrator dashboard.
     /// Libraries the watcher left to scheduled scans (changes it could not
     /// reconcile, or a root it could not watch). A scheduled scan covers
     /// them even if they are out of scheduled scans, and any scan that
     /// covers one clears it.
     pub scan_owed: std::sync::Mutex<std::collections::HashSet<i64>>,
+    /// When the last library scan finished, for the administrator dashboard.
     pub last_scan: std::sync::atomic::AtomicI64,
     /// One Live TV tuner refresh at a time.
     pub livetv_refresh: Semaphore,

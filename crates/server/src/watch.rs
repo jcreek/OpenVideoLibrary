@@ -276,7 +276,7 @@ pub fn start(app: Arc<App>) {
     ) {
         Ok(watcher) => Arc::new(Mutex::new(watcher)),
         Err(error) => {
-            tracing::warn!(%error, "filesystem watching unavailable; interval scans continue");
+            tracing::warn!(%error, "filesystem watching unavailable; scheduled scans continue, and libraries out of them are scanned only when asked");
             return;
         }
     };

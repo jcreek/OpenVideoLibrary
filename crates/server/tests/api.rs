@@ -13224,6 +13224,32 @@ async fn libraries_can_leave_scheduled_scans_and_be_scanned_alone() {
         titles().await,
         ["Alpha", "Beta", "Delta", "Epsilon", "Gamma"]
     );
+    // A scan of one library, or of all, clears that library's owed mark.
+    app.scan_owed.lock().unwrap().extend([ids[0], ids[1]]);
+    assert_eq!(
+        request(
+            &router,
+            "POST",
+            &format!("/api/v1/libraries/{}/scan", ids[1]),
+            Some(&admin),
+            None
+        )
+        .await
+        .0,
+        202
+    );
+    wait().await;
+    assert_eq!(
+        app.scan_owed
+            .lock()
+            .unwrap()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>(),
+        [ids[0]]
+    );
+    scan_and_wait(&app).await;
+    assert!(app.scan_owed.lock().unwrap().is_empty());
     // Unknown libraries, bad bodies, and readers are refused.
     assert_eq!(
         request(

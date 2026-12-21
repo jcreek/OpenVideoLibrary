@@ -430,5 +430,46 @@ async fn interval_scans_skip_unscheduled_libraries_unless_owed_a_scan() {
         !indexed(&app, &b.join("Delta.mkv")).await,
         "B was scanned again without being owed"
     );
+    // A scan that cannot finish (B's folder gone) keeps the mark, so the
+    // work is retried rather than lost; B's records stay.
+    let moved = root.path().join("b-away");
+    std::fs::rename(&b, &moved).unwrap();
+    app.scan_owed.lock().unwrap().insert(b_id);
+    let offline = async || {
+        app.db
+            .call(move |c| {
+                Ok(
+                    c.query_row("SELECT offline FROM libraries WHERE id=?", [b_id], |r| {
+                        r.get::<_, bool>(0)
+                    })?,
+                )
+            })
+            .await
+            .unwrap()
+    };
+    wait_for("B seen offline", async || offline().await).await;
+    std::fs::write(a.join("Zeta.mkv"), b"film").unwrap();
+    wait_for("a scan after that", async || {
+        indexed(&app, &a.join("Zeta.mkv")).await
+    })
+    .await;
+    assert!(
+        app.scan_owed.lock().unwrap().contains(&b_id),
+        "a failed scan dropped the mark"
+    );
+    assert!(
+        indexed(&app, &b.join("Beta.mkv")).await,
+        "records were removed"
+    );
+    // Back, the kept mark gets it scanned.
+    std::fs::rename(&moved, &b).unwrap();
+    wait_for("B scanned when back", async || {
+        indexed(&app, &b.join("Delta.mkv")).await
+    })
+    .await;
+    wait_for("the mark cleared", async || {
+        !app.scan_owed.lock().unwrap().contains(&b_id)
+    })
+    .await;
     app.shutdown().await;
 }

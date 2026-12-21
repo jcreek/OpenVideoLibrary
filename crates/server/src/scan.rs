@@ -793,7 +793,9 @@ pub(crate) async fn library(
     Ok(())
 }
 /// Scans all of one library and records whether it was reachable.
-pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) {
+/// Scans a whole library and records whether it was reachable. Returns
+/// whether the scan completed.
+pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: bool) -> bool {
     let result = library(app, id, root, None, music, &mut Budget::new()).await;
     let offline = result.is_err();
     if let Err(e) = result {
@@ -809,6 +811,7 @@ pub(crate) async fn full_library(app: &Arc<App>, id: i64, root: PathBuf, music: 
             Ok(())
         })
         .await;
+    !offline
 }
 
 /// Registered libraries: id, canonical root and whether it is a music library.
@@ -902,7 +905,11 @@ pub async fn start_scope(app: Arc<App>, scope: Scope) -> Result<()> {
                 if wanted {
                     app.scan_owed.lock().unwrap().remove(&id);
                     scanned += 1;
-                    full_library(&app, id, root, music).await;
+                    // A scan that did not finish still owes the work it
+                    // took on, and an unscheduled library keeps its mark.
+                    if !full_library(&app, id, root, music).await && owed {
+                        app.scan_owed.lock().unwrap().insert(id);
+                    }
                 }
             }
         }
