@@ -1095,6 +1095,10 @@ async fn photo_thumbnail(app: &Arc<App>, id: i64, path: PathBuf) -> Result<Respo
     let format = picture_format(&path).ok_or_else(|| Error::new(404, "no local artwork"))?;
     let folder = app.config.data.join("thumbnails").join(id.to_string());
     let (_, len, modified) = open_picture(app, &path).await?;
+    // Refused at once, rather than after waiting for a slot.
+    if len > THUMBNAIL_SOURCE_BYTES {
+        return Err(Error::new(404, "picture too large for a thumbnail"));
+    }
     let name = |len: u64, modified: u128| format!("{modified}-{len}.jpg");
     if let Some(jpeg) = cached_thumbnail(folder.join(name(len, modified))).await {
         return Ok(([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response());

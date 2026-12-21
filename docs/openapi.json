@@ -1420,7 +1420,7 @@
             }
           },
           "500": {
-            "description": "The media or the thumbnail cache could not be read",
+            "description": "Internal error",
             "content": {
               "application/json": {
                 "schema": {

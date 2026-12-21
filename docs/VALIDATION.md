@@ -5336,3 +5336,17 @@ Runs on dcb3a7b:
     - Not tested: the 256 MiB source bound, the free-space skip, eviction
       through the API, and a client leaving mid-wait (code review found the
       wait dropped and the child killed and reaped).
+- Follow-up review of 04c4515: no blocking or important findings. Its two
+  minor points were taken:
+  - an oversized picture is refused before waiting for a slot;
+  - the artwork 500 description now reads "Internal error".
+  The races it traced (eviction removing a folder a store just made, counter
+  drift, a stale store replacing a newer version) lose at most one cached
+  thumbnail, which is made again.
+- On 04c4515, all local checks passed:
+  - fmt, clippy and workspace tests;
+  - Python (40);
+  - ignored generated-media (27, the thumbnail test included);
+  - web check and build;
+  - Playwright: 134 passed, 1 skipped.
+- N100 on 161abf5: 8/8.
