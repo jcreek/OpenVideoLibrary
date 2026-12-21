@@ -478,8 +478,16 @@ pub fn hidden_photo_path(root: &Path, path: &Path) -> bool {
         relative.components().any(|c| {
             let name = c.as_os_str().to_string_lossy();
             name.starts_with('.')
-                || ["@eadir", "#recycle", "#snapshot", "@recycle"]
-                    .contains(&name.to_ascii_lowercase().as_str())
+                || [
+                    "@eadir",
+                    "#recycle",
+                    "#snapshot",
+                    "@recycle",
+                    "$recycle.bin",
+                    "system volume information",
+                    "lost+found",
+                ]
+                .contains(&name.to_ascii_lowercase().as_str())
         })
     })
 }
@@ -560,8 +568,8 @@ fn discover(
             continue;
         }
         // Photo folders hold hidden copies and caches: macOS `._` resource
-        // files, `.thumbnails`, and NAS folders such as Synology's `@eaDir`
-        // thumbnails and `#recycle`. None of them is a picture to show.
+        // files, `.thumbnails`, NAS folders such as Synology's `@eaDir`
+        // thumbnails and `#recycle`, and Windows and disk system folders. None of them is a picture to show.
         if kind == Kind::Photo && hidden_photo_path(root, p) {
             continue;
         }

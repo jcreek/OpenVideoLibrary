@@ -5180,7 +5180,9 @@ Runs on dcb3a7b:
     The viewer now loads `/file`, which has no size bound. The card stays
     blank for such a picture.
   - NAS system folders were indexed (fixed): Synology `@eaDir` thumbnails,
-    `#recycle`, `#snapshot` and `@Recycle`, in any case.
+    `#recycle`, `#snapshot` and `@Recycle`, in any case. After the follow-up
+    review, Windows and disk folders too: `$RECYCLE.BIN`,
+    `System Volume Information` and `lost+found`.
   - A cached matched poster replaced the picture (fixed): the artwork cache
     is not read for photos.
   - The test now also covers:
@@ -5212,3 +5214,13 @@ Runs on dcb3a7b:
     inspection bounds.
   - The viewer keeps "Mark watched" and the metadata form, and has no
     favourites toolbar. GIF cards animate together.
+- Follow-up review of 9257632: no blocking or important findings. It
+  confirmed that scans never follow links. Its minor point on Windows and
+  disk system folders was taken (above).
+- On 9257632:
+  - N100: 8/8.
+  - Local: fmt, clippy, workspace, Python (40), ignored generated-media
+    (26), web check and build passed.
+  - Local Playwright is not counted: 115 passed, then WebKit failed with
+    "ENOENT uv_cwd" and missing trace files (its results folder vanished
+    mid-run) and 18 did not run. Rerun below.

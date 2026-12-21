@@ -13895,6 +13895,10 @@ async fn photo_libraries_index_pictures_shown_as_their_own_artwork() {
     .unwrap();
     std::fs::create_dir(dir.join("#recycle")).unwrap();
     std::fs::write(dir.join("#recycle/Deleted.jpg"), b"deleted").unwrap();
+    for folder in ["$RECYCLE.BIN", "System Volume Information", "lost+found"] {
+        std::fs::create_dir(dir.join(folder)).unwrap();
+        std::fs::write(dir.join(folder).join("Binned.jpg"), b"binned").unwrap();
+    }
     // Scans never follow links, so a link to a hidden picture is not indexed.
     #[cfg(unix)]
     std::os::unix::fs::symlink(dir.join(".Hidden.jpg"), dir.join("Linked.jpg")).unwrap();
