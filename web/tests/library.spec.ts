@@ -1156,6 +1156,8 @@ test('a music video names its artist, who narrows the library, and plays',async(
  await page.getByLabel('Library',{exact:true}).selectOption(String(library.id));
  const card=page.locator('.card').filter({has:page.getByRole('heading',{name:'Fixture Song',exact:true})});
  await expect(card.getByText('MUSIC VIDEO',{exact:true})).toBeVisible();
+ const images:string[]=[];
+ page.on('request',r=>{if(/\/people\/\d+\/image$/.test(r.url()))images.push(r.url());});
  await card.click();
  await expect(page.locator('video')).toHaveCount(1);
  await expect.poll(()=>page.locator('video').evaluate((v:HTMLVideoElement)=>v.readyState)).toBeGreaterThan(0);
@@ -1163,6 +1165,7 @@ test('a music video names its artist, who narrows the library, and plays',async(
  await expect(page.getByText('Artist',{exact:true})).toBeVisible();
  // An artist has no image, so none is asked for.
  await expect(page.locator('details.people img.person')).toHaveCount(0);
+ expect(images).toEqual([]);
  await page.getByRole('button',{name:'Titles with Fixture Band',exact:true}).click();
  await expect(page.locator('.card h2')).toHaveText(['Fixture Song']);
  await page.getByRole('button',{name:'Clear person Fixture Band',exact:true}).click();

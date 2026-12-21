@@ -5399,7 +5399,9 @@ Runs on dcb3a7b:
       could push cast out. They now have 50 each. Unit test
       `artists_and_cast_each_keep_their_own_bound`.
     - The web asked for an image for each artist, which always 404s. It no
-      longer asks. Checked in the browser test.
+      longer asks. The browser test asserts that no image request is sent;
+      checking that no image shows could not fail, since a failed image
+      hides itself. With the guard removed, the test fails in Chromium.
   - Recorded:
     - The two-table filter adds an index probe per row. The reviewer's query
       plans use the covering name indexes in every form, but no before/after
@@ -5412,7 +5414,7 @@ Runs on dcb3a7b:
       its person filter does not match artists. Nothing is lost.
     - `<artist>` is read from every NFO except beside pictures: films,
       episodes and music tracks too.
-  - "Cast & crew (n)" counts the artists.
+    - "Cast & crew (n)" counts the artists.
 - On 6e98462, all local checks passed:
   - fmt, clippy and workspace tests;
   - Python (40);
