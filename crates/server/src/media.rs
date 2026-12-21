@@ -1515,8 +1515,11 @@ pub async fn person_page_image(
         for (id, stored) in titles {
             // Given up on, or shutting down: start no more titles, so only
             // the check in flight keeps the slot.
-            if tokio::time::Instant::now() >= deadline || app.cancel.is_cancelled() {
-                break;
+            if app.cancel.is_cancelled() {
+                return Err(Error::new(503, "server shutting down"));
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(Error::new(504, "person image lookup timed out"));
             }
             let Ok((path, root, _, _)) = resolve_item_root(&app, u, id, false).await else {
                 continue;

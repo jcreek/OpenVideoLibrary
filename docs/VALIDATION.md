@@ -5536,3 +5536,15 @@ Runs on dcb3a7b:
   - MINOR, fixed: the wording about the number of stuck checks.
   - MINOR, no change needed: the library list's person filter is sent
     untrimmed, but the server trims it, as it does the page's name.
+- Review of b6faafb: no blocking or important findings.
+  - MINOR, fixed: a search cut off by its deadline answered 404, not the
+    documented 504. It now answers 504, or 503 on shutdown.
+  - Still untested: the deadline, the 503 and a hung disk.
+- On b6faafb, all local checks passed (r44):
+  - fmt, clippy and workspace tests;
+  - Python;
+  - ignored generated-media (27);
+  - web check and build;
+  - Playwright: 137 passed, 1 skipped.
+- The N100 passed 8/8 on 98aafa7 (environment, driver override, format,
+  clippy, integration, software media, physical SDR and HDR).
