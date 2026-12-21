@@ -216,7 +216,7 @@ pub async fn all(
     // Your own lists first, then up to 100 lists others have shared.
     Ok(Json(app.db.call(move|c|{let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.owner_id=?1 ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
         let mut out=s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?;
-        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.id IN (SELECT list_id FROM ovl_list_shares UNION SELECT list_id FROM ovl_list_readers WHERE user_id=?1 UNION SELECT g.list_id FROM ovl_group_members m JOIN ovl_list_groups g ON g.group_id=m.group_id WHERE m.user_id=?1) AND l.owner_id<>?1 AND l.kind<>'queue' ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
+        let mut s=c.prepare(&format!("SELECT {SUMMARY} FROM ovl_lists l WHERE l.id IN (SELECT list_id FROM ovl_list_shares UNION SELECT list_id FROM ovl_list_readers WHERE user_id=?1 UNION SELECT lg.list_id FROM ovl_group_members m JOIN ovl_list_groups lg ON lg.group_id=m.group_id WHERE m.user_id=?1 AND EXISTS(SELECT 1 FROM ovl_list_limited k WHERE k.list_id=lg.list_id) AND NOT EXISTS(SELECT 1 FROM ovl_list_shares k2 WHERE k2.list_id=lg.list_id)) AND l.owner_id<>?1 AND l.kind<>'queue' ORDER BY l.updated DESC,l.id DESC LIMIT 100"))?;
         out.extend(s.query_map([u.id],summary)?.collect::<std::result::Result<Vec<_>,_>>()?);Ok(Value::Array(out))}).await?))
 }
 /// The most groups a list can be shared with.
@@ -228,10 +228,10 @@ const MAX_READERS: usize = 50;
 /// are shown to its owner only.
 /// A share on a queue or filters on a non-collection, which an older build
 /// could leave behind by changing a list's kind, count as absent.
-const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_groups lg WHERE lg.list_id=l.id)),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id),CASE WHEN l.owner_id=?1 AND NOT EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) THEN (SELECT json_group_array(name) FROM (SELECT u.name FROM ovl_list_readers r JOIN users u ON u.id=r.user_id WHERE r.list_id=l.id ORDER BY u.name)) ELSE '[]' END,CASE WHEN l.owner_id=?1 AND NOT EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) THEN (SELECT json_group_array(name) FROM (SELECT g.name FROM ovl_list_groups lg JOIN ovl_groups g ON g.id=lg.group_id WHERE lg.list_id=l.id ORDER BY g.name)) ELSE '[]' END";
+const SUMMARY: &str = "l.id,l.kind,l.name,l.revision,l.cursor,l.owner_id=?1,l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_groups lg WHERE lg.list_id=l.id AND EXISTS(SELECT 1 FROM ovl_list_limited k WHERE k.list_id=lg.list_id) AND NOT EXISTS(SELECT 1 FROM ovl_list_shares k2 WHERE k2.list_id=lg.list_id))),l.kind='collection' AND EXISTS(SELECT 1 FROM ovl_smart_lists m WHERE m.list_id=l.id),(SELECT name FROM users o WHERE o.id=l.owner_id),CASE WHEN l.owner_id=?1 AND NOT EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) THEN (SELECT json_group_array(name) FROM (SELECT u.name FROM ovl_list_readers r JOIN users u ON u.id=r.user_id WHERE r.list_id=l.id ORDER BY u.name)) ELSE '[]' END,CASE WHEN l.owner_id=?1 AND NOT EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) THEN (SELECT json_group_array(name) FROM (SELECT g.name FROM ovl_list_groups lg JOIN ovl_groups g ON g.id=lg.group_id WHERE lg.list_id=l.id AND EXISTS(SELECT 1 FROM ovl_list_limited k WHERE k.list_id=lg.list_id) AND NOT EXISTS(SELECT 1 FROM ovl_list_shares k2 WHERE k2.list_id=lg.list_id) ORDER BY g.name)) ELSE '[]' END";
 /// Lists `?1` may read without owning them: shared with every account, or
 /// with `?1` by name.
-const SHARED: &str = "l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id AND r.user_id=?1) OR EXISTS(SELECT 1 FROM ovl_list_groups lg JOIN ovl_group_members m ON m.group_id=lg.group_id WHERE lg.list_id=l.id AND m.user_id=?1))";
+const SHARED: &str = "l.kind<>'queue' AND (EXISTS(SELECT 1 FROM ovl_list_shares h WHERE h.list_id=l.id) OR EXISTS(SELECT 1 FROM ovl_list_readers r WHERE r.list_id=l.id AND r.user_id=?1) OR EXISTS(SELECT 1 FROM ovl_list_groups lg JOIN ovl_group_members m ON m.group_id=lg.group_id WHERE lg.list_id=l.id AND m.user_id=?1 AND EXISTS(SELECT 1 FROM ovl_list_limited k WHERE k.list_id=lg.list_id) AND NOT EXISTS(SELECT 1 FROM ovl_list_shares k2 WHERE k2.list_id=lg.list_id)))";
 
 fn summary(r: &rusqlite::Row) -> rusqlite::Result<Value> {
     Ok(
@@ -359,6 +359,8 @@ pub async fn delete(
 fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Result<()> {
     let everyone = |c: &rusqlite::Connection| -> Result<()> {
         c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
+        // Also by hand, for a table made before the cascade.
+        c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
         c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
         c.execute(
             "INSERT OR IGNORE INTO ovl_list_shares(list_id) VALUES(?)",
@@ -370,7 +372,9 @@ fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Re
         (false, _, _) => {
             c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
             c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
-            // Its group rows go with the limited mark (a cascade).
+            // Its group rows go with the limited mark (a cascade), and by
+            // hand for a table made before the cascade.
+            c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
             c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
         }
         // An update that does not say keeps who the list is shared with: a
@@ -436,7 +440,9 @@ fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Re
             }
             // Whether any account or group would be left.
             let limited = c.query_row(
-                "SELECT NOT EXISTS(SELECT 1 FROM ovl_list_shares WHERE list_id=?1) AND EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)",
+                "SELECT NOT EXISTS(SELECT 1 FROM ovl_list_shares WHERE list_id=?1)
+                 AND (EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?1)
+                      OR EXISTS(SELECT 1 FROM ovl_list_readers WHERE list_id=?1))",
                 [id],
                 |r| r.get::<_, bool>(0),
             )?;
@@ -450,7 +456,8 @@ fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Re
             let kept_groups = limited
                 && groups.is_none()
                 && c.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM ovl_list_groups WHERE list_id=?)",
+                    "SELECT EXISTS(SELECT 1 FROM ovl_list_groups lg WHERE lg.list_id=?1
+                     AND EXISTS(SELECT 1 FROM ovl_list_limited k WHERE k.list_id=?1))",
                     [id],
                     |r| r.get::<_, bool>(0),
                 )?;
@@ -466,6 +473,16 @@ fn set_options(c: &rusqlite::Connection, id: i64, writer: User, b: &Write) -> Re
                     // only what was named now.
                     c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [id])?;
                     c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [id])?;
+                }
+                // Group rows left without the mark (a database that had the
+                // first, uncascaded table, or rows deleted with foreign keys
+                // off) never count; drop them before the mark returns.
+                if !c.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM ovl_list_limited WHERE list_id=?)",
+                    [id],
+                    |r| r.get::<_, bool>(0),
+                )? {
+                    c.execute("DELETE FROM ovl_list_groups WHERE list_id=?", [id])?;
                 }
                 c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [id])?;
                 c.execute(

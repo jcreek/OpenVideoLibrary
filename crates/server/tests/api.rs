@@ -14913,6 +14913,36 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
         200
     );
     assert_eq!(names(friend).await, ["Picks"]);
+    // Group rows left without their limited mark (a database made by the
+    // first, uncascaded table, or rows deleted with foreign keys off) never
+    // count, and do not come back when the list is limited again.
+    app.db
+        .call(move |c| {
+            c.execute_batch("PRAGMA foreign_keys=OFF")?;
+            c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [list])?;
+            c.execute_batch("PRAGMA foreign_keys=ON")?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert!(names(friend).await.is_empty());
+    assert_eq!(open(friend).await.0, 404);
+    let (_, v) = open(owner).await;
+    assert_eq!(
+        (v["shared"].clone(), v["shared_with_groups"].clone()),
+        (json!(false), json!([]))
+    );
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":10,"Shared":true,"SharedWith":["other"]})).await.0,
+        200
+    );
+    assert!(names(friend).await.is_empty());
+    assert_eq!(names(other).await, ["Picks"]);
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":11,"Shared":true,"SharedWith":[],"SharedWithGroups":["Family"]})).await.0,
+        200
+    );
+    assert_eq!(names(friend).await, ["Picks"]);
     // Renaming to a name in use is refused; unknown groups are 404.
     assert_eq!(
         call(
@@ -14960,7 +14990,7 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     assert_eq!(
         save(
             owner,
-            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":10,"Shared":true})
+            json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":12,"Shared":true})
         )
         .await
         .0,
@@ -14977,6 +15007,29 @@ async fn lists_can_be_shared_with_groups_kept_by_administrators() {
     )
     .await;
     assert!(v["id"].as_i64().unwrap() > group, "{v}");
+    assert_eq!(everyone().await, 0);
+    // A list an older build left with readers and no limited mark keeps
+    // them when a save names only (no) groups.
+    app.db
+        .call(move |c| {
+            c.execute("DELETE FROM ovl_list_shares WHERE list_id=?", [list])?;
+            c.execute("DELETE FROM ovl_list_limited WHERE list_id=?", [list])?;
+            c.execute("DELETE FROM ovl_list_readers WHERE list_id=?", [list])?;
+            c.execute(
+                "INSERT INTO ovl_list_readers(list_id,user_id) SELECT ?,id FROM users WHERE name='other'",
+                [list],
+            )?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+    assert_eq!(names(other).await, ["Picks"]);
+    assert_eq!(
+        save(owner, json!({"Kind":"playlist","Name":"Picks","ItemIDs":[alpha],"Revision":13,"Shared":true,"SharedWithGroups":[]})).await.0,
+        200
+    );
+    assert_eq!(names(other).await, ["Picks"]);
+    assert!(names(friend).await.is_empty());
     assert_eq!(everyone().await, 0);
     app.shutdown().await;
 }

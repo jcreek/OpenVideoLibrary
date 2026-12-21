@@ -5632,3 +5632,23 @@ Runs on dcb3a7b:
     - The test compares a group the owner is not in with an unknown one,
       response for response.
   - Recorded: the 100-group and 500-member limits are not tested.
+- Follow-up review of 608fa6a: no blocking findings.
+  - IMPORTANT, fixed: a database first opened by 3bcb211 keeps the first,
+    uncascaded `ovl_list_groups` table, because `CREATE TABLE IF NOT EXISTS`
+    changes nothing. The same applies to rows deleted with foreign keys off.
+    On such a database, an older build's "Stop sharing" left group rows
+    that the reads honoured.
+    - Every read now counts a group row only while the list has its
+      limited mark and no share-with-everyone row.
+    - Writes that stop sharing, or share with everyone, delete group rows
+      by hand as well.
+    - Stale rows are dropped before the mark returns.
+    - Test: the mark deleted with foreign keys off; the members no longer
+      read the list, and limiting it to an account again does not restore
+      the group. Removing the guard from the reads fails the test.
+  - MINOR, fixed: a list an older build left with readers but no limited
+    mark lost them when a save named only groups. Test: `SharedWithGroups:
+    []` alone keeps the reader and shares with nobody else.
+  - MINOR, recorded: a list with both a share-with-everyone and a limited
+    row (an older build's mix) does not accept its groups from a
+    non-member owner. That is conservative.
